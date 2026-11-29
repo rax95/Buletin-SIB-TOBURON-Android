@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -81,6 +85,7 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.HarvestGold
 import com.example.ui.theme.SanctuaryPine
 import com.example.ui.theme.SanctuaryPineDeep
+import com.google.firebase.Timestamp
 import kotlin.math.abs
 
 @Composable
@@ -98,6 +103,7 @@ fun SchedulesScreen(
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
+    onTogglePinSchedule: (ChurchSchedule) -> Unit,
     onToggleFeaturedInNews: (ChurchSchedule) -> Unit,
     onEditSchedule: (ChurchSchedule) -> Unit,
     onDeleteSchedule: (ChurchSchedule) -> Unit,
@@ -116,17 +122,23 @@ fun SchedulesScreen(
     }
 
     val filteredSchedules = remember(allSchedules, searchQuery, selectedCategory) {
-        allSchedules.filter { item ->
-            val matchesCat = selectedCategory == null ||
-                item.category.equals(selectedCategory, ignoreCase = true)
-            val q = searchQuery.trim()
-            val matchesQuery = q.isEmpty() ||
-                item.title.contains(q, ignoreCase = true) ||
-                item.location.contains(q, ignoreCase = true) ||
-                item.dateLabel.contains(q, ignoreCase = true) ||
-                item.speaker.contains(q, ignoreCase = true)
-            matchesCat && matchesQuery
-        }
+        allSchedules
+            .filter { item ->
+                val matchesCat = selectedCategory == null ||
+                    item.category.equals(selectedCategory, ignoreCase = true)
+                val q = searchQuery.trim()
+                val matchesQuery = q.isEmpty() ||
+                    item.title.contains(q, ignoreCase = true) ||
+                    item.location.contains(q, ignoreCase = true) ||
+                    item.dateLabel.contains(q, ignoreCase = true) ||
+                    item.speaker.contains(q, ignoreCase = true)
+                matchesCat && matchesQuery
+            }
+            .sortedWith(
+                compareByDescending<ChurchSchedule> { it.pinned }
+                    .thenByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                    .thenByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            )
     }
 
     val activeSchedule = remember(allSchedules, selectedScheduleId, isExpandedScreen, filteredSchedules) {
@@ -145,6 +157,7 @@ fun SchedulesScreen(
             showBackButton = true,
             onBack = { selectedScheduleId = null },
             onToggleBookmark = { onToggleBookmark(activeSchedule) },
+            onTogglePin = { onTogglePinSchedule(activeSchedule) },
             onToggleFeaturedInNews = { onToggleFeaturedInNews(activeSchedule) },
             onEdit = { onEditSchedule(activeSchedule) },
             onDelete = {
@@ -171,6 +184,7 @@ fun SchedulesScreen(
                 onSelectCategory = onSelectCategory,
                 onScheduleClick = { selectedScheduleId = it.id },
                 onToggleBookmark = onToggleBookmark,
+                onTogglePinSchedule = onTogglePinSchedule,
                 onAddSchedule = onAddSchedule,
                 modifier = Modifier
                     .weight(0.48f)
@@ -192,6 +206,7 @@ fun SchedulesScreen(
                         showBackButton = false,
                         onBack = {},
                         onToggleBookmark = { onToggleBookmark(activeSchedule) },
+                        onTogglePin = { onTogglePinSchedule(activeSchedule) },
                         onToggleFeaturedInNews = { onToggleFeaturedInNews(activeSchedule) },
                         onEdit = { onEditSchedule(activeSchedule) },
                         onDelete = {
@@ -227,6 +242,7 @@ fun SchedulesScreen(
             onSelectCategory = onSelectCategory,
             onScheduleClick = { selectedScheduleId = it.id },
             onToggleBookmark = onToggleBookmark,
+            onTogglePinSchedule = onTogglePinSchedule,
             onAddSchedule = onAddSchedule,
             modifier = modifier.fillMaxSize()
         )
@@ -247,6 +263,7 @@ private fun ScheduleListPane(
     onSelectCategory: (String?) -> Unit,
     onScheduleClick: (ChurchSchedule) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
+    onTogglePinSchedule: (ChurchSchedule) -> Unit,
     onAddSchedule: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -339,8 +356,10 @@ private fun ScheduleListPane(
                             categories = categories,
                             isSelected = schedule.id == selectedScheduleId,
                             isBookmarked = bookmarkedIds.contains(schedule.id),
+                            isAdmin = isAdmin,
                             onClick = { onScheduleClick(schedule) },
                             onToggleBookmark = { onToggleBookmark(schedule) },
+                            onTogglePin = { onTogglePinSchedule(schedule) },
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
@@ -419,14 +438,17 @@ private fun ScheduleSpotlightBanner(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleTimelineCard(
     schedule: ChurchSchedule,
     categories: List<DynamicCategoryItem>,
     isSelected: Boolean,
     isBookmarked: Boolean,
+    isAdmin: Boolean,
     onClick: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onTogglePin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accentPalette = listOf(
@@ -456,7 +478,12 @@ private fun ScheduleTimelineCard(
                 MaterialTheme.colorScheme.surfaceContainerLowest
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = if (schedule.pinned) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = if (schedule.pinned) 3.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -481,12 +508,15 @@ private fun ScheduleTimelineCard(
             ) {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -498,6 +528,30 @@ private fun ScheduleTimelineCard(
                                 color = accentColor,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
+                        }
+                        if (schedule.pinned) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondary
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(11.dp),
+                                        tint = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = tr("Disemat", "Pinned"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                }
+                            }
                         }
                         if (schedule.recurring) {
                             Surface(
@@ -533,14 +587,14 @@ private fun ScheduleTimelineCard(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.PushPin,
+                                        imageVector = Icons.Filled.Campaign,
                                         contentDescription = null,
                                         modifier = Modifier.size(11.dp),
                                         tint = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
-                                        text = tr("Di Berita", "In News"),
+                                        text = tr("Di Utama", "In Main"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -557,15 +611,35 @@ private fun ScheduleTimelineCard(
                         }
                     }
 
-                    IconButton(
-                        onClick = onToggleBookmark,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = onTogglePin,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("pin_schedule_button_${schedule.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (schedule.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                    contentDescription = if (schedule.pinned) {
+                                        tr("Nyahsemat jadual", "Unpin schedule")
+                                    } else {
+                                        tr("Sematkan jadual di atas", "Pin schedule to top")
+                                    },
+                                    tint = if (schedule.pinned) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleBookmark,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -623,6 +697,7 @@ private fun ScheduleDetailPane(
     showBackButton: Boolean,
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onTogglePin: () -> Unit,
     onToggleFeaturedInNews: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -652,6 +727,24 @@ private fun ScheduleDetailPane(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isAdmin) {
+                    IconButton(
+                        onClick = onTogglePin,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("detail_pin_schedule_button_${schedule.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (schedule.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = if (schedule.pinned) {
+                                tr("Nyahsemat jadual", "Unpin schedule")
+                            } else {
+                                tr("Sematkan jadual di atas", "Pin schedule to top")
+                            },
+                            tint = if (schedule.pinned) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 IconButton(onClick = onToggleBookmark, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -716,8 +809,8 @@ private fun ScheduleDetailPane(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         tr(
-                            "Dipaparkan di Menu Utama Berita (Keluarkan)",
-                            "Featured on News Main Menu (Remove)"
+                            "Dipaparkan di Menu Utama (Keluarkan)",
+                            "Featured on Main Menu (Remove)"
                         )
                     )
                 }
@@ -737,7 +830,7 @@ private fun ScheduleDetailPane(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(tr("Tambahkan ke Menu Utama Berita", "Add to News Main Menu"))
+                    Text(tr("Tambahkan ke Menu Utama", "Add to Main Menu"))
                 }
             }
         }

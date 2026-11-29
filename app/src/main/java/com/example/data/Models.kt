@@ -82,6 +82,18 @@ fun resolveScheduleCategoryLabel(
     return code.replace('_', ' ').trim().ifBlank { ScheduleCategory.IBADAH.localizedLabel(lang) }
 }
 
+fun resolveGalleryCategoryLabel(
+    code: String,
+    categories: List<DynamicCategoryItem>,
+    lang: AppLanguage = AppLanguageManager.current()
+): String {
+    val dynamicMatch = categories.firstOrNull { it.resolvedCode().equals(code, ignoreCase = true) }
+    if (dynamicMatch != null) return dynamicMatch.localizedLabel(lang)
+    val enumMatch = GalleryCategory.entries.firstOrNull { it.code.equals(code, ignoreCase = true) }
+    if (enumMatch != null) return enumMatch.localizedLabel(lang)
+    return code.replace('_', ' ').trim().ifBlank { GalleryCategory.UMUM.localizedLabel(lang) }
+}
+
 enum class NewsCategory(val code: String, val label: String, val labelEn: String) {
     WARTA("WARTA", "Warta Jemaat", "Church Bulletin"),
     PENGUMUMAN("PENGUMUMAN", "Pengumuman", "Announcements"),
@@ -150,6 +162,17 @@ enum class GalleryCategory(val code: String, val label: String, val labelEn: Str
     companion object {
         fun fromCode(raw: String?): GalleryCategory =
             entries.firstOrNull { it.code == raw } ?: UMUM
+
+        fun defaultCategoryItems(): List<DynamicCategoryItem> =
+            entries.mapIndexed { index, item ->
+                DynamicCategoryItem(
+                    id = item.code,
+                    code = item.code,
+                    labelMs = item.label,
+                    labelEn = item.labelEn,
+                    sortOrder = index
+                )
+            }
     }
 }
 
@@ -165,7 +188,69 @@ enum class CoverPreset(val code: String, val label: String, val labelEn: String)
     companion object {
         fun fromCode(raw: String?): CoverPreset =
             entries.firstOrNull { it.code == raw } ?: SANCTUARY
+
+        fun defaultPresetItems(): List<NewsCoverPresetItem> =
+            listOf(SANCTUARY, WORSHIP, FELLOWSHIP).mapIndexed { index, preset ->
+                NewsCoverPresetItem(
+                    id = preset.code,
+                    code = preset.code,
+                    labelMs = preset.label,
+                    labelEn = preset.labelEn,
+                    fallbackPreset = preset.code,
+                    sortOrder = index
+                )
+            }
     }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MainThemeConfig(
+    @DocumentId val id: String = "",
+    val imageUrl: String? = null,
+    val imageBase64: String? = null,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun hasCustomImage(): Boolean =
+        !imageBase64.isNullOrBlank() || !imageUrl.isNullOrBlank()
+}
+
+@Keep
+@IgnoreExtraProperties
+data class NewsCoverPresetItem(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val labelMs: String = "",
+    val labelEn: String = "",
+    val fallbackPreset: String = CoverPreset.SANCTUARY.code,
+    val imageUrl: String? = null,
+    val imageBase64: String? = null,
+    val sortOrder: Int = 0,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedCode(): String = code.ifBlank { id }
+
+    fun localizedLabel(lang: AppLanguage = AppLanguageManager.current()): String =
+        if (lang == AppLanguage.EN) {
+            labelEn.ifBlank { labelMs }
+        } else {
+            labelMs.ifBlank { labelEn }
+        }
+
+    fun resolvedFallbackPreset(): CoverPreset = when (fallbackPreset.uppercase(Locale.US)) {
+        CoverPreset.WORSHIP.code -> CoverPreset.WORSHIP
+        CoverPreset.FELLOWSHIP.code -> CoverPreset.FELLOWSHIP
+        else -> CoverPreset.SANCTUARY
+    }
+
+    fun effectiveCoverPreset(): CoverPreset =
+        if (!imageBase64.isNullOrBlank() || !imageUrl.isNullOrBlank()) {
+            CoverPreset.CUSTOM
+        } else {
+            resolvedFallbackPreset()
+        }
 }
 
 enum class FellowshipGroup(val code: String, val label: String, val labelEn: String) {
@@ -234,6 +319,7 @@ data class ChurchSchedule(
     val sortOrder: Long = 0L,
     val recurring: Boolean = false,
     val published: Boolean = true,
+    val pinned: Boolean = false,
     val featuredInNews: Boolean = false,
     val authorId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,

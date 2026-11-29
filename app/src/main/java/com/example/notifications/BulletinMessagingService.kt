@@ -6,6 +6,8 @@ import com.example.data.BulletinRepository
 import com.example.ui.i18n.AppLanguageManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 class BulletinMessagingService : FirebaseMessagingService() {
 
@@ -27,12 +32,17 @@ class BulletinMessagingService : FirebaseMessagingService() {
         val masterEnabled = BulletinNotificationManager.isMasterPushEnabled(appContext)
         val newsEnabled = BulletinNotificationManager.isNewsNotificationsEnabled(appContext)
         val schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(appContext)
+        val isAdmin = BulletinNotificationManager.isAdminCached(appContext)
         BulletinNotificationManager.syncTopicSubscriptions(
             context = appContext,
             newsEnabled = newsEnabled,
             schedulesEnabled = schedulesEnabled,
+            isAdmin = isAdmin,
             masterEnabled = masterEnabled
         )
+        if (masterEnabled) {
+            BulletinNotificationManager.scheduleBackgroundSync(appContext)
+        }
 
         if (Firebase.auth.currentUser != null && token.length in 10..512) {
             serviceScope.launch {
@@ -52,10 +62,42 @@ class BulletinMessagingService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         AppLanguageManager.init(applicationContext)
         val data = message.data
+        val eventId = data["eventId"] ?: ""
         val type = data["eventType"]
             ?: data["type"]
             ?: BulletinNotificationManager.TYPE_NEWS
         val itemId = data["targetId"] ?: data["itemId"] ?: ""
+
+        if (type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true)) {
+            if (Firebase.auth.currentUser == null || !BulletinNotificationManager.isAdminCached(applicationContext)) {
+                return
+            }
+            if (itemId.isNotBlank()) {
+                val stillExists = runBlocking {
+                    withTimeoutOrNull(3500L) {
+                        runCatching {
+                            val dbId = applicationContext.getString(R.string.firestore_database_id)
+                            FirebaseFirestore.getInstance(dbId)
+                                .collection("church_members")
+                                .document(itemId)
+                                .get(Source.SERVER)
+                                .await()
+                                .exists()
+                        }.getOrNull()
+                    }
+                }
+                if (stillExists == false) {
+                    if (eventId.isNotBlank()) {
+                        BulletinNotificationManager.markEventSeen(applicationContext, eventId)
+                    }
+                    return
+                }
+            }
+        }
+
+        if (eventId.isNotBlank()) {
+            BulletinNotificationManager.markEventSeen(applicationContext, eventId)
+        }
         val title = data["title"]
             ?: message.notification?.title
             ?: applicationContext.getString(R.string.app_name)

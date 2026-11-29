@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,8 +40,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,27 +59,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.example.R
 import com.example.data.ChurchSchedule
+import com.example.data.CoverPreset
 import com.example.data.DynamicCategoryItem
+import com.example.data.MainThemeConfig
 import com.example.data.NewsArticle
 import com.example.data.NewsComment
 import com.example.data.UiState
@@ -91,6 +105,7 @@ import com.example.ui.components.formatIndonesianTimestamp
 import com.example.ui.components.formatScheduleTimeDisplay
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.launch
 
 @Composable
@@ -99,6 +114,7 @@ fun NewsScreen(
     featuredSchedules: List<ChurchSchedule>,
     newsCategories: List<DynamicCategoryItem>,
     scheduleCategories: List<DynamicCategoryItem>,
+    mainThemeConfig: MainThemeConfig?,
     searchQuery: String,
     selectedCategory: String?,
     bookmarkedIds: Set<String>,
@@ -119,6 +135,7 @@ fun NewsScreen(
     onDetailVisibilityChange: (Boolean) -> Unit,
     onOpenFeaturedSchedule: (ChurchSchedule) -> Unit,
     onRemoveFeaturedSchedule: (ChurchSchedule) -> Unit,
+    onTogglePinNews: (NewsArticle) -> Unit,
     onEditNews: (NewsArticle) -> Unit,
     onDeleteNews: (NewsArticle) -> Unit,
     onAddNews: () -> Unit,
@@ -136,16 +153,22 @@ fun NewsScreen(
     }
 
     val filteredArticles = remember(allArticles, searchQuery, selectedCategory) {
-        allArticles.filter { article ->
-            val matchesCat = selectedCategory == null ||
-                article.category.equals(selectedCategory, ignoreCase = true)
-            val q = searchQuery.trim()
-            val matchesQuery = q.isEmpty() ||
-                article.title.contains(q, ignoreCase = true) ||
-                article.summary.contains(q, ignoreCase = true) ||
-                article.content.contains(q, ignoreCase = true)
-            matchesCat && matchesQuery
-        }
+        allArticles
+            .filter { article ->
+                val matchesCat = selectedCategory == null ||
+                    article.category.equals(selectedCategory, ignoreCase = true)
+                val q = searchQuery.trim()
+                val matchesQuery = q.isEmpty() ||
+                    article.title.contains(q, ignoreCase = true) ||
+                    article.summary.contains(q, ignoreCase = true) ||
+                    article.content.contains(q, ignoreCase = true)
+                matchesCat && matchesQuery
+            }
+            .sortedWith(
+                compareByDescending<NewsArticle> { it.pinned }
+                    .thenByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                    .thenByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            )
     }
 
     val activeArticle = remember(allArticles, selectedArticleId, isExpandedScreen, filteredArticles) {
@@ -184,6 +207,7 @@ fun NewsScreen(
             showBackButton = true,
             onBack = { selectedArticleId = null },
             onToggleBookmark = { onToggleBookmark(compactDetailArticle) },
+            onTogglePin = { onTogglePinNews(compactDetailArticle) },
             onPostComment = { text, parentId, replyToName, onDone ->
                 onPostComment(compactDetailArticle.id, text, parentId, replyToName, onDone)
             },
@@ -208,6 +232,7 @@ fun NewsScreen(
                 featuredSchedules = featuredSchedules,
                 newsCategories = newsCategories,
                 scheduleCategories = scheduleCategories,
+                mainThemeConfig = mainThemeConfig,
                 filteredArticles = filteredArticles,
                 searchQuery = searchQuery,
                 selectedCategory = selectedCategory,
@@ -218,6 +243,7 @@ fun NewsScreen(
                 onSelectCategory = onSelectCategory,
                 onArticleClick = { selectedArticleId = it.id },
                 onToggleBookmark = onToggleBookmark,
+                onTogglePinNews = onTogglePinNews,
                 onOpenFeaturedSchedule = onOpenFeaturedSchedule,
                 onRemoveFeaturedSchedule = onRemoveFeaturedSchedule,
                 onAddNews = onAddNews,
@@ -244,6 +270,7 @@ fun NewsScreen(
                         showBackButton = false,
                         onBack = {},
                         onToggleBookmark = { onToggleBookmark(activeArticle) },
+                        onTogglePin = { onTogglePinNews(activeArticle) },
                         onPostComment = { text, parentId, replyToName, onDone ->
                             onPostComment(activeArticle.id, text, parentId, replyToName, onDone)
                         },
@@ -276,6 +303,7 @@ fun NewsScreen(
             featuredSchedules = featuredSchedules,
             newsCategories = newsCategories,
             scheduleCategories = scheduleCategories,
+            mainThemeConfig = mainThemeConfig,
             filteredArticles = filteredArticles,
             searchQuery = searchQuery,
             selectedCategory = selectedCategory,
@@ -286,6 +314,7 @@ fun NewsScreen(
             onSelectCategory = onSelectCategory,
             onArticleClick = { selectedArticleId = it.id },
             onToggleBookmark = onToggleBookmark,
+            onTogglePinNews = onTogglePinNews,
             onOpenFeaturedSchedule = onOpenFeaturedSchedule,
             onRemoveFeaturedSchedule = onRemoveFeaturedSchedule,
             onAddNews = onAddNews,
@@ -300,6 +329,7 @@ private fun NewsListPane(
     featuredSchedules: List<ChurchSchedule>,
     newsCategories: List<DynamicCategoryItem>,
     scheduleCategories: List<DynamicCategoryItem>,
+    mainThemeConfig: MainThemeConfig?,
     filteredArticles: List<NewsArticle>,
     searchQuery: String,
     selectedCategory: String?,
@@ -310,59 +340,159 @@ private fun NewsListPane(
     onSelectCategory: (String?) -> Unit,
     onArticleClick: (NewsArticle) -> Unit,
     onToggleBookmark: (NewsArticle) -> Unit,
+    onTogglePinNews: (NewsArticle) -> Unit,
     onOpenFeaturedSchedule: (ChurchSchedule) -> Unit,
     onRemoveFeaturedSchedule: (ChurchSchedule) -> Unit,
     onAddNews: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier
-    ) {
-        item(key = "hero_banner") {
-            SanctuaryHeroHeader(isAdmin = isAdmin)
-        }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val expandedHeroHeight = 210.dp
+    val collapsedHeroHeight = 62.dp
+    val maxCollapsePx = with(density) { (expandedHeroHeight - collapsedHeroHeight).toPx() }.coerceAtLeast(1f)
+    var collapseOffsetPx by rememberSaveable { mutableFloatStateOf(0f) }
+    val clampedCollapsePx = collapseOffsetPx.coerceIn(0f, maxCollapsePx)
+    val collapseFraction = (clampedCollapsePx / maxCollapsePx).coerceIn(0f, 1f)
 
-        // Featured Important Church Schedules displayed RIGHT ABOVE the Search Bar
-        if (featuredSchedules.isNotEmpty()) {
-            items(featuredSchedules, key = { "featured_schedule_${it.id}" }) { schedule ->
-                FeaturedImportantScheduleCard(
-                    schedule = schedule,
-                    scheduleCategories = scheduleCategories,
-                    isAdmin = isAdmin,
-                    onClick = { onOpenFeaturedSchedule(schedule) },
-                    onRemove = { onRemoveFeaturedSchedule(schedule) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+    var isSearchExpanded by rememberSaveable { mutableStateOf(searchQuery.isNotBlank()) }
+
+    val nestedScrollConnection = remember(maxCollapsePx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && collapseOffsetPx < maxCollapsePx) {
+                    val delta = -available.y
+                    val newOffset = (collapseOffsetPx + delta).coerceIn(0f, maxCollapsePx)
+                    val consumed = newOffset - collapseOffsetPx
+                    collapseOffsetPx = newOffset
+                    return Offset(0f, -consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y > 0f && collapseOffsetPx > 0f) {
+                    val newOffset = (collapseOffsetPx - available.y).coerceIn(0f, maxCollapsePx)
+                    val unconsumedHandled = collapseOffsetPx - newOffset
+                    collapseOffsetPx = newOffset
+                    return Offset(0f, unconsumedHandled)
+                }
+                return Offset.Zero
             }
         }
+    }
 
-        item(key = "search_bar") {
-            EditorialSearchBar(
-                query = searchQuery,
-                onQueryChange = onSearchQueryChange,
-                placeholder = tr("Cari warta atau pengumuman...", "Search news or announcements..."),
-                testTagName = "news_search_input",
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
-
-        item(key = "category_chips") {
-            val lang = LocalAppLanguage.current
-            val selectedItem = remember(newsCategories, selectedCategory) {
-                selectedCategory?.let { code ->
-                    newsCategories.firstOrNull { it.resolvedCode().equals(code, ignoreCase = true) }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+    ) {
+        SanctuaryHeroHeader(
+            isAdmin = isAdmin,
+            mainThemeConfig = mainThemeConfig,
+            collapseFraction = collapseFraction,
+            onExpandRequested = {
+                scope.launch {
+                    val start = collapseOffsetPx
+                    animate(initialValue = start, targetValue = 0f) { value, _ ->
+                        collapseOffsetPx = value
+                    }
                 }
             }
-            CategoryFilterRow(
-                items = newsCategories,
-                selected = selectedItem,
-                labelProvider = { it.localizedLabel(lang) },
-                keyProvider = { it.resolvedCode() },
-                onSelect = { item -> onSelectCategory(item?.resolvedCode()) }
-            )
-        }
+        )
+
+        LazyColumn(
+            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            // Featured Important Church Schedules displayed right above the Category + Search row
+            if (featuredSchedules.isNotEmpty()) {
+                items(featuredSchedules, key = { "featured_schedule_${it.id}" }) { schedule ->
+                    FeaturedImportantScheduleCard(
+                        schedule = schedule,
+                        scheduleCategories = scheduleCategories,
+                        isAdmin = isAdmin,
+                        onClick = { onOpenFeaturedSchedule(schedule) },
+                        onRemove = { onRemoveFeaturedSchedule(schedule) },
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
+            item(key = "category_chips") {
+                val lang = LocalAppLanguage.current
+                val selectedItem = remember(newsCategories, selectedCategory) {
+                    selectedCategory?.let { code ->
+                        newsCategories.firstOrNull { it.resolvedCode().equals(code, ignoreCase = true) }
+                    }
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp)
+                    ) {
+                        val searchActive = isSearchExpanded || searchQuery.isNotBlank()
+                        Surface(
+                            shape = CircleShape,
+                            color = if (searchActive) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (searchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            IconButton(
+                                onClick = { isSearchExpanded = !isSearchExpanded },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("news_search_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = tr("Cari warta", "Search news"),
+                                    tint = if (searchActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+
+                        CategoryFilterRow(
+                            items = newsCategories,
+                            selected = selectedItem,
+                            labelProvider = { it.localizedLabel(lang) },
+                            keyProvider = { it.resolvedCode() },
+                            onSelect = { item -> onSelectCategory(item?.resolvedCode()) },
+                            contentPadding = PaddingValues(start = 8.dp, end = 16.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = isSearchExpanded) {
+                        EditorialSearchBar(
+                            query = searchQuery,
+                            onQueryChange = onSearchQueryChange,
+                            placeholder = tr("Cari warta atau pengumuman...", "Search news or announcements..."),
+                            testTagName = "news_search_input",
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            }
 
         when (newsState) {
             is UiState.Loading -> {
@@ -415,13 +545,16 @@ private fun NewsListPane(
                             newsCategories = newsCategories,
                             isSelected = article.id == selectedArticleId,
                             isBookmarked = bookmarkedIds.contains(article.id),
+                            isAdmin = isAdmin,
                             onClick = { onArticleClick(article) },
                             onToggleBookmark = { onToggleBookmark(article) },
+                            onTogglePin = { onTogglePinNews(article) },
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
                 }
             }
+        }
         }
     }
 }
@@ -569,7 +702,7 @@ private fun FeaturedImportantScheduleCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = tr("Keluarkan dari Berita", "Remove from News"),
+                                contentDescription = tr("Keluarkan dari Utama", "Remove from Main"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -609,18 +742,37 @@ private fun FeaturedImportantScheduleCard(
 }
 
 @Composable
-private fun SanctuaryHeroHeader(isAdmin: Boolean) {
+private fun SanctuaryHeroHeader(
+    isAdmin: Boolean,
+    mainThemeConfig: MainThemeConfig?,
+    collapseFraction: Float,
+    onExpandRequested: () -> Unit
+) {
+    val currentHeight = lerp(210.dp, 62.dp, collapseFraction)
+    val verticalPadding = lerp(8.dp, 6.dp, collapseFraction)
+    val expandedAlpha = (1f - collapseFraction * 1.85f).coerceIn(0f, 1f)
+    val retractedAlpha = ((collapseFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(210.dp)
+            .padding(horizontal = 16.dp, vertical = verticalPadding)
+            .height(currentHeight)
             .clip(MaterialTheme.shapes.large)
+            .then(
+                if (collapseFraction > 0.5f) {
+                    Modifier.clickable(onClick = onExpandRequested)
+                } else {
+                    Modifier
+                }
+            )
+            .testTag("main_hero_header")
     ) {
-        AsyncImage(
-            model = R.drawable.img_hero_sanctuary,
+        BulletinCoverImage(
+            coverPreset = CoverPreset.SANCTUARY,
+            imageUrl = mainThemeConfig?.imageUrl,
+            imageBase64 = mainThemeConfig?.imageBase64,
             contentDescription = tr("Ilustrasi Gereja SIB Toburon", "SIB Toburon Church Illustration"),
-            contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
         Box(
@@ -635,21 +787,83 @@ private fun SanctuaryHeroHeader(isAdmin: Boolean) {
                     )
                 )
         )
-        Column(
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(18.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+
+        if (expandedAlpha > 0.01f) {
+            Column(
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(expandedAlpha)
+                    .padding(18.dp)
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isAdmin) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.testTag("main_hero_admin_badge")
+                        ) {
+                            Text(
+                                text = tr("Admin Gereja", "Church Admin"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column {
+                    Text(
+                        text = tr("SIB Toburon", "SIB Toburon"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        modifier = Modifier.testTag("main_hero_title")
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = tr(
+                            "Bersatu dalam Kasih, Bertumbuh dalam Iman",
+                            "United in Love, Growing in Faith"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.testTag("main_hero_tagline")
+                    )
+                }
+            }
+        }
+
+        if (retractedAlpha > 0.01f) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(retractedAlpha)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Text(
+                    text = tr("SIB Toburon", "SIB Toburon"),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("main_hero_retracted_title")
+                )
                 if (isAdmin) {
+                    Spacer(Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.secondary
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.testTag("main_hero_retracted_admin_badge")
                     ) {
                         Text(
                             text = tr("Admin Gereja", "Church Admin"),
@@ -660,35 +874,21 @@ private fun SanctuaryHeroHeader(isAdmin: Boolean) {
                     }
                 }
             }
-
-            Column {
-                Text(
-                    text = tr("SIB Toburon", "SIB Toburon"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = tr(
-                        "Bersatu dalam Kasih, Bertumbuh dalam Iman",
-                        "United in Love, Growing in Faith"
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.88f)
-                )
-            }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewsArticleCard(
     article: NewsArticle,
     newsCategories: List<DynamicCategoryItem>,
     isSelected: Boolean,
     isBookmarked: Boolean,
+    isAdmin: Boolean,
     onClick: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onTogglePin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val containerColor = if (isSelected) {
@@ -700,6 +900,11 @@ private fun NewsArticleCard(
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = if (article.pinned) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
+        } else {
+            null
+        },
         elevation = CardDefaults.cardElevation(defaultElevation = if (article.pinned) 3.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
@@ -724,93 +929,134 @@ private fun NewsArticleCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.3f), Color.Transparent)
+                                colors = listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent)
                             )
                         )
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
                     ) {
-                        Text(
-                            text = resolveNewsCategoryLabel(article.category, newsCategories, LocalAppLanguage.current),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (article.pinned) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.secondary
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            Text(
+                                text = resolveNewsCategoryLabel(article.category, newsCategories, LocalAppLanguage.current),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (article.pinned) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondary
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PushPin,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondary,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = tr("Utama", "Featured"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = tr("Utama", "Featured"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                }
+                            }
+                        }
+                        if (!article.published) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.error
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onError,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = tr("Draf", "Draft"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onError
+                                    )
+                                }
                             }
                         }
                     }
-                    if (!article.published) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.error
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.VisibilityOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onError,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = tr("Draf", "Draft"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onError
-                                )
-                            }
-                        }
-                    }
-                }
 
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                ) {
-                    IconButton(
-                        onClick = onToggleBookmark,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.secondaryContainer else Color.White
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isAdmin) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (article.pinned) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    Color.Black.copy(alpha = 0.45f)
+                                }
+                            ) {
+                                IconButton(
+                                    onClick = onTogglePin,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("pin_news_button_${article.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                        contentDescription = if (article.pinned) {
+                                            tr("Nyahsemat berita utama", "Unpin featured news")
+                                        } else {
+                                            tr("Semat sebagai berita utama", "Pin as featured news")
+                                        },
+                                        tint = if (article.pinned) {
+                                            MaterialTheme.colorScheme.onSecondary
+                                        } else {
+                                            Color.White
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.45f)
+                        ) {
+                            IconButton(
+                                onClick = onToggleBookmark,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                                    tint = if (isBookmarked) MaterialTheme.colorScheme.secondaryContainer else Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -844,7 +1090,7 @@ private fun NewsArticleCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = formatIndonesianTimestamp(article.updatedAt ?: article.createdAt, LocalAppLanguage.current),
+                        text = formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, LocalAppLanguage.current),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -867,6 +1113,7 @@ private fun NewsDetailPane(
     showBackButton: Boolean,
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onTogglePin: () -> Unit,
     onPostComment: (text: String, parentCommentId: String?, replyToAuthorName: String?, onComplete: () -> Unit) -> Unit,
     onDeleteComment: (commentId: String) -> Unit,
     onEdit: () -> Unit,
@@ -933,6 +1180,33 @@ private fun NewsDetailPane(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isAdmin) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (article.pinned) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    Color.Black.copy(alpha = 0.5f)
+                                }
+                            ) {
+                                IconButton(
+                                    onClick = onTogglePin,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("detail_pin_news_button_${article.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                        contentDescription = if (article.pinned) {
+                                            tr("Nyahsemat berita utama", "Unpin featured news")
+                                        } else {
+                                            tr("Semat sebagai berita utama", "Pin as featured news")
+                                        },
+                                        tint = if (article.pinned) MaterialTheme.colorScheme.onSecondary else Color.White
+                                    )
+                                }
+                            }
+                        }
                         Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.5f)) {
                             IconButton(onClick = onToggleBookmark, modifier = Modifier.size(48.dp)) {
                                 Icon(
@@ -1039,7 +1313,7 @@ private fun NewsDetailPane(
                 val defaultAuthor = tr("Setiausaha SIB Toburon", "SIB Toburon Secretariat")
                 val byPrefix = tr("Oleh", "By")
                 Text(
-                    text = "$byPrefix ${article.authorName.ifBlank { defaultAuthor }} • ${formatIndonesianTimestamp(article.updatedAt ?: article.createdAt, lang)}",
+                    text = "$byPrefix ${article.authorName.ifBlank { defaultAuthor }} • ${formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, lang)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

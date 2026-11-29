@@ -40,10 +40,12 @@ import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Schedule
@@ -92,16 +94,21 @@ import com.example.data.AdminMember
 import com.example.data.AppVersionConfig
 import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchMemberPublic
+import com.example.data.CoverPreset
 import com.example.data.DynamicCategoryItem
+import com.example.data.MainThemeConfig
 import com.example.data.MemberRegistrationConfig
+import com.example.data.NewsCoverPresetItem
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.components.AdminGoogleUsersView
+import com.example.ui.components.AdminMainThemeView
 import com.example.ui.components.AdminManageAdministratorView
 import com.example.ui.components.AdminManageEventsView
 import com.example.ui.components.AdminMemberIdCardDialog
 import com.example.ui.components.AdminMemberRegistrationQrView
 import com.example.ui.components.AdminNavigationColumnCard
+import com.example.ui.components.AdminNewsPresetsView
 import com.example.ui.components.AdminQuickRegistrationQrTile
 import com.example.ui.components.AdminStatPill
 import com.example.ui.components.AdminSubPageHeader
@@ -122,6 +129,8 @@ private enum class MemberSortOrder {
 
 private enum class AdminSection {
     MANAGE_EVENTS,
+    MAIN_THEME,
+    NEWS_PRESETS,
     CHURCH_MEMBERS,
     GOOGLE_USERS,
     MANAGE_ADMINISTRATOR,
@@ -159,6 +168,9 @@ fun AdminScreen(
     memberRegistrationConfig: MemberRegistrationConfig?,
     newsCategories: List<DynamicCategoryItem>,
     scheduleCategories: List<DynamicCategoryItem>,
+    galleryCategories: List<DynamicCategoryItem>,
+    mainThemeConfig: MainThemeConfig?,
+    newsCoverPresets: List<NewsCoverPresetItem>,
     onSearchQueryChange: (String) -> Unit,
     onMemberClick: (String) -> Unit,
     onDismissMemberDetail: () -> Unit,
@@ -168,13 +180,24 @@ fun AdminScreen(
     onExportMemberCvPdf: (ChurchMemberDetail) -> Unit = {},
     onScanMemberQrClick: () -> Unit,
     onExportMembersClick: () -> Unit,
-    onAddNewsClick: () -> Unit,
-    onAddScheduleClick: () -> Unit,
-    onAddPhotoClick: () -> Unit,
     onSaveNewsCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteNewsCategory: (code: String, onDone: () -> Unit) -> Unit,
     onSaveScheduleCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteScheduleCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onSaveGalleryCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
+    onDeleteGalleryCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onSaveMainTheme: (imageUrl: String?, imageBase64: String?) -> Unit,
+    onResetMainTheme: () -> Unit,
+    onSaveNewsCoverPreset: (
+        existingCode: String?,
+        labelMs: String,
+        labelEn: String,
+        fallbackPreset: CoverPreset,
+        imageUrl: String?,
+        imageBase64: String?,
+        onDone: () -> Unit
+    ) -> Unit,
+    onDeleteNewsCoverPreset: (code: String, onDone: () -> Unit) -> Unit,
     onOpenAddAdminDialog: () -> Unit,
     onRemoveAdminMember: (String) -> Unit,
     onCopyUid: (String) -> Unit,
@@ -278,20 +301,56 @@ fun AdminScreen(
                             }
                         }
 
-                        // 1. Manage Events
+                        // 1. Manage Categories (Events)
                         AdminNavigationColumnCard(
                             icon = Icons.AutoMirrored.Filled.EventNote,
                             iconBgColor = MaterialTheme.colorScheme.primaryContainer,
                             iconTintColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            title = tr("Urus Acara", "Manage Events"),
+                            title = tr("Urus Kategori", "Manage Categories"),
                             subtitle = tr(
-                                "Berita, jadual, galeri, ahli & kategori berita/jadual",
-                                "News, schedule, gallery, member & category management"
+                                "Kategori Berita, Jadual & Galeri Foto",
+                                "News, Schedule & Photo Gallery categories"
                             ),
-                            badgeText = tr("6 Alat", "6 Tools"),
+                            badgeText = tr("3 Kategori", "3 Categories"),
                             onClick = { activeSection = AdminSection.MANAGE_EVENTS },
                             cardTestTag = "admin_manage_events_card",
                             badgeTestTag = "admin_manage_events_badge"
+                        )
+
+                        // 1b. Main Tab Theme Image
+                        AdminNavigationColumnCard(
+                            icon = Icons.Filled.Palette,
+                            iconBgColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTintColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            title = tr("Tema Tab Utama", "Main Tab Theme"),
+                            subtitle = tr(
+                                "Ubah gambar latar kad SIB Toburon pada tab Utama",
+                                "Edit the SIB Toburon header background image on the Main tab"
+                            ),
+                            badgeText = if (mainThemeConfig?.hasCustomImage() == true) {
+                                tr("Tersuai", "Custom")
+                            } else {
+                                tr("Asal", "Default")
+                            },
+                            onClick = { activeSection = AdminSection.MAIN_THEME },
+                            cardTestTag = "admin_main_theme_card",
+                            badgeTestTag = "admin_main_theme_badge"
+                        )
+
+                        // 1c. News Cover Presets
+                        AdminNavigationColumnCard(
+                            icon = Icons.Filled.Collections,
+                            iconBgColor = MaterialTheme.colorScheme.secondaryContainer,
+                            iconTintColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            title = tr("Gambar Praset Berita", "News Preset Images"),
+                            subtitle = tr(
+                                "Tambah, edit atau padam praset gambar untuk tambah berita",
+                                "Add, edit, or delete preset cover images for adding news"
+                            ),
+                            badgeText = tr("${newsCoverPresets.size} Praset", "${newsCoverPresets.size} Presets"),
+                            onClick = { activeSection = AdminSection.NEWS_PRESETS },
+                            cardTestTag = "admin_news_presets_card",
+                            badgeTestTag = "admin_news_presets_badge"
                         )
 
                         // 2. Church Members
@@ -402,16 +461,35 @@ fun AdminScreen(
                 AdminManageEventsView(
                     newsCategories = newsCategories,
                     scheduleCategories = scheduleCategories,
+                    galleryCategories = galleryCategories,
                     isBusy = isBusy,
                     onBack = { activeSection = null },
-                    onAddNewsClick = onAddNewsClick,
-                    onAddScheduleClick = onAddScheduleClick,
-                    onAddPhotoClick = onAddPhotoClick,
-                    onAddMemberClick = onAddMember,
                     onSaveNewsCategory = onSaveNewsCategory,
                     onDeleteNewsCategory = onDeleteNewsCategory,
                     onSaveScheduleCategory = onSaveScheduleCategory,
-                    onDeleteScheduleCategory = onDeleteScheduleCategory
+                    onDeleteScheduleCategory = onDeleteScheduleCategory,
+                    onSaveGalleryCategory = onSaveGalleryCategory,
+                    onDeleteGalleryCategory = onDeleteGalleryCategory
+                )
+            }
+
+            AdminSection.MAIN_THEME -> {
+                AdminMainThemeView(
+                    mainThemeConfig = mainThemeConfig,
+                    isBusy = isBusy,
+                    onBack = { activeSection = null },
+                    onSaveTheme = onSaveMainTheme,
+                    onResetTheme = onResetMainTheme
+                )
+            }
+
+            AdminSection.NEWS_PRESETS -> {
+                AdminNewsPresetsView(
+                    presets = newsCoverPresets,
+                    isBusy = isBusy,
+                    onBack = { activeSection = null },
+                    onSavePreset = onSaveNewsCoverPreset,
+                    onDeletePreset = onDeleteNewsCoverPreset
                 )
             }
 

@@ -18,6 +18,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
@@ -27,6 +32,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.messaging.messaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.TimeUnit
 
 object BulletinNotificationManager {
     private const val TAG = "BulletinFCM"
@@ -38,6 +44,18 @@ object BulletinNotificationManager {
     private const val KEY_SCHEDULES_ENABLED = "schedules_enabled"
     private const val KEY_FCM_TOKEN = "fcm_token"
     private const val KEY_NOTIFIED_VERSION_CODE = "last_notified_update_version_code"
+    private const val KEY_IS_ADMIN_CACHED = "is_admin_cached"
+    private const val KEY_BASELINE_INITIALIZED = "notif_baseline_initialized"
+    private const val KEY_ADMIN_BASELINE_INITIALIZED = "notif_admin_baseline_initialized"
+    private const val KEY_LAST_BASELINE_MS = "notif_last_baseline_ms"
+    private const val KEY_LAST_ADMIN_BASELINE_MS = "notif_last_admin_baseline_ms"
+    private const val KEY_LAST_AUTH_UID = "notif_last_auth_uid"
+    private const val KEY_SEEN_EVENT_IDS = "notif_seen_event_ids"
+    private const val MAX_SEEN_EVENT_IDS = 200
+    private const val GUEST_SESSION_KEY = "__guest__"
+    private const val BACKGROUND_SYNC_WORK_NAME = "sib_toburon_bulletin_bg_sync"
+
+    private val eventDedupLock = Any()
 
     const val CHANNEL_ID = "bulletin_updates_channel"
     const val TOPIC_NEWS = "sib_toburon_news"
@@ -81,6 +99,239 @@ object BulletinNotificationManager {
         prefs(context).edit { putString(KEY_FCM_TOKEN, token) }
     }
 
+    fun setAdminCached(context: Context, isAdmin: Boolean) {
+        prefs(context).edit { putBoolean(KEY_IS_ADMIN_CACHED, isAdmin) }
+    }
+
+    fun isAdminCached(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_IS_ADMIN_CACHED, false)
+
+    fun prepareSessionForUser(context: Context, userId: String?) = synchronized(eventDedupLock) {
+        val sessionKey = userId?.takeIf { it.isNotBlank() } ?: GUEST_SESSION_KEY
+        val sp = prefs(context)
+        val previousKey = sp.getString(KEY_LAST_AUTH_UID, null)
+        if (previousKey != sessionKey) {
+            sp.edit(commit = true) {
+                putString(KEY_LAST_AUTH_UID, sessionKey)
+                putBoolean(KEY_BASELINE_INITIALIZED, false)
+                putLong(KEY_LAST_BASELINE_MS, 0L)
+                putBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false)
+                putLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
+                putString(KEY_SEEN_EVENT_IDS, "")
+                if (sessionKey == GUEST_SESSION_KEY) {
+                    putBoolean(KEY_IS_ADMIN_CACHED, false)
+                }
+            }
+        }
+    }
+
+    fun clearSessionOnSignOut(context: Context) {
+        synchronized(eventDedupLock) {
+            prefs(context).edit(commit = true) {
+                remove(KEY_LAST_AUTH_UID)
+                putBoolean(KEY_BASELINE_INITIALIZED, false)
+                putLong(KEY_LAST_BASELINE_MS, 0L)
+                putBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false)
+                putLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
+                putString(KEY_SEEN_EVENT_IDS, "")
+                putBoolean(KEY_IS_ADMIN_CACHED, false)
+            }
+        }
+        try {
+            Firebase.messaging.unsubscribeFromTopic(TOPIC_ADMIN_MEMBERS)
+                .addOnFailureListener { Log.w(TAG, "Gagal berhenti melanggan $TOPIC_ADMIN_MEMBERS", it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "FCM topic unsubscribe on sign-out skipped: ${e.message}")
+        }
+    }
+
+    fun isBaselineInitialized(context: Context): Boolean =
+        synchronized(eventDedupLock) {
+            val sp = prefs(context)
+            sp.getBoolean(KEY_BASELINE_INITIALIZED, false) &&
+                sp.getLong(KEY_LAST_BASELINE_MS, 0L) > 0L
+        }
+
+    fun isAdminBaselineInitialized(context: Context): Boolean =
+        synchronized(eventDedupLock) {
+            val sp = prefs(context)
+            sp.getBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false) &&
+                sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L) > 0L
+        }
+
+    private fun readSeenIdsLocked(context: Context): MutableList<String> {
+        val raw = prefs(context).getString(KEY_SEEN_EVENT_IDS, "").orEmpty()
+        if (raw.isBlank()) return mutableListOf()
+        return raw.split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+    }
+
+    private fun writeSeenIdsLocked(
+        context: Context,
+        seenIds: List<String>,
+        extra: android.content.SharedPreferences.Editor.() -> Unit = {}
+    ) {
+        val bounded = seenIds.distinct().takeLast(MAX_SEEN_EVENT_IDS)
+        prefs(context).edit(commit = true) {
+            putString(KEY_SEEN_EVENT_IDS, bounded.joinToString("\n"))
+            extra()
+        }
+    }
+
+    fun seedBaselineIfNeeded(
+        context: Context,
+        events: List<Pair<String, Long>>,
+        fallbackBaselineMs: Long = (System.currentTimeMillis() - 5_000L).coerceAtLeast(1L)
+    ): Boolean = synchronized(eventDedupLock) {
+        val sp = prefs(context)
+        val alreadyInit = sp.getBoolean(KEY_BASELINE_INITIALIZED, false) &&
+            sp.getLong(KEY_LAST_BASELINE_MS, 0L) > 0L
+        if (alreadyInit) return false
+        val seenIds = readSeenIdsLocked(context)
+        var maxTs = sp.getLong(KEY_LAST_BASELINE_MS, 0L)
+        events.forEach { (rawId, ts) ->
+            val id = rawId.replace("\n", "").trim()
+            if (id.isNotEmpty() && id !in seenIds) {
+                seenIds.add(id)
+            }
+            if (ts > maxTs) maxTs = ts
+        }
+        val effectiveBaseline = if (maxTs > 0L) maxTs else fallbackBaselineMs.coerceAtLeast(1L)
+        writeSeenIdsLocked(context, seenIds) {
+            putBoolean(KEY_BASELINE_INITIALIZED, true)
+            putLong(KEY_LAST_BASELINE_MS, effectiveBaseline)
+        }
+        true
+    }
+
+    fun seedAdminBaselineIfNeeded(
+        context: Context,
+        memberEvents: List<Pair<String, Long>>,
+        fallbackBaselineMs: Long = (System.currentTimeMillis() - 5_000L).coerceAtLeast(1L)
+    ): Boolean = synchronized(eventDedupLock) {
+        val sp = prefs(context)
+        val alreadyInit = sp.getBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false) &&
+            sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L) > 0L
+        if (alreadyInit) return false
+        val seenIds = readSeenIdsLocked(context)
+        var maxTs = sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
+        memberEvents.forEach { (rawId, ts) ->
+            val id = rawId.replace("\n", "").trim()
+            if (id.isNotEmpty() && id !in seenIds) {
+                seenIds.add(id)
+            }
+            if (ts > maxTs) maxTs = ts
+        }
+        val effectiveBaseline = if (maxTs > 0L) maxTs else fallbackBaselineMs.coerceAtLeast(1L)
+        writeSeenIdsLocked(context, seenIds) {
+            putBoolean(KEY_ADMIN_BASELINE_INITIALIZED, true)
+            putLong(KEY_LAST_ADMIN_BASELINE_MS, effectiveBaseline)
+        }
+        true
+    }
+
+    fun shouldCheckNewEvent(
+        context: Context,
+        eventId: String,
+        createdAtMs: Long,
+        isMemberRegistration: Boolean = false
+    ): Boolean = synchronized(eventDedupLock) {
+        val cleanId = eventId.replace("\n", "").trim()
+        if (cleanId.isEmpty()) return@synchronized false
+
+        val sp = prefs(context)
+        val seenIds = readSeenIdsLocked(context)
+        if (cleanId in seenIds) return@synchronized false
+
+        val baselineMs = if (isMemberRegistration) {
+            sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
+        } else {
+            sp.getLong(KEY_LAST_BASELINE_MS, 0L)
+        }
+        if (baselineMs <= 0L || (createdAtMs in 1L..baselineMs)) {
+            return@synchronized false
+        }
+        true
+    }
+
+    fun markEventSeen(
+        context: Context,
+        eventId: String
+    ) = synchronized(eventDedupLock) {
+        val cleanId = eventId.replace("\n", "").trim()
+        if (cleanId.isEmpty()) return@synchronized
+        val seenIds = readSeenIdsLocked(context)
+        if (cleanId !in seenIds) {
+            seenIds.add(cleanId)
+            writeSeenIdsLocked(context, seenIds)
+        }
+    }
+
+    fun tryMarkEventAsNewAndSeen(
+        context: Context,
+        eventId: String,
+        createdAtMs: Long,
+        isMemberRegistration: Boolean = false
+    ): Boolean = synchronized(eventDedupLock) {
+        val cleanId = eventId.replace("\n", "").trim()
+        if (cleanId.isEmpty()) return@synchronized false
+
+        val sp = prefs(context)
+        val seenIds = readSeenIdsLocked(context)
+        if (cleanId in seenIds) return@synchronized false
+
+        val baselineMs = if (isMemberRegistration) {
+            sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
+        } else {
+            sp.getLong(KEY_LAST_BASELINE_MS, 0L)
+        }
+        if (baselineMs <= 0L || createdAtMs in 1L..baselineMs) {
+            seenIds.add(cleanId)
+            writeSeenIdsLocked(context, seenIds)
+            return@synchronized false
+        }
+
+        seenIds.add(cleanId)
+        writeSeenIdsLocked(context, seenIds)
+        true
+    }
+
+    fun scheduleBackgroundSync(context: Context) {
+        val appContext = context.applicationContext
+        if (!isMasterPushEnabled(appContext)) {
+            cancelBackgroundSync(appContext)
+            return
+        }
+        runCatching {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = PeriodicWorkRequestBuilder<BulletinBackgroundSyncWorker>(
+                15, TimeUnit.MINUTES
+            )
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
+                BACKGROUND_SYNC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Gagal menjadualkan penyegerakan latar WorkManager: ${err.message}")
+        }
+    }
+
+    fun cancelBackgroundSync(context: Context) {
+        runCatching {
+            WorkManager.getInstance(context.applicationContext)
+                .cancelUniqueWork(BACKGROUND_SYNC_WORK_NAME)
+        }.onFailure { err ->
+            Log.w(TAG, "Gagal membatalkan penyegerakan latar WorkManager: ${err.message}")
+        }
+    }
+
     fun savePreferences(
         context: Context,
         newsEnabled: Boolean,
@@ -104,6 +355,7 @@ object BulletinNotificationManager {
             masterEnabled = false,
             optedOut = true
         )
+        cancelBackgroundSync(context)
         syncTopicSubscriptions(
             context = context,
             newsEnabled = false,
@@ -131,6 +383,7 @@ object BulletinNotificationManager {
             masterEnabled = true,
             optedOut = false
         )
+        scheduleBackgroundSync(context)
     }
 
     fun buildTokenDocId(token: String): String {
@@ -250,6 +503,14 @@ object BulletinNotificationManager {
             masterEnabled = masterEnabled,
             optedOut = optedOut
         )
+        if (!optedOut) {
+            setAdminCached(context, isAdmin)
+        }
+        if (masterEnabled && !optedOut) {
+            scheduleBackgroundSync(context)
+        } else {
+            cancelBackgroundSync(context)
+        }
         val effectiveNews = masterEnabled && newsEnabled
         val effectiveSchedules = masterEnabled && schedulesEnabled
         val effectiveAdmin = masterEnabled && isAdmin

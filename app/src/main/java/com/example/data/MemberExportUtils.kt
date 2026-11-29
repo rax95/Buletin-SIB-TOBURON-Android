@@ -590,7 +590,6 @@ object MemberExportUtils {
         val baptismStatus = member.resolvedBaptismStatus()
         val isBaptized = baptismStatus == BaptismStatus.DIBAPTIS
         val baptismDisplay = baptismStatus.localizedLabel(lang)
-        val denominationDisplay = member.denomination.trim().takeIf { it.isNotEmpty() } ?: "-"
         val emailDisplay = member.memberEmail?.trim()?.takeIf { it.isNotEmpty() }
             ?: AppLanguageManager.tr("Belum dipautkan", "Not linked yet")
 
@@ -819,28 +818,19 @@ object MemberExportUtils {
                 AppLanguageManager.tr("Umur", "Age"),
                 ageDisplay, rowLabelPaint, rowValuePaint, dividerColor
             )
+            val hasSpouseRow = isMarried || !member.spouseName.isNullOrBlank()
             mainY = drawDetailKeyValueRow(
                 canvas, mainX, mainY, mainW,
                 AppLanguageManager.tr("Jantina", "Gender"),
-                genderDisplay, rowLabelPaint, rowValuePaint, dividerColor,
-                drawBottomDivider = false
-            )
-            mainY += 18f
-
-            // Section 2: Family & Marital Status
-            mainY = drawCvSectionHeader(
-                canvas,
-                title = AppLanguageManager.tr("KELUARGA & PERKAHWINAN", "FAMILY & MARITAL STATUS"),
-                x = mainX, y = mainY, width = mainW,
-                pineColor = pineDeep, goldColor = goldAccent, ruleColor = dividerColor
+                genderDisplay, rowLabelPaint, rowValuePaint, dividerColor
             )
             mainY = drawDetailKeyValueRow(
                 canvas, mainX, mainY, mainW,
                 AppLanguageManager.tr("Status Perkahwinan", "Marital Status"),
                 maritalDisplay, rowLabelPaint, rowValuePaint, dividerColor,
-                drawBottomDivider = isMarried || !member.spouseName.isNullOrBlank()
+                drawBottomDivider = hasSpouseRow
             )
-            if (isMarried || !member.spouseName.isNullOrBlank()) {
+            if (hasSpouseRow) {
                 mainY = drawDetailKeyValueRow(
                     canvas, mainX, mainY, mainW,
                     member.resolvedSpouseFieldLabel(lang),
@@ -850,7 +840,7 @@ object MemberExportUtils {
             }
             mainY += 18f
 
-            // Section 3: Spiritual & Church Membership Record
+            // Section 2: Spiritual & Church Membership Record
             mainY = drawCvSectionHeader(
                 canvas,
                 title = AppLanguageManager.tr("REKOD KEROHANIAN & KEANGGOTAAN", "SPIRITUAL & MEMBERSHIP RECORD"),
@@ -861,11 +851,6 @@ object MemberExportUtils {
                 canvas, mainX, mainY, mainW,
                 AppLanguageManager.tr("Status Baptisan", "Baptism Status"),
                 baptismDisplay, rowLabelPaint, rowValuePaint, dividerColor
-            )
-            mainY = drawDetailKeyValueRow(
-                canvas, mainX, mainY, mainW,
-                AppLanguageManager.tr("Denominasi Gereja", "Church Denomination"),
-                denominationDisplay, rowLabelPaint, rowValuePaint, dividerColor
             )
             mainY = drawDetailKeyValueRow(
                 canvas, mainX, mainY, mainW,

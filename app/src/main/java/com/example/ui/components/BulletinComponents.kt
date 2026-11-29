@@ -160,11 +160,12 @@ fun <T> CategoryFilterRow(
     onSelect: (T?) -> Unit,
     modifier: Modifier = Modifier,
     allLabel: String = tr("Semua", "All"),
-    keyProvider: (T) -> Any = labelProvider
+    keyProvider: (T) -> Any = labelProvider,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp)
 ) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = contentPadding,
         modifier = modifier.fillMaxWidth()
     ) {
         item(key = "all_chip") {

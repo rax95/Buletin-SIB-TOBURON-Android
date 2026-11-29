@@ -157,9 +157,13 @@
           "type": "boolean",
           "description": "Status publikasi jadwal ke seluruh jemaat"
         },
+        "pinned": {
+          "type": "boolean",
+          "description": "Penanda jadwal disematkan di bahagian atas tab Jadual"
+        },
         "featuredInNews": {
           "type": "boolean",
-          "description": "Penanda kegiatan penting yang ditampilkan di atas pencarian pada menu utama Berita"
+          "description": "Penanda kegiatan penting yang ditampilkan di atas pencarian pada tab Utama"
         },
         "authorId": {
           "type": "string",
@@ -709,6 +713,77 @@
         }
       },
       "required": ["portalUrl", "accessToken", "enabled", "updatedBy", "updatedAt"]
+    },
+    "MainThemeConfig": {
+      "title": "MainThemeConfig",
+      "description": "Konfigurasi gambar tema kad atas pada tab Utama (/app_config/main_theme).",
+      "type": "object",
+      "properties": {
+        "imageUrl": {
+          "type": "string",
+          "description": "URL HTTPS gambar tema opsional (maks 1000 aksara)"
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Gambar tema terkompresi Base64 opsional (maks 260000 aksara)"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID admin yang mengemas kini tema"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["updatedBy", "updatedAt"]
+    },
+    "NewsCoverPresetItem": {
+      "title": "NewsCoverPresetItem",
+      "description": "Praset gambar sampul untuk pilihan semasa menambah/mengedit berita oleh Admin.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Kod unik praset (1-40 aksara alfanumerik/garis bawah)"
+        },
+        "labelMs": {
+          "type": "string",
+          "description": "Nama praset dalam Bahasa Melayu (1-60 aksara)"
+        },
+        "labelEn": {
+          "type": "string",
+          "description": "Nama praset dalam Bahasa Inggeris (1-60 aksara)"
+        },
+        "fallbackPreset": {
+          "type": "string",
+          "enum": ["SANCTUARY", "WORSHIP", "FELLOWSHIP"],
+          "description": "Ilustrasi asas terbina sekiranya tiada gambar tersuai"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "URL gambar HTTPS opsional (maks 1000 aksara)"
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Gambar praset terkompresi Base64 opsional (maks 260000 aksara)"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Susunan paparan praset"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID admin yang mengemas kini praset"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["code", "labelMs", "labelEn", "fallbackPreset", "sortOrder", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -766,7 +841,7 @@
     },
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AppVersionConfig" },
-      "description": "Konfigurasi aplikasi (/app_config/version untuk versi aplikasi & /app_config/member_registration untuk pautan QR pendaftaran web)"
+      "description": "Konfigurasi aplikasi (/app_config/version, /app_config/member_registration, dan /app_config/main_theme)"
     },
     "/news_categories/{catId}": {
       "schema": { "$ref": "#/entities/DynamicCategoryItem" },
@@ -775,6 +850,14 @@
     "/schedule_categories/{catId}": {
       "schema": { "$ref": "#/entities/DynamicCategoryItem" },
       "description": "Senarai kategori jadual kegiatan yang diuruskan secara dinamik oleh Admin"
+    },
+    "/gallery_categories/{catId}": {
+      "schema": { "$ref": "#/entities/DynamicCategoryItem" },
+      "description": "Senarai kategori galeri foto yang diuruskan secara dinamik oleh Admin"
+    },
+    "/news_cover_presets/{presetId}": {
+      "schema": { "$ref": "#/entities/NewsCoverPresetItem" },
+      "description": "Senarai praset gambar sampul berita yang boleh ditambah, diedit dan dipadam oleh Admin"
     }
   }
 }

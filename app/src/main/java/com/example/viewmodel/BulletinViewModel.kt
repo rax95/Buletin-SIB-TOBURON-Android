@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +18,7 @@ import com.example.data.FellowshipGroup
 import com.example.data.GalleryCategory
 import com.example.data.GalleryComment
 import com.example.data.GalleryPhoto
+import com.example.data.MainThemeConfig
 import com.example.data.MaritalStatus
 import com.example.data.MemberGender
 import com.example.data.MemberQrUtils
@@ -24,6 +26,7 @@ import com.example.data.MemberRegistrationConfig
 import com.example.data.NewsArticle
 import com.example.data.NewsCategory
 import com.example.data.NewsComment
+import com.example.data.NewsCoverPresetItem
 import com.example.data.ScheduleCategory
 import com.example.data.UiState
 import com.example.data.UserBookmark
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -53,7 +57,8 @@ class BulletinViewModel(
     val currentUserId: String?,
     val userEmail: String?,
     val userDisplayName: String?,
-    val emailVerified: Boolean
+    val emailVerified: Boolean,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val isGuest: Boolean = currentUserId.isNullOrBlank()
@@ -85,6 +90,9 @@ class BulletinViewModel(
         )
 
     init {
+        appContext?.let { ctx ->
+            BulletinNotificationManager.prepareSessionForUser(ctx, currentUserId)
+        }
         if (!isGuest && !currentUserId.isNullOrBlank()) {
             viewModelScope.launch {
                 repository.recordSignedInUser(userDisplayName, userEmail)
@@ -96,9 +104,98 @@ class BulletinViewModel(
         viewModelScope.launch {
             isAdmin.flatMapLatest { admin ->
                 var hydratedForStream = false
-                repository.observeNotificationEvents(currentUserId, admin)
-                    .map { events ->
-                        val result = if (!hydratedForStream) {
+                repository.observeNotificationEventsWithMetadata(currentUserId, admin)
+                    .filter { !it.isFromCache }
+                    .map { snapshot ->
+                        val events = snapshot.events
+                        val ctx = appContext
+                        val result = if (ctx != null) {
+                            val publicEvents = events.filter {
+                                !it.eventType.equals(
+                                    BulletinNotificationManager.TYPE_MEMBER_REGISTERED,
+                                    ignoreCase = true
+                                )
+                            }
+                            val memberEvents = events.filter {
+                                it.eventType.equals(
+                                    BulletinNotificationManager.TYPE_MEMBER_REGISTERED,
+                                    ignoreCase = true
+                                )
+                            }
+                            val newlySeen = mutableListOf<com.example.data.NotificationEvent>()
+
+                            if (!BulletinNotificationManager.isBaselineInitialized(ctx)) {
+                                BulletinNotificationManager.seedBaselineIfNeeded(
+                                    ctx,
+                                    publicEvents.map { it.id to (it.createdAt?.toDate()?.time ?: 0L) }
+                                )
+                                seenNotificationEventIds.addAll(publicEvents.map { it.id })
+                            } else {
+                                publicEvents.forEach { event ->
+                                    val ts = event.createdAt?.toDate()?.time ?: 0L
+                                    if (event.id.isNotBlank() &&
+                                        BulletinNotificationManager.tryMarkEventAsNewAndSeen(
+                                            ctx,
+                                            event.id,
+                                            ts,
+                                            isMemberRegistration = false
+                                        ) &&
+                                        seenNotificationEventIds.add(event.id)
+                                    ) {
+                                        newlySeen.add(event)
+                                    }
+                                }
+                            }
+
+                            if (admin) {
+                                if (!BulletinNotificationManager.isAdminBaselineInitialized(ctx)) {
+                                    BulletinNotificationManager.seedAdminBaselineIfNeeded(
+                                        ctx,
+                                        memberEvents.map { it.id to (it.createdAt?.toDate()?.time ?: 0L) }
+                                    )
+                                    seenNotificationEventIds.addAll(memberEvents.map { it.id })
+                                } else {
+                                    for (event in memberEvents) {
+                                        val ts = event.createdAt?.toDate()?.time ?: 0L
+                                        if (event.id.isBlank()) continue
+                                        if (!BulletinNotificationManager.shouldCheckNewEvent(
+                                                ctx,
+                                                event.id,
+                                                ts,
+                                                isMemberRegistration = true
+                                            )
+                                        ) {
+                                            continue
+                                        }
+                                        val memberExists = repository.doesChurchMemberExist(event.targetId)
+                                        when (memberExists) {
+                                            false -> {
+                                                // Member was already deleted; suppress notification and clean up orphan
+                                                BulletinNotificationManager.markEventSeen(ctx, event.id)
+                                                seenNotificationEventIds.add(event.id)
+                                                viewModelScope.launch {
+                                                    repository.deleteNotificationEventQuietly(event.id)
+                                                }
+                                            }
+                                            true -> {
+                                                if (BulletinNotificationManager.tryMarkEventAsNewAndSeen(
+                                                        ctx,
+                                                        event.id,
+                                                        ts,
+                                                        isMemberRegistration = true
+                                                    ) &&
+                                                    seenNotificationEventIds.add(event.id)
+                                                ) {
+                                                    newlySeen.add(event)
+                                                }
+                                            }
+                                            null -> Unit
+                                        }
+                                    }
+                                }
+                            }
+                            newlySeen
+                        } else if (!hydratedForStream) {
                             seenNotificationEventIds.addAll(events.map { it.id })
                             hydratedForStream = true
                             emptyList()
@@ -161,8 +258,8 @@ class BulletinViewModel(
     private val _selectedScheduleCategory = MutableStateFlow<String?>(null)
     val selectedScheduleCategory: StateFlow<String?> = _selectedScheduleCategory.asStateFlow()
 
-    private val _selectedGalleryCategory = MutableStateFlow<GalleryCategory?>(null)
-    val selectedGalleryCategory: StateFlow<GalleryCategory?> = _selectedGalleryCategory.asStateFlow()
+    private val _selectedGalleryCategory = MutableStateFlow<String?>(null)
+    val selectedGalleryCategory: StateFlow<String?> = _selectedGalleryCategory.asStateFlow()
 
     private val _memberSearchQuery = MutableStateFlow("")
     val memberSearchQuery: StateFlow<String> = _memberSearchQuery.asStateFlow()
@@ -276,6 +373,44 @@ class BulletinViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = ScheduleCategory.defaultCategoryItems()
+        )
+
+    val galleryCategories: StateFlow<List<DynamicCategoryItem>> = repository
+        .observeGalleryCategories(currentUserId)
+        .catch { error ->
+            unwrapOrRethrow("galleryCategories", error)
+            emit(GalleryCategory.defaultCategoryItems())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = GalleryCategory.defaultCategoryItems()
+        )
+
+    // Main Tab Hero Theme Config (/app_config/main_theme)
+    val mainThemeConfig: StateFlow<MainThemeConfig?> = repository
+        .observeMainThemeConfig(currentUserId)
+        .catch { error ->
+            unwrapOrRethrow("mainThemeConfig", error)
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    // Dynamic News Cover Presets (/news_cover_presets/{presetId})
+    val newsCoverPresets: StateFlow<List<NewsCoverPresetItem>> = repository
+        .observeNewsCoverPresets(currentUserId)
+        .catch { error ->
+            unwrapOrRethrow("newsCoverPresets", error)
+            emit(CoverPreset.defaultPresetItems())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CoverPreset.defaultPresetItems()
         )
 
     // Real-time Gallery Comments stream for the currently opened gallery post
@@ -444,8 +579,8 @@ class BulletinViewModel(
         _selectedScheduleCategory.value = categoryCode
     }
 
-    fun selectGalleryCategory(category: GalleryCategory?) {
-        _selectedGalleryCategory.value = category
+    fun selectGalleryCategory(categoryCode: String?) {
+        _selectedGalleryCategory.value = categoryCode
     }
 
     fun setMemberSearchQuery(query: String) {
@@ -604,13 +739,19 @@ class BulletinViewModel(
         imageBase64: String?,
         pinned: Boolean,
         published: Boolean,
+        notifyOnUpdate: Boolean = false,
         onComplete: () -> Unit = {}
     ) {
         val previouslyDraft = existingId != null &&
             (newsState.value as? UiState.Success)?.data
                 ?.firstOrNull { it.id == existingId }?.published == false
-        val willNotify = published && (existingId == null || previouslyDraft)
+        val isUpdateAlert = existingId != null && !previouslyDraft && published && notifyOnUpdate
+        val willNotify = published && (existingId == null || previouslyDraft || notifyOnUpdate)
         val message = when {
+            isUpdateAlert -> AppLanguageManager.tr(
+                "Berita dikemas kini & notifikasi dihantar kepada jemaat.",
+                "News updated & notification sent to the congregation."
+            )
             willNotify -> AppLanguageManager.tr(
                 "Berita diterbitkan & notifikasi dihantar kepada jemaat.",
                 "News published & notification sent to the congregation."
@@ -637,7 +778,8 @@ class BulletinViewModel(
                 repository.updateNews(
                     existingId, title, summary, content, categoryCode, authorName,
                     coverPreset, imageUrl, imageBase64, pinned, published,
-                    notifyOnPublish = previouslyDraft && published
+                    notifyOnPublish = published && (previouslyDraft || notifyOnUpdate),
+                    isUpdateAlert = isUpdateAlert
                 )
             }
         }
@@ -646,6 +788,25 @@ class BulletinViewModel(
     fun deleteNews(newsId: String) {
         runMutation(AppLanguageManager.tr("Berita telah dipadam.", "News item deleted.")) {
             repository.deleteNews(newsId)
+        }
+    }
+
+    fun toggleNewsPinned(article: NewsArticle) {
+        if (!isAdmin.value) return
+        val nextPinned = !article.pinned
+        val message = if (nextPinned) {
+            AppLanguageManager.tr(
+                "Berita disematkan sebagai Berita Utama.",
+                "News pinned as Featured News."
+            )
+        } else {
+            AppLanguageManager.tr(
+                "Berita dikeluarkan daripada Berita Utama.",
+                "News unpinned from Featured News."
+            )
+        }
+        runMutation(message) {
+            repository.setNewsPinned(article.id, nextPinned)
         }
     }
 
@@ -732,6 +893,8 @@ class BulletinViewModel(
         speaker: String,
         recurring: Boolean,
         published: Boolean,
+        pinned: Boolean = false,
+        notifyOnUpdate: Boolean = false,
         onComplete: () -> Unit = {}
     ) {
         val existingSchedule = existingId?.let { id ->
@@ -740,8 +903,13 @@ class BulletinViewModel(
         val previouslyDraft = existingSchedule?.published == false
         val resolvedSortOrder = existingSchedule?.sortOrder?.coerceIn(0L, 9_999_999_999_999L)
             ?: System.currentTimeMillis().coerceIn(0L, 9_999_999_999_999L)
-        val willNotify = published && (existingId == null || previouslyDraft)
+        val isUpdateAlert = existingId != null && !previouslyDraft && published && notifyOnUpdate
+        val willNotify = published && (existingId == null || previouslyDraft || notifyOnUpdate)
         val message = when {
+            isUpdateAlert -> AppLanguageManager.tr(
+                "Jadual dikemas kini & notifikasi dihantar kepada jemaat.",
+                "Schedule updated & notification sent to the congregation."
+            )
             willNotify -> AppLanguageManager.tr(
                 "Jadual diterbitkan & notifikasi dihantar kepada jemaat.",
                 "Schedule published & notification sent to the congregation."
@@ -762,13 +930,14 @@ class BulletinViewModel(
             if (existingId == null) {
                 repository.createSchedule(
                     title, description, categoryCode, dateLabel, timeLabel,
-                    location, speaker, resolvedSortOrder, recurring, published
+                    location, speaker, resolvedSortOrder, recurring, published, pinned
                 )
             } else {
                 repository.updateSchedule(
                     existingId, title, description, categoryCode, dateLabel, timeLabel,
-                    location, speaker, resolvedSortOrder, recurring, published,
-                    notifyOnPublish = previouslyDraft && published
+                    location, speaker, resolvedSortOrder, recurring, published, pinned,
+                    notifyOnPublish = published && (previouslyDraft || notifyOnUpdate),
+                    isUpdateAlert = isUpdateAlert
                 )
             }
         }
@@ -780,18 +949,37 @@ class BulletinViewModel(
         }
     }
 
+    fun toggleSchedulePinned(schedule: ChurchSchedule) {
+        if (!isAdmin.value) return
+        val nextPinned = !schedule.pinned
+        val message = if (nextPinned) {
+            AppLanguageManager.tr(
+                "Jadual disematkan di bahagian atas.",
+                "Schedule pinned to the top."
+            )
+        } else {
+            AppLanguageManager.tr(
+                "Semat jadual dikeluarkan.",
+                "Schedule unpinned."
+            )
+        }
+        runMutation(message) {
+            repository.setSchedulePinned(schedule.id, nextPinned)
+        }
+    }
+
     fun toggleScheduleFeaturedInNews(schedule: ChurchSchedule) {
         if (!isAdmin.value) return
         val nextFeatured = !schedule.featuredInNews
         val message = if (nextFeatured) {
             AppLanguageManager.tr(
-                "Kegiatan ditambah ke menu utama Berita (Penanda Penting).",
-                "Activity pinned to the News home feed (Important Highlight)."
+                "Kegiatan ditambah ke menu Utama (Penanda Penting).",
+                "Activity pinned to the Main tab (Important Highlight)."
             )
         } else {
             AppLanguageManager.tr(
-                "Kegiatan dikeluarkan daripada menu utama Berita.",
-                "Activity removed from the News home feed."
+                "Kegiatan dikeluarkan daripada menu Utama.",
+                "Activity removed from the Main tab."
             )
         }
         runMutation(message) {
@@ -803,7 +991,7 @@ class BulletinViewModel(
         existingId: String?,
         title: String,
         caption: String,
-        category: GalleryCategory,
+        categoryCode: String,
         eventDate: String,
         coverPreset: CoverPreset,
         imageUrl: String?,
@@ -837,12 +1025,12 @@ class BulletinViewModel(
         ) {
             if (existingId == null) {
                 repository.createGalleryPhoto(
-                    title, caption, category, eventDate, coverPreset,
+                    title, caption, categoryCode, eventDate, coverPreset,
                     imageUrl, imageBase64, extraImagesBase64, photographerName, published
                 )
             } else {
                 repository.updateGalleryPhoto(
-                    existingId, title, caption, category, eventDate, coverPreset,
+                    existingId, title, caption, categoryCode, eventDate, coverPreset,
                     imageUrl, imageBase64, extraImagesBase64, photographerName, published
                 )
             }
@@ -1407,6 +1595,113 @@ class BulletinViewModel(
                 defaults = ScheduleCategory.defaultCategoryItems(),
                 code = code
             )
+        }
+    }
+
+    fun saveGalleryCategory(
+        existingCode: String?,
+        labelMs: String,
+        labelEn: String,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        val message = if (existingCode.isNullOrBlank()) {
+            AppLanguageManager.tr("Kategori galeri baharu ditambah.", "Photo gallery category added.")
+        } else {
+            AppLanguageManager.tr("Kategori galeri dikemas kini.", "Photo gallery category updated.")
+        }
+        runMutation(successMessage = message, onComplete = onComplete) {
+            repository.saveCategoryItem(
+                collection = BulletinRepository.COLLECTION_GALLERY_CATEGORIES,
+                defaults = GalleryCategory.defaultCategoryItems(),
+                existingCode = existingCode,
+                labelMs = labelMs,
+                labelEn = labelEn
+            )
+        }
+    }
+
+    fun deleteGalleryCategory(code: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        if (_selectedGalleryCategory.value.equals(code, ignoreCase = true)) {
+            _selectedGalleryCategory.value = null
+        }
+        runMutation(
+            successMessage = AppLanguageManager.tr("Kategori galeri dipadam.", "Photo gallery category deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteCategoryItem(
+                collection = BulletinRepository.COLLECTION_GALLERY_CATEGORIES,
+                defaults = GalleryCategory.defaultCategoryItems(),
+                code = code
+            )
+        }
+    }
+
+    fun saveMainThemeConfig(
+        imageUrl: String?,
+        imageBase64: String?,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Gambar tema tab Utama berjaya dikemas kini.",
+                "Main tab theme image updated successfully."
+            ),
+            onComplete = onComplete
+        ) {
+            repository.saveMainThemeConfig(imageUrl = imageUrl, imageBase64 = imageBase64)
+        }
+    }
+
+    fun resetMainThemeConfig(onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Gambar tema tab Utama dikembalikan kepada asal.",
+                "Main tab theme image reset to default."
+            ),
+            onComplete = onComplete
+        ) {
+            repository.resetMainThemeConfig()
+        }
+    }
+
+    fun saveNewsCoverPreset(
+        existingCode: String?,
+        labelMs: String,
+        labelEn: String,
+        fallbackPreset: CoverPreset,
+        imageUrl: String?,
+        imageBase64: String?,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        val message = if (existingCode.isNullOrBlank()) {
+            AppLanguageManager.tr("Praset gambar berita baharu ditambah.", "News cover preset added.")
+        } else {
+            AppLanguageManager.tr("Praset gambar berita dikemas kini.", "News cover preset updated.")
+        }
+        runMutation(successMessage = message, onComplete = onComplete) {
+            repository.saveNewsCoverPreset(
+                existingCode = existingCode,
+                labelMs = labelMs,
+                labelEn = labelEn,
+                fallbackPreset = fallbackPreset,
+                imageUrl = imageUrl,
+                imageBase64 = imageBase64
+            )
+        }
+    }
+
+    fun deleteNewsCoverPreset(code: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Praset gambar berita dipadam.", "News cover preset deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteNewsCoverPreset(code)
         }
     }
 

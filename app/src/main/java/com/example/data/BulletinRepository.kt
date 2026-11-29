@@ -12,6 +12,8 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -100,7 +102,8 @@ class BulletinRepository(
                 .map { list ->
                     list.sortedWith(
                         compareByDescending<NewsArticle> { it.pinned }
-                            .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                            .thenByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                            .thenByDescending { it.updatedAt ?: Timestamp(0, 0) }
                     )
                 }
                 .catch { error ->
@@ -139,7 +142,8 @@ class BulletinRepository(
             sourceFlow
                 .map { list ->
                     list.sortedWith(
-                        compareByDescending<ChurchSchedule> { it.createdAt ?: Timestamp(0, 0) }
+                        compareByDescending<ChurchSchedule> { it.pinned }
+                            .thenByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
                             .thenByDescending { it.updatedAt ?: Timestamp(0, 0) }
                             .thenBy { it.title.lowercase() }
                     )
@@ -296,7 +300,18 @@ class BulletinRepository(
         )
     }
 
-    fun observeNotificationEvents(uid: String?, isAdmin: Boolean = false): Flow<List<NotificationEvent>> = flow {
+    data class NotificationEventsSnapshot(
+        val events: List<NotificationEvent>,
+        val isFromCache: Boolean
+    )
+
+    fun observeNotificationEvents(uid: String?, isAdmin: Boolean = false): Flow<List<NotificationEvent>> =
+        observeNotificationEventsWithMetadata(uid, isAdmin).map { it.events }
+
+    fun observeNotificationEventsWithMetadata(
+        uid: String?,
+        isAdmin: Boolean = false
+    ): Flow<NotificationEventsSnapshot> = flow {
         val path = "notification_events"
         val query = if (isAdmin && !uid.isNullOrBlank()) {
             db.collection("notification_events")
@@ -305,18 +320,46 @@ class BulletinRepository(
         }
         emitAll(
             query
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
+                    val list = snapshot.toObjects(
                         NotificationEvent::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    NotificationEventsSnapshot(
+                        events = list,
+                        isFromCache = snapshot.metadata.isFromCache
+                    )
                 }
                 .catch { error ->
                     logStreamErrorIfActive(uid, error, OperationType.LIST, path)
                     throw error
                 }
         )
+    }
+
+    suspend fun doesChurchMemberExist(memberId: String): Boolean? {
+        val cleanId = memberId.trim()
+        if (cleanId.isEmpty()) return false
+        return try {
+            db.collection("church_members")
+                .document(cleanId)
+                .get(Source.SERVER)
+                .await()
+                .exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun deleteNotificationEventQuietly(eventId: String) {
+        val cleanId = eventId.trim()
+        if (cleanId.isEmpty()) return
+        runCatching {
+            db.collection("notification_events").document(cleanId).delete().await()
+        }
     }
 
     suspend fun saveFcmToken(
@@ -480,7 +523,8 @@ class BulletinRepository(
         imageBase64: String?,
         pinned: Boolean,
         published: Boolean,
-        notifyOnPublish: Boolean = false
+        notifyOnPublish: Boolean = false,
+        isUpdateAlert: Boolean = false
     ): Result<Unit> {
         val docPath = "news/$newsId"
         return try {
@@ -530,11 +574,16 @@ class BulletinRepository(
             if (published && notifyOnPublish) {
                 val batch = db.batch()
                 val notifRef = db.collection("notification_events").document()
+                val notifTitle = if (isUpdateAlert) {
+                    AppLanguageManager.tr("Kemas Kini Berita: $cleanTitle", "News Update: $cleanTitle")
+                } else {
+                    AppLanguageManager.tr("Berita Baharu: $cleanTitle", "Latest News: $cleanTitle")
+                }
                 batch.update(docRef, updates)
                 batch.set(
                     notifRef,
                     buildNotificationEventPayload(
-                        title = AppLanguageManager.tr("Berita Baharu: $cleanTitle", "Latest News: $cleanTitle"),
+                        title = notifTitle,
                         body = cleanSummary,
                         eventType = BulletinNotificationManager.TYPE_NEWS,
                         targetId = newsId,
@@ -566,6 +615,29 @@ class BulletinRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setNewsPinned(
+        newsId: String,
+        pinned: Boolean
+    ): Result<Unit> {
+        val docPath = "news/$newsId"
+        return try {
+            requireUserId()
+            require(newsId.isNotBlank()) { AppLanguageManager.tr("ID berita tidak sah.", "Invalid news ID.") }
+            db.collection("news").document(newsId).update(
+                mapOf(
+                    "pinned" to pinned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -679,7 +751,8 @@ class BulletinRepository(
         speaker: String,
         sortOrder: Long,
         recurring: Boolean,
-        published: Boolean
+        published: Boolean,
+        pinned: Boolean = false
     ): Result<Unit> {
         var docPath = "schedules"
         return try {
@@ -730,6 +803,7 @@ class BulletinRepository(
                 "sortOrder" to sortOrder,
                 "recurring" to recurring,
                 "published" to published,
+                "pinned" to pinned,
                 "authorId" to uid,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -774,7 +848,9 @@ class BulletinRepository(
         sortOrder: Long,
         recurring: Boolean,
         published: Boolean,
-        notifyOnPublish: Boolean = false
+        pinned: Boolean = false,
+        notifyOnPublish: Boolean = false,
+        isUpdateAlert: Boolean = false
     ): Result<Unit> {
         val docPath = "schedules/$scheduleId"
         return try {
@@ -824,17 +900,23 @@ class BulletinRepository(
                 "sortOrder" to sortOrder,
                 "recurring" to recurring,
                 "published" to published,
+                "pinned" to pinned,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val docRef = db.collection("schedules").document(scheduleId)
             if (published && notifyOnPublish) {
                 val batch = db.batch()
                 val notifRef = db.collection("notification_events").document()
+                val notifTitle = if (isUpdateAlert) {
+                    AppLanguageManager.tr("Kemas Kini Jadual: $cleanTitle", "Schedule Update: $cleanTitle")
+                } else {
+                    AppLanguageManager.tr("Jadual Baharu: $cleanTitle", "New Schedule: $cleanTitle")
+                }
                 batch.update(docRef, updates)
                 batch.set(
                     notifRef,
                     buildNotificationEventPayload(
-                        title = AppLanguageManager.tr("Jadual Baharu: $cleanTitle", "New Schedule: $cleanTitle"),
+                        title = notifTitle,
                         body = "$cleanDate • $cleanTime — $cleanLocation",
                         eventType = BulletinNotificationManager.TYPE_SCHEDULE,
                         targetId = scheduleId,
@@ -870,6 +952,29 @@ class BulletinRepository(
         }
     }
 
+    suspend fun setSchedulePinned(
+        scheduleId: String,
+        pinned: Boolean
+    ): Result<Unit> {
+        val docPath = "schedules/$scheduleId"
+        return try {
+            requireUserId()
+            require(scheduleId.isNotBlank()) { AppLanguageManager.tr("ID jadual tidak sah.", "Invalid schedule ID.") }
+            db.collection("schedules").document(scheduleId).update(
+                mapOf(
+                    "pinned" to pinned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun setScheduleFeaturedInNews(
         scheduleId: String,
         featured: Boolean
@@ -898,7 +1003,7 @@ class BulletinRepository(
     suspend fun createGalleryPhoto(
         title: String,
         caption: String,
-        category: GalleryCategory,
+        categoryCode: String,
         eventDate: String,
         coverPreset: CoverPreset,
         imageUrl: String?,
@@ -912,6 +1017,7 @@ class BulletinRepository(
             val uid = requireUserId()
             val cleanTitle = title.trim()
             val cleanCaption = caption.trim()
+            val cleanCategory = categoryCode.trim()
             val cleanDate = eventDate.trim()
             val cleanPhotoBy = photographerName.trim().ifBlank {
                 AppLanguageManager.tr("Pasukan Multimedia SIB Toburon", "SIB Toburon Media Team")
@@ -925,6 +1031,9 @@ class BulletinRepository(
             }
             require(cleanCaption.length <= 600) {
                 AppLanguageManager.tr("Keterangan foto maksimum 600 aksara.", "Photo caption maximum 600 characters.")
+            }
+            require(cleanCategory.matches(Regex("^[a-zA-Z0-9_\\-]{1,40}$"))) {
+                AppLanguageManager.tr("Kod kategori galeri tidak sah.", "Invalid gallery category code.")
             }
             require(cleanDate.length in 2..50) {
                 AppLanguageManager.tr("Tarikh acara wajib diisi (2-50 aksara).", "Event date is required (2-50 characters).")
@@ -957,7 +1066,7 @@ class BulletinRepository(
             val payload = mapOf<String, Any?>(
                 "title" to cleanTitle,
                 "caption" to cleanCaption,
-                "category" to category.code,
+                "category" to cleanCategory,
                 "eventDate" to cleanDate,
                 "coverPreset" to coverPreset.code,
                 "imageUrl" to cleanUrl,
@@ -985,7 +1094,7 @@ class BulletinRepository(
         photoId: String,
         title: String,
         caption: String,
-        category: GalleryCategory,
+        categoryCode: String,
         eventDate: String,
         coverPreset: CoverPreset,
         imageUrl: String?,
@@ -1000,6 +1109,7 @@ class BulletinRepository(
             require(photoId.isNotBlank()) { AppLanguageManager.tr("ID foto tidak sah.", "Invalid photo ID.") }
             val cleanTitle = title.trim()
             val cleanCaption = caption.trim()
+            val cleanCategory = categoryCode.trim()
             val cleanDate = eventDate.trim()
             val cleanPhotoBy = photographerName.trim().ifBlank {
                 AppLanguageManager.tr("Pasukan Multimedia SIB Toburon", "SIB Toburon Media Team")
@@ -1013,6 +1123,9 @@ class BulletinRepository(
             }
             require(cleanCaption.length <= 600) {
                 AppLanguageManager.tr("Keterangan foto maksimum 600 aksara.", "Photo caption maximum 600 characters.")
+            }
+            require(cleanCategory.matches(Regex("^[a-zA-Z0-9_\\-]{1,40}$"))) {
+                AppLanguageManager.tr("Kod kategori galeri tidak sah.", "Invalid gallery category code.")
             }
             require(cleanDate.length in 2..50) {
                 AppLanguageManager.tr("Tarikh acara wajib diisi.", "Event date is required.")
@@ -1043,7 +1156,7 @@ class BulletinRepository(
             val updates = mapOf<String, Any?>(
                 "title" to cleanTitle,
                 "caption" to cleanCaption,
-                "category" to category.code,
+                "category" to cleanCategory,
                 "eventDate" to cleanDate,
                 "coverPreset" to coverPreset.code,
                 "imageUrl" to cleanUrl,
@@ -1990,9 +2103,26 @@ class BulletinRepository(
         return try {
             requireUserId()
             require(memberId.isNotBlank()) { AppLanguageManager.tr("ID ahli tidak sah.", "Invalid member ID.") }
+
+            val relatedNotifRefs = runCatching {
+                db.collection("notification_events")
+                    .whereEqualTo("targetId", memberId)
+                    .get()
+                    .await()
+                    .documents
+                    .filter {
+                        it.getString("eventType").equals(
+                            BulletinNotificationManager.TYPE_MEMBER_REGISTERED,
+                            ignoreCase = true
+                        )
+                    }
+                    .map { it.reference }
+            }.getOrDefault(emptyList())
+
             val batch = db.batch()
             batch.delete(db.collection("church_members").document(memberId))
             batch.delete(db.collection("church_member_details").document(memberId))
+            relatedNotifRefs.forEach { ref -> batch.delete(ref) }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2200,6 +2330,13 @@ class BulletinRepository(
             defaults = ScheduleCategory.defaultCategoryItems()
         )
 
+    fun observeGalleryCategories(uid: String?): Flow<List<DynamicCategoryItem>> =
+        observeDynamicCategories(
+            uid = uid,
+            collection = COLLECTION_GALLERY_CATEGORIES,
+            defaults = GalleryCategory.defaultCategoryItems()
+        )
+
     private fun observeDynamicCategories(
         uid: String?,
         collection: String,
@@ -2397,6 +2534,315 @@ class BulletinRepository(
         }
     }
 
+    // --- MAIN TAB HERO THEME CONFIG (/app_config/main_theme) ---
+
+    fun observeMainThemeConfig(uid: String?): Flow<MainThemeConfig?> =
+        db.collection("app_config").document("main_theme")
+            .snapshots()
+            .map { snapshot ->
+                if (!snapshot.exists()) null
+                else snapshot.toObject(
+                    MainThemeConfig::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.GET, "app_config/main_theme")
+                emit(null)
+            }
+
+    suspend fun saveMainThemeConfig(
+        imageUrl: String?,
+        imageBase64: String?
+    ): Result<Unit> {
+        val docPath = "app_config/main_theme"
+        return try {
+            val uid = requireUserId()
+            val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() }
+            val cleanBase64 = imageBase64?.trim()?.takeIf { it.isNotBlank() }
+
+            if (cleanUrl != null) {
+                require(cleanUrl.length <= 1000 && cleanUrl.startsWith("https://")) {
+                    AppLanguageManager.tr(
+                        "Pautan gambar mesti bermula dengan https:// (maks 1000 aksara).",
+                        "Image URL must start with https:// (max 1000 characters)."
+                    )
+                }
+            }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= 260_000) {
+                    AppLanguageManager.tr("Saiz gambar tema terlalu besar.", "Theme image size is too large.")
+                }
+            }
+
+            db.collection("app_config").document("main_theme")
+                .set(
+                    mapOf(
+                        "imageUrl" to cleanUrl,
+                        "imageBase64" to cleanBase64,
+                        "updatedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetMainThemeConfig(): Result<Unit> =
+        saveMainThemeConfig(imageUrl = null, imageBase64 = null)
+
+    // --- DYNAMIC NEWS COVER PRESETS (/news_cover_presets/{presetId}) ---
+
+    fun observeNewsCoverPresets(uid: String?): Flow<List<NewsCoverPresetItem>> {
+        val defaults = CoverPreset.defaultPresetItems()
+        return db.collection(COLLECTION_NEWS_COVER_PRESETS)
+            .snapshots()
+            .map { snapshot ->
+                if (snapshot.documents.isEmpty()) {
+                    defaults
+                } else {
+                    snapshot.toObjects(
+                        NewsCoverPresetItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.resolvedCode().isNotBlank() }
+                        .sortedWith(
+                            compareBy<NewsCoverPresetItem> { it.sortOrder }
+                                .thenBy { it.labelMs.lowercase() }
+                        )
+                        .ifEmpty { defaults }
+                }
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_NEWS_COVER_PRESETS)
+                emit(defaults)
+            }
+    }
+
+    suspend fun saveNewsCoverPreset(
+        existingCode: String?,
+        labelMs: String,
+        labelEn: String,
+        fallbackPreset: CoverPreset,
+        imageUrl: String?,
+        imageBase64: String?
+    ): Result<Unit> {
+        var docPath = COLLECTION_NEWS_COVER_PRESETS
+        return try {
+            val uid = requireUserId()
+            val cleanMs = labelMs.trim().take(60)
+            val cleanEn = labelEn.trim().ifBlank { cleanMs }.take(60)
+            val cleanFallback = when (fallbackPreset) {
+                CoverPreset.WORSHIP -> CoverPreset.WORSHIP.code
+                CoverPreset.FELLOWSHIP -> CoverPreset.FELLOWSHIP.code
+                else -> CoverPreset.SANCTUARY.code
+            }
+            val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() }
+            val cleanBase64 = imageBase64?.trim()?.takeIf { it.isNotBlank() }
+
+            require(cleanMs.length in 1..60) {
+                AppLanguageManager.tr(
+                    "Nama praset wajib diisi (1–60 aksara).",
+                    "Preset name is required (1–60 characters)."
+                )
+            }
+            require(cleanEn.length in 1..60) {
+                AppLanguageManager.tr(
+                    "Nama praset (Inggeris) mestilah 1–60 aksara.",
+                    "English preset name must be 1–60 characters."
+                )
+            }
+            if (cleanUrl != null) {
+                require(cleanUrl.length <= 1000 && cleanUrl.startsWith("https://")) {
+                    AppLanguageManager.tr(
+                        "Pautan gambar mesti bermula dengan https:// (maks 1000 aksara).",
+                        "Image URL must start with https:// (max 1000 characters)."
+                    )
+                }
+            }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= 260_000) {
+                    AppLanguageManager.tr("Saiz gambar praset terlalu besar.", "Preset image size is too large.")
+                }
+            }
+
+            val defaults = CoverPreset.defaultPresetItems()
+            val existingSnap = db.collection(COLLECTION_NEWS_COVER_PRESETS).get().await()
+            if (existingSnap.isEmpty) {
+                val batch = db.batch()
+                var maxOrder = 0
+                var updatedExisting = false
+                defaults.forEachIndexed { idx, def ->
+                    val code = def.resolvedCode()
+                    val docRef = db.collection(COLLECTION_NEWS_COVER_PRESETS).document(code)
+                    val isEditedDefault = !existingCode.isNullOrBlank() && code.equals(existingCode, ignoreCase = true)
+                    if (isEditedDefault) updatedExisting = true
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "code" to code,
+                            "labelMs" to if (isEditedDefault) cleanMs else def.labelMs,
+                            "labelEn" to if (isEditedDefault) cleanEn else def.labelEn,
+                            "fallbackPreset" to if (isEditedDefault) cleanFallback else def.fallbackPreset,
+                            "imageUrl" to if (isEditedDefault) cleanUrl else def.imageUrl,
+                            "imageBase64" to if (isEditedDefault) cleanBase64 else def.imageBase64,
+                            "sortOrder" to idx,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    maxOrder = idx + 1
+                }
+                if (existingCode.isNullOrBlank() || !updatedExisting) {
+                    val code = existingCode?.trim()?.takeIf { it.isNotBlank() }
+                        ?: generateUniqueCategoryCode(cleanMs, defaults.map { it.resolvedCode() }.toSet())
+                    val docRef = db.collection(COLLECTION_NEWS_COVER_PRESETS).document(code)
+                    docPath = docRef.path
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "code" to code,
+                            "labelMs" to cleanMs,
+                            "labelEn" to cleanEn,
+                            "fallbackPreset" to cleanFallback,
+                            "imageUrl" to cleanUrl,
+                            "imageBase64" to cleanBase64,
+                            "sortOrder" to maxOrder,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            } else if (!existingCode.isNullOrBlank()) {
+                val cleanCode = existingCode.trim()
+                val docRef = db.collection(COLLECTION_NEWS_COVER_PRESETS).document(cleanCode)
+                docPath = docRef.path
+                val existingDoc = existingSnap.documents.firstOrNull { it.id == cleanCode }
+                if (existingDoc != null) {
+                    docRef.update(
+                        mapOf(
+                            "labelMs" to cleanMs,
+                            "labelEn" to cleanEn,
+                            "fallbackPreset" to cleanFallback,
+                            "imageUrl" to cleanUrl,
+                            "imageBase64" to cleanBase64,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    val nextOrder = existingSnap.documents.size
+                    docRef.set(
+                        mapOf(
+                            "code" to cleanCode,
+                            "labelMs" to cleanMs,
+                            "labelEn" to cleanEn,
+                            "fallbackPreset" to cleanFallback,
+                            "imageUrl" to cleanUrl,
+                            "imageBase64" to cleanBase64,
+                            "sortOrder" to nextOrder,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else {
+                val existingCodes = existingSnap.documents.map { it.id }.toSet()
+                val newCode = generateUniqueCategoryCode(cleanMs, existingCodes)
+                val maxSortOrder = existingSnap.documents.maxOfOrNull { doc ->
+                    (doc.get("sortOrder") as? Number)?.toInt() ?: 0
+                } ?: existingSnap.documents.size
+                val docRef = db.collection(COLLECTION_NEWS_COVER_PRESETS).document(newCode)
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "code" to newCode,
+                        "labelMs" to cleanMs,
+                        "labelEn" to cleanEn,
+                        "fallbackPreset" to cleanFallback,
+                        "imageUrl" to cleanUrl,
+                        "imageBase64" to cleanBase64,
+                        "sortOrder" to (maxSortOrder + 1),
+                        "updatedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNewsCoverPreset(code: String): Result<Unit> {
+        var docPath = "$COLLECTION_NEWS_COVER_PRESETS/$code"
+        return try {
+            val uid = requireUserId()
+            val cleanCode = code.trim()
+            require(cleanCode.isNotBlank()) {
+                AppLanguageManager.tr("Kod praset tidak sah.", "Invalid preset code.")
+            }
+
+            val defaults = CoverPreset.defaultPresetItems()
+            val existingSnap = db.collection(COLLECTION_NEWS_COVER_PRESETS).get().await()
+            if (existingSnap.isEmpty) {
+                val remaining = defaults.filterNot { it.resolvedCode().equals(cleanCode, ignoreCase = true) }
+                require(remaining.isNotEmpty()) {
+                    AppLanguageManager.tr(
+                        "Sekurang-kurangnya satu praset gambar mesti dikekalkan.",
+                        "At least one cover preset must remain."
+                    )
+                }
+                val batch = db.batch()
+                remaining.forEachIndexed { idx, def ->
+                    val defCode = def.resolvedCode()
+                    batch.set(
+                        db.collection(COLLECTION_NEWS_COVER_PRESETS).document(defCode),
+                        mapOf(
+                            "code" to defCode,
+                            "labelMs" to def.labelMs,
+                            "labelEn" to def.labelEn,
+                            "fallbackPreset" to def.fallbackPreset,
+                            "imageUrl" to def.imageUrl,
+                            "imageBase64" to def.imageBase64,
+                            "sortOrder" to idx,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            } else {
+                val remainingDocs = existingSnap.documents.filterNot { it.id.equals(cleanCode, ignoreCase = true) }
+                require(remainingDocs.isNotEmpty()) {
+                    AppLanguageManager.tr(
+                        "Sekurang-kurangnya satu praset gambar mesti dikekalkan.",
+                        "At least one cover preset must remain."
+                    )
+                }
+                val docRef = db.collection(COLLECTION_NEWS_COVER_PRESETS).document(cleanCode)
+                docPath = docRef.path
+                docRef.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? =
         generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -2420,5 +2866,7 @@ class BulletinRepository(
         const val BOOTSTRAPPED_ADMIN_EMAIL = "Raxxon47@gmail.com"
         const val COLLECTION_NEWS_CATEGORIES = "news_categories"
         const val COLLECTION_SCHEDULE_CATEGORIES = "schedule_categories"
+        const val COLLECTION_GALLERY_CATEGORIES = "gallery_categories"
+        const val COLLECTION_NEWS_COVER_PRESETS = "news_cover_presets"
     }
 }

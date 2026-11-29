@@ -104,6 +104,7 @@ service cloud.firestore {
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 9999999999999 &&
         data.recurring is bool &&
         data.published is bool &&
+        (!('pinned' in data) || data.pinned is bool) &&
         (!('featuredInNews' in data) || data.featuredInNews is bool) &&
         isValidId(data.authorId) &&
         isValidTimestamp(data.createdAt) &&
@@ -113,7 +114,7 @@ service cloud.firestore {
     function isValidGalleryPhoto(data) {
       return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.caption is string && data.caption.size() <= 600 &&
-        data.category in ['IBADAH', 'PEMUDA', 'SEKOLAH_MINGGU', 'PELAYANAN', 'UMUM'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 && data.category.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.eventDate is string && data.eventDate.size() >= 2 && data.eventDate.size() <= 50 &&
         data.coverPreset in ['SANCTUARY', 'WORSHIP', 'FELLOWSHIP', 'CUSTOM'] &&
         data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000 &&
@@ -310,6 +311,34 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMainThemeConfig(data) {
+      return (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
+        isValidId(data.updatedBy) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNewsCoverPreset(data) {
+      return data.code is string &&
+        data.code.size() >= 1 &&
+        data.code.size() <= 40 &&
+        data.code.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.labelMs is string &&
+        data.labelMs.size() >= 1 &&
+        data.labelMs.size() <= 60 &&
+        data.labelEn is string &&
+        data.labelEn.size() >= 1 &&
+        data.labelEn.size() <= 60 &&
+        data.fallbackPreset in ['SANCTUARY', 'WORSHIP', 'FELLOWSHIP'] &&
+        (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
+        data.sortOrder is int &&
+        data.sortOrder >= 0 &&
+        data.sortOrder <= 100000 &&
+        isValidId(data.updatedBy) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Berita Terkini (/news/{newsId})
@@ -406,7 +435,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'title', 'description', 'category', 'dateLabel', 'timeLabel',
           'location', 'speaker', 'sortOrder', 'recurring', 'published',
-          'featuredInNews', 'authorId', 'createdAt', 'updatedAt'
+          'pinned', 'featuredInNews', 'authorId', 'createdAt', 'updatedAt'
         ]) &&
         isAdmin();
 
@@ -418,7 +447,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'category', 'dateLabel', 'timeLabel',
           'location', 'speaker', 'sortOrder', 'recurring', 'published',
-          'featuredInNews', 'updatedAt'
+          'pinned', 'featuredInNews', 'updatedAt'
         ]) &&
         isAdmin();
 
@@ -742,9 +771,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(memberId) && isAdmin();
     }
 
-    // 12. Konfigurasi Aplikasi (/app_config/version & /app_config/member_registration)
+    // 12. Konfigurasi Aplikasi (/app_config/version, /app_config/member_registration, /app_config/main_theme)
     match /app_config/{configId} {
       allow get: if configId == 'version' ||
+        configId == 'main_theme' ||
         (configId == 'member_registration' && isSignedIn() && isAdmin());
       allow list: if false;
 
@@ -768,7 +798,12 @@ service cloud.firestore {
           ]) &&
           incoming().keys().hasOnly([
             'portalUrl', 'accessToken', 'enabled', 'updatedBy', 'updatedAt'
-          ]))
+          ])) ||
+        (configId == 'main_theme' &&
+          isValidMainThemeConfig(incoming()) &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
+          incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'updatedBy', 'updatedAt']))
       );
 
       allow delete: if false;
@@ -834,6 +869,68 @@ service cloud.firestore {
         ]);
 
       allow delete: if isSignedIn() && isAdmin() && isValidId(catId);
+    }
+
+    // 15. Kategori Galeri Foto Dinamik (/gallery_categories/{catId}) - Bacaan umum; Admin sahaja boleh urus
+    match /gallery_categories/{catId} {
+      allow get, list: if true;
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(catId) &&
+        isValidDynamicCategory(incoming()) &&
+        incoming().code == catId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().keys().hasAll([
+          'code', 'labelMs', 'labelEn', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'code', 'labelMs', 'labelEn', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(catId) &&
+        isValidDynamicCategory(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().code == catId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'labelMs', 'labelEn', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(catId);
+    }
+
+    // 16. Praset Gambar Sampul Berita (/news_cover_presets/{presetId}) - Bacaan umum; Admin sahaja boleh urus
+    match /news_cover_presets/{presetId} {
+      allow get, list: if true;
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(presetId) &&
+        isValidNewsCoverPreset(incoming()) &&
+        incoming().code == presetId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().keys().hasAll([
+          'code', 'labelMs', 'labelEn', 'fallbackPreset', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'code', 'labelMs', 'labelEn', 'fallbackPreset', 'imageUrl', 'imageBase64', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(presetId) &&
+        isValidNewsCoverPreset(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().code == presetId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'labelMs', 'labelEn', 'fallbackPreset', 'imageUrl', 'imageBase64', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(presetId);
     }
   }
 }

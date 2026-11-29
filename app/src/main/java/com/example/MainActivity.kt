@@ -32,12 +32,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Newspaper
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Badge
@@ -134,7 +134,7 @@ private enum class BulletinTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    NEWS("news", "Berita", "News", Icons.Filled.Newspaper, Icons.Outlined.Newspaper),
+    NEWS("news", "Utama", "Main", Icons.Filled.Home, Icons.Outlined.Home),
     SCHEDULES("schedules", "Jadual", "Schedule", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
     GALLERY("gallery", "Galeri", "Gallery", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
     ADMIN("admin", "Admin", "Admin", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings),
@@ -151,6 +151,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppLanguageManager.init(this)
         BulletinNotificationManager.ensureNotificationChannel(this)
+        if (BulletinNotificationManager.isMasterPushEnabled(this)) {
+            BulletinNotificationManager.scheduleBackgroundSync(this)
+        }
         pendingNotificationDeepLink = extractNotificationDeepLink(intent)
 
         setContent {
@@ -240,6 +243,7 @@ fun AppContent(
                 // Key by uid (or guest session key) so account switches cleanly tear down & recreate ViewModel/listeners
                 val sessionKey = user?.uid ?: "guest_readonly_session"
                 key(sessionKey) {
+                    val appContext = LocalContext.current.applicationContext
                     BuletinMainShell(
                         currentUser = user,
                         sessionKey = sessionKey,
@@ -254,6 +258,7 @@ fun AppContent(
                             isGuestMode = false
                         },
                         onSignedOut = {
+                            BulletinNotificationManager.clearSessionOnSignOut(appContext)
                             currentUser = null
                             isGuestMode = false
                         }
@@ -304,7 +309,8 @@ private fun BuletinMainShell(
                     currentUserId = currentUser?.uid,
                     userEmail = currentUser?.email,
                     userDisplayName = currentUser?.displayName,
-                    emailVerified = currentUser?.isEmailVerified ?: false
+                    emailVerified = currentUser?.isEmailVerified ?: false,
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -325,6 +331,9 @@ private fun BuletinMainShell(
     val memberRegistrationConfig by viewModel.memberRegistrationConfig.collectAsStateWithLifecycle()
     val newsCategories by viewModel.newsCategories.collectAsStateWithLifecycle()
     val scheduleCategories by viewModel.scheduleCategories.collectAsStateWithLifecycle()
+    val galleryCategories by viewModel.galleryCategories.collectAsStateWithLifecycle()
+    val mainThemeConfig by viewModel.mainThemeConfig.collectAsStateWithLifecycle()
+    val newsCoverPresets by viewModel.newsCoverPresets.collectAsStateWithLifecycle()
 
     val newsSearchQuery by viewModel.newsSearchQuery.collectAsStateWithLifecycle()
     val selectedNewsCategory by viewModel.selectedNewsCategory.collectAsStateWithLifecycle()
@@ -551,6 +560,7 @@ private fun BuletinMainShell(
         val masterEnabled = BulletinNotificationManager.isMasterPushEnabled(context)
         val newsEnabled = BulletinNotificationManager.isNewsNotificationsEnabled(context)
         val schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(context)
+        BulletinNotificationManager.setAdminCached(context, isAdmin)
         BulletinNotificationManager.syncTopicSubscriptions(
             context = context,
             newsEnabled = newsEnabled,
@@ -782,6 +792,7 @@ private fun BuletinMainShell(
                                 featuredSchedules = featuredSchedules,
                                 newsCategories = newsCategories,
                                 scheduleCategories = scheduleCategories,
+                                mainThemeConfig = mainThemeConfig,
                                 searchQuery = newsSearchQuery,
                                 selectedCategory = selectedNewsCategory,
                                 bookmarkedIds = bookmarkedNewsIds,
@@ -811,6 +822,7 @@ private fun BuletinMainShell(
                                     currentTab = BulletinTab.SCHEDULES
                                 },
                                 onRemoveFeaturedSchedule = viewModel::toggleScheduleFeaturedInNews,
+                                onTogglePinNews = viewModel::toggleNewsPinned,
                                 onEditNews = { article ->
                                     editingNews = article
                                     showNewsEditor = true
@@ -842,6 +854,7 @@ private fun BuletinMainShell(
                                 onToggleBookmark = { schedule ->
                                     viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
                                 },
+                                onTogglePinSchedule = viewModel::toggleSchedulePinned,
                                 onToggleFeaturedInNews = viewModel::toggleScheduleFeaturedInNews,
                                 onEditSchedule = { schedule ->
                                     editingSchedule = schedule
@@ -860,6 +873,7 @@ private fun BuletinMainShell(
                         BulletinTab.GALLERY -> {
                             GalleryScreen(
                                 galleryState = galleryState,
+                                categories = galleryCategories,
                                 selectedCategory = selectedGalleryCategory,
                                 likedPhotoIds = likedPhotoIds,
                                 commentsState = activePhotoComments,
@@ -912,6 +926,9 @@ private fun BuletinMainShell(
                                     memberRegistrationConfig = memberRegistrationConfig,
                                     newsCategories = newsCategories,
                                     scheduleCategories = scheduleCategories,
+                                    galleryCategories = galleryCategories,
+                                    mainThemeConfig = mainThemeConfig,
+                                    newsCoverPresets = newsCoverPresets,
                                     onSearchQueryChange = viewModel::setMemberSearchQuery,
                                     onMemberClick = viewModel::loadMemberDetail,
                                     onDismissMemberDetail = viewModel::clearSelectedMemberDetail,
@@ -939,22 +956,20 @@ private fun BuletinMainShell(
                                     onExportMembersClick = {
                                         showMemberExportDialog = true
                                     },
-                                    onAddNewsClick = {
-                                        editingNews = null
-                                        showNewsEditor = true
-                                    },
-                                    onAddScheduleClick = {
-                                        editingSchedule = null
-                                        showScheduleEditor = true
-                                    },
-                                    onAddPhotoClick = {
-                                        editingPhoto = null
-                                        showPhotoEditor = true
-                                    },
                                     onSaveNewsCategory = viewModel::saveNewsCategory,
                                     onDeleteNewsCategory = viewModel::deleteNewsCategory,
                                     onSaveScheduleCategory = viewModel::saveScheduleCategory,
                                     onDeleteScheduleCategory = viewModel::deleteScheduleCategory,
+                                    onSaveGalleryCategory = viewModel::saveGalleryCategory,
+                                    onDeleteGalleryCategory = viewModel::deleteGalleryCategory,
+                                    onSaveMainTheme = { imageUrl, imageBase64 ->
+                                        viewModel.saveMainThemeConfig(imageUrl = imageUrl, imageBase64 = imageBase64)
+                                    },
+                                    onResetMainTheme = {
+                                        viewModel.resetMainThemeConfig()
+                                    },
+                                    onSaveNewsCoverPreset = viewModel::saveNewsCoverPreset,
+                                    onDeleteNewsCoverPreset = viewModel::deleteNewsCoverPreset,
                                     onOpenAddAdminDialog = {
                                         showAddAdminDialog = true
                                     },
@@ -1130,10 +1145,11 @@ private fun BuletinMainShell(
         AdminNewsEditorDialog(
             initial = editingNews,
             categories = newsCategories,
+            coverPresets = newsCoverPresets,
             defaultAuthorName = userProfile?.displayName ?: currentUser.displayName ?: tr("Sekretariat SIB Toburon", "SIB Toburon Secretariat"),
             isBusy = isBusy,
             onDismiss = { showNewsEditor = false },
-            onSave = { title, summary, content, categoryCode, author, preset, url, b64, pinned, published ->
+            onSave = { title, summary, content, categoryCode, author, preset, url, b64, pinned, published, notifyOnUpdate ->
                 viewModel.saveNews(
                     existingId = editingNews?.id,
                     title = title,
@@ -1146,6 +1162,7 @@ private fun BuletinMainShell(
                     imageBase64 = b64,
                     pinned = pinned,
                     published = published,
+                    notifyOnUpdate = notifyOnUpdate,
                     onComplete = { showNewsEditor = false }
                 )
             }
@@ -1158,7 +1175,7 @@ private fun BuletinMainShell(
             categories = scheduleCategories,
             isBusy = isBusy,
             onDismiss = { showScheduleEditor = false },
-            onSave = { title, desc, catCode, date, time, loc, speaker, recurring, published ->
+            onSave = { title, desc, catCode, date, time, loc, speaker, recurring, published, pinned, notifyOnUpdate ->
                 viewModel.saveSchedule(
                     existingId = editingSchedule?.id,
                     title = title,
@@ -1170,6 +1187,8 @@ private fun BuletinMainShell(
                     speaker = speaker,
                     recurring = recurring,
                     published = published,
+                    pinned = pinned,
+                    notifyOnUpdate = notifyOnUpdate,
                     onComplete = { showScheduleEditor = false }
                 )
             }
@@ -1179,15 +1198,16 @@ private fun BuletinMainShell(
     if (showPhotoEditor && currentUser != null) {
         AdminPhotoEditorDialog(
             initial = editingPhoto,
+            categories = galleryCategories,
             defaultPhotographer = userProfile?.displayName ?: currentUser.displayName ?: tr("Pasukan Multimedia SIB Toburon", "SIB Toburon Media Team"),
             isBusy = isBusy,
             onDismiss = { showPhotoEditor = false },
-            onSave = { title, caption, cat, date, preset, url, b64, extraB64, photographer, published ->
+            onSave = { title, caption, catCode, date, preset, url, b64, extraB64, photographer, published ->
                 viewModel.saveGalleryPhoto(
                     existingId = editingPhoto?.id,
                     title = title,
                     caption = caption,
-                    category = cat,
+                    categoryCode = catCode,
                     eventDate = date,
                     coverPreset = preset,
                     imageUrl = url,

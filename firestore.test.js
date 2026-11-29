@@ -330,15 +330,17 @@ test("Schedules enforce admin writes and published-only jemaat list queries", as
     })
   );
 
-  // Admin CAN toggle featuredInNews to highlight important schedule on Berita main menu
+  // Admin CAN toggle pinned and featuredInNews on schedules
   await assertSucceeds(
     adminDb.collection("schedules").doc("sched_001").update({
+      pinned: true,
       featuredInNews: true,
       updatedAt: pastDate(1500),
     })
   );
   await assertSucceeds(
     adminDb.collection("schedules").doc("sched_001").update({
+      pinned: false,
       featuredInNews: false,
       updatedAt: pastDate(1200),
     })
@@ -350,7 +352,13 @@ test("Schedules enforce admin writes and published-only jemaat list queries", as
   );
   // Jemaat unfiltered query fails
   await assertFails(aliceDb.collection("schedules").get());
-  // Jemaat write fails (including trying to toggle featuredInNews)
+  // Jemaat write fails (including trying to toggle pinned or featuredInNews)
+  await assertFails(
+    aliceDb.collection("schedules").doc("sched_001").update({
+      pinned: true,
+      updatedAt: pastDate(1000),
+    })
+  );
   await assertFails(
     aliceDb.collection("schedules").doc("sched_001").update({
       featuredInNews: true,
@@ -1719,12 +1727,24 @@ test("Dynamic news and schedule categories allow public read, admin-only CRUD, a
       updatedAt: ts,
     })
   );
+  await assertSucceeds(
+    adminDb.collection("gallery_categories").doc("KEM_BELIA").set({
+      code: "KEM_BELIA",
+      labelMs: "Kem Belia",
+      labelEn: "Youth Camp",
+      sortOrder: 5,
+      updatedBy: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
 
-  // Guest and Jemaat CAN read & list both category collections
+  // Guest and Jemaat CAN read & list all dynamic category collections
   await assertSucceeds(guestDb.collection("news_categories").get());
   await assertSucceeds(guestDb.collection("news_categories").doc("MISI_GLOBAL").get());
   await assertSucceeds(aliceDb.collection("schedule_categories").get());
   await assertSucceeds(aliceDb.collection("schedule_categories").doc("LATIHAN_MUZIK").get());
+  await assertSucceeds(guestDb.collection("gallery_categories").get());
+  await assertSucceeds(aliceDb.collection("gallery_categories").doc("KEM_BELIA").get());
 
   // Non-admin & Guest CANNOT create, update, or delete categories
   await assertFails(
@@ -1739,6 +1759,9 @@ test("Dynamic news and schedule categories allow public read, admin-only CRUD, a
   );
   await assertFails(
     guestDb.collection("schedule_categories").doc("LATIHAN_MUZIK").delete()
+  );
+  await assertFails(
+    aliceDb.collection("gallery_categories").doc("KEM_BELIA").delete()
   );
   await assertFails(
     aliceDb.collection("news_categories").doc("MISI_GLOBAL").update({
@@ -1799,10 +1822,36 @@ test("Dynamic news and schedule categories allow public read, admin-only CRUD, a
       updatedAt: ts,
     })
   );
+  await assertSucceeds(
+    adminDb.collection("gallery_photos").doc("photo_custom_cat").set({
+      title: "Kem Belia 2026",
+      caption: "Dokumentasi aktiviti kem belia SIB Toburon.",
+      category: "KEM_BELIA",
+      eventDate: "28 Nov 2026",
+      coverPreset: "FELLOWSHIP",
+      likesCount: 0,
+      published: true,
+      authorId: ADMIN_UID,
+      photographerName: "Multimedia",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
-  // Admin CAN delete a category
+  // Admin CAN update & delete gallery categories too
+  await assertSucceeds(
+    adminDb.collection("gallery_categories").doc("KEM_BELIA").update({
+      labelMs: "Kem Belia & Remaja",
+      labelEn: "Youth & Teens Camp",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(900),
+    })
+  );
   await assertSucceeds(
     adminDb.collection("schedule_categories").doc("LATIHAN_MUZIK").delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("gallery_categories").doc("KEM_BELIA").delete()
   );
 });
 
@@ -1936,6 +1985,136 @@ test("Admin manages /app_config/member_registration privately and valid QR token
     })
   );
 });
+
+// 15. Main Tab Theme Config (/app_config/main_theme)
+test("Main tab theme config allows public read and admin-only updates/resets with size validation", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+
+  // Admin creates/updates /app_config/main_theme with custom base64 photo
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: "dGVzdF90aGVtZV9pbWFnZQ==",
+      updatedBy: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Guest and signed-in Jemaat CAN read /app_config/main_theme
+  await assertSucceeds(guestDb.collection("app_config").doc("main_theme").get());
+  await assertSucceeds(aliceDb.collection("app_config").doc("main_theme").get());
+
+  // Non-admin and Guest CANNOT modify or delete /app_config/main_theme
+  await assertFails(
+    aliceDb.collection("app_config").doc("main_theme").set({
+      imageUrl: "https://example.com/hijack.jpg",
+      imageBase64: null,
+      updatedBy: JEMAAT_ALICE,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    guestDb.collection("app_config").doc("main_theme").set({
+      imageUrl: "https://example.com/guest.jpg",
+      imageBase64: null,
+      updatedBy: "guest",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(adminDb.collection("app_config").doc("main_theme").delete());
+
+  // Oversized imageBase64 (> 260000 chars) is rejected
+  await assertFails(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: "t".repeat(260001),
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Admin CAN reset theme back to default (null imageUrl and imageBase64)
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: null,
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+// 16. News Cover Presets (/news_cover_presets/{presetId})
+test("News cover presets allow public read and admin-only CRUD with immutable code", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+
+  // Admin creates a custom news cover preset
+  await assertSucceeds(
+    adminDb.collection("news_cover_presets").doc("KRISMAS_2026").set({
+      code: "KRISMAS_2026",
+      labelMs: "Tema Krismas",
+      labelEn: "Christmas Theme",
+      fallbackPreset: "WORSHIP",
+      imageUrl: null,
+      imageBase64: "dGVzdF9wcmVzZXRfaW1hZ2U=",
+      sortOrder: 3,
+      updatedBy: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Guest and Jemaat CAN read/list presets
+  await assertSucceeds(guestDb.collection("news_cover_presets").get());
+  await assertSucceeds(aliceDb.collection("news_cover_presets").doc("KRISMAS_2026").get());
+
+  // Non-admin & Guest CANNOT create, update, or delete presets
+  await assertFails(
+    aliceDb.collection("news_cover_presets").doc("FAKE_PRESET").set({
+      code: "FAKE_PRESET",
+      labelMs: "Palsu",
+      labelEn: "Fake",
+      fallbackPreset: "SANCTUARY",
+      sortOrder: 4,
+      updatedBy: JEMAAT_ALICE,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    guestDb.collection("news_cover_presets").doc("KRISMAS_2026").delete()
+  );
+
+  // Admin CAN update preset labels, fallbackPreset, and image, but CANNOT mutate immutable code
+  await assertSucceeds(
+    adminDb.collection("news_cover_presets").doc("KRISMAS_2026").update({
+      labelMs: "Sambutan Krismas",
+      labelEn: "Christmas Celebration",
+      fallbackPreset: "FELLOWSHIP",
+      imageUrl: "https://example.com/christmas.jpg",
+      imageBase64: null,
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    adminDb.collection("news_cover_presets").doc("KRISMAS_2026").update({
+      code: "RENAMED_CODE",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Admin CAN delete preset
+  await assertSucceeds(
+    adminDb.collection("news_cover_presets").doc("KRISMAS_2026").delete()
+  );
+});
+
 
 
 

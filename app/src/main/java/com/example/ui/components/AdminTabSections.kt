@@ -31,15 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditCalendar
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
@@ -250,23 +247,23 @@ fun AdminSubPageHeader(
 private enum class ManageEventsSubPage {
     MENU,
     NEWS_CATEGORIES,
-    SCHEDULE_CATEGORIES
+    SCHEDULE_CATEGORIES,
+    GALLERY_CATEGORIES
 }
 
 @Composable
 fun AdminManageEventsView(
     newsCategories: List<DynamicCategoryItem>,
     scheduleCategories: List<DynamicCategoryItem>,
+    galleryCategories: List<DynamicCategoryItem>,
     isBusy: Boolean,
     onBack: () -> Unit,
-    onAddNewsClick: () -> Unit,
-    onAddScheduleClick: () -> Unit,
-    onAddPhotoClick: () -> Unit,
-    onAddMemberClick: () -> Unit,
     onSaveNewsCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteNewsCategory: (code: String, onDone: () -> Unit) -> Unit,
     onSaveScheduleCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteScheduleCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onSaveGalleryCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
+    onDeleteGalleryCategory: (code: String, onDone: () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var subPage by rememberSaveable { mutableStateOf(ManageEventsSubPage.MENU) }
@@ -297,78 +294,13 @@ fun AdminManageEventsView(
                             .testTag("admin_manage_events_page")
                     ) {
                         AdminSubPageHeader(
-                            title = tr("Urus Acara", "Manage Events"),
+                            title = tr("Urus Kategori", "Manage Categories"),
                             subtitle = tr(
-                                "Cipta berita, jadual, foto, ahli & urus kategori",
-                                "Create news, schedule, gallery, member & manage categories"
+                                "Tambah, edit atau padam kategori Berita, Jadual & Galeri Foto",
+                                "Add, edit, or delete News, Schedule & Photo Gallery categories"
                             ),
-                            badgeText = tr("6 Alat", "6 Tools"),
+                            badgeText = tr("3 Kategori", "3 Categories"),
                             onBack = onBack
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.Newspaper,
-                            iconBg = MaterialTheme.colorScheme.primaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            title = tr("Tulis Berita", "Write News"),
-                            description = tr(
-                                "Terbitkan warta, pengumuman atau berita gereja kepada semua pengguna secara masa nyata.",
-                                "Publish church news or announcements to all users in real time."
-                            ),
-                            onClick = onAddNewsClick,
-                            testTagName = "admin_add_news_button"
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.CalendarMonth,
-                            iconBg = MaterialTheme.colorScheme.secondaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            title = tr("Tambah Jadual", "Add Schedule"),
-                            description = tr(
-                                "Tambah jadual ibadah, pelayanan, doa atau persekutuan baharu.",
-                                "Add a new worship service, ministry, prayer, or fellowship schedule."
-                            ),
-                            onClick = onAddScheduleClick,
-                            testTagName = "admin_add_schedule_button"
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.PhotoLibrary,
-                            iconBg = MaterialTheme.colorScheme.tertiaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            title = tr("Muat Naik Foto", "Upload Photo"),
-                            description = tr(
-                                "Muat naik dokumentasi foto aktiviti dan kebersamaan jemaat ke Galeri.",
-                                "Upload church activity and congregation photos to the Gallery."
-                            ),
-                            onClick = onAddPhotoClick,
-                            testTagName = "admin_add_photo_button"
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.Groups,
-                            iconBg = MaterialTheme.colorScheme.primaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            title = tr("Tambah Ahli", "Add Member"),
-                            description = tr(
-                                "Daftar ahli jemaat baharu terus ke dalam direktori gereja SIB Toburon.",
-                                "Register a new church member directly into the SIB Toburon directory."
-                            ),
-                            onClick = onAddMemberClick,
-                            testTagName = "admin_add_member_button"
-                        )
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-
-                        Text(
-                            text = tr("Urus Kategori", "Manage Categories"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
 
                         AdminActionTileCard(
@@ -396,6 +328,19 @@ fun AdminManageEventsView(
                             onClick = { subPage = ManageEventsSubPage.SCHEDULE_CATEGORIES },
                             testTagName = "admin_manage_schedule_categories_button"
                         )
+
+                        AdminActionTileCard(
+                            icon = Icons.Filled.PhotoLibrary,
+                            iconBg = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            title = tr("Kategori Galeri Foto", "Photo Gallery Categories"),
+                            description = tr(
+                                "${galleryCategories.size} kategori aktif • Tambah, edit & padam kategori Galeri Foto.",
+                                "${galleryCategories.size} active categories • Add, edit & delete Photo Gallery categories."
+                            ),
+                            onClick = { subPage = ManageEventsSubPage.GALLERY_CATEGORIES },
+                            testTagName = "admin_manage_gallery_categories_button"
+                        )
                     }
                 }
             }
@@ -403,7 +348,7 @@ fun AdminManageEventsView(
             ManageEventsSubPage.NEWS_CATEGORIES -> {
                 AdminCategoryManagerView(
                     title = tr("Kategori Berita", "News Categories"),
-                    subtitle = tr("Tambah, edit atau padam kategori untuk tab Berita", "Add, edit, or delete categories for News"),
+                    subtitle = tr("Tambah, edit atau padam kategori untuk Berita di tab Utama", "Add, edit, or delete categories for News in Main tab"),
                     categories = newsCategories,
                     isBusy = isBusy,
                     pageTestTag = "admin_news_categories_page",
@@ -423,6 +368,19 @@ fun AdminManageEventsView(
                     onBack = { subPage = ManageEventsSubPage.MENU },
                     onSaveCategory = onSaveScheduleCategory,
                     onDeleteCategory = onDeleteScheduleCategory
+                )
+            }
+
+            ManageEventsSubPage.GALLERY_CATEGORIES -> {
+                AdminCategoryManagerView(
+                    title = tr("Kategori Galeri Foto", "Photo Gallery Categories"),
+                    subtitle = tr("Tambah, edit atau padam kategori untuk tab Galeri Foto", "Add, edit, or delete categories for Photo Gallery"),
+                    categories = galleryCategories,
+                    isBusy = isBusy,
+                    pageTestTag = "admin_gallery_categories_page",
+                    onBack = { subPage = ManageEventsSubPage.MENU },
+                    onSaveCategory = onSaveGalleryCategory,
+                    onDeleteCategory = onDeleteGalleryCategory
                 )
             }
         }

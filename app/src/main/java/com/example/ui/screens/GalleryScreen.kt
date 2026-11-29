@@ -85,10 +85,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.CoverPreset
-import com.example.data.GalleryCategory
+import com.example.data.DynamicCategoryItem
 import com.example.data.GalleryComment
 import com.example.data.GalleryPhoto
 import com.example.data.UiState
+import com.example.data.resolveGalleryCategoryLabel
 import com.example.ui.components.BulletinCoverImage
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.CommentReplyTarget
@@ -109,14 +110,15 @@ private data class PhotoSlide(
 @Composable
 fun GalleryScreen(
     galleryState: UiState<List<GalleryPhoto>>,
-    selectedCategory: GalleryCategory?,
+    categories: List<DynamicCategoryItem>,
+    selectedCategory: String?,
     likedPhotoIds: Set<String>,
     commentsState: UiState<List<GalleryComment>>,
     isPostingComment: Boolean,
     currentUserId: String?,
     isGuest: Boolean,
     isAdmin: Boolean,
-    onSelectCategory: (GalleryCategory?) -> Unit,
+    onSelectCategory: (String?) -> Unit,
     onToggleLike: (GalleryPhoto) -> Unit,
     onObserveComments: (String?) -> Unit,
     onPostComment: (
@@ -136,7 +138,7 @@ fun GalleryScreen(
     val allPhotos = (galleryState as? UiState.Success)?.data ?: emptyList()
     val filteredPhotos = remember(allPhotos, selectedCategory) {
         allPhotos.filter { photo ->
-            selectedCategory == null || photo.resolvedCategory() == selectedCategory
+            selectedCategory == null || photo.category.equals(selectedCategory, ignoreCase = true)
         }
     }
 
@@ -157,6 +159,7 @@ fun GalleryScreen(
     if (selectedPhoto != null) {
         InteractivePhotoDetailPane(
             photo = selectedPhoto,
+            categories = categories,
             isLiked = likedPhotoIds.contains(selectedPhoto.id),
             commentsState = commentsState,
             isPostingComment = isPostingComment,
@@ -217,11 +220,17 @@ fun GalleryScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     val lang = LocalAppLanguage.current
+                    val selectedItem = remember(categories, selectedCategory) {
+                        selectedCategory?.let { code ->
+                            categories.firstOrNull { it.resolvedCode().equals(code, ignoreCase = true) }
+                        }
+                    }
                     CategoryFilterRow(
-                        items = GalleryCategory.entries,
-                        selected = selectedCategory,
+                        items = categories,
+                        selected = selectedItem,
                         labelProvider = { it.localizedLabel(lang) },
-                        onSelect = onSelectCategory,
+                        keyProvider = { it.resolvedCode() },
+                        onSelect = { item -> onSelectCategory(item?.resolvedCode()) },
                         modifier = Modifier.padding(horizontal = 0.dp)
                     )
                 }
@@ -275,6 +284,7 @@ fun GalleryScreen(
                         items(filteredPhotos, key = { it.id }) { photo ->
                             GalleryGridCard(
                                 photo = photo,
+                                categories = categories,
                                 isLiked = likedPhotoIds.contains(photo.id),
                                 onClick = { activePhotoId = photo.id },
                                 onToggleLike = { onToggleLike(photo) }
@@ -290,6 +300,7 @@ fun GalleryScreen(
 @Composable
 private fun GalleryGridCard(
     photo: GalleryPhoto,
+    categories: List<DynamicCategoryItem>,
     isLiked: Boolean,
     onClick: () -> Unit,
     onToggleLike: () -> Unit
@@ -338,7 +349,7 @@ private fun GalleryGridCard(
                     color = Color.Black.copy(alpha = 0.50f)
                 ) {
                     Text(
-                        text = photo.resolvedCategory().localizedLabel(LocalAppLanguage.current),
+                        text = resolveGalleryCategoryLabel(photo.category, categories, LocalAppLanguage.current),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -445,6 +456,7 @@ private fun GalleryGridCard(
 @Composable
 private fun InteractivePhotoDetailPane(
     photo: GalleryPhoto,
+    categories: List<DynamicCategoryItem>,
     isLiked: Boolean,
     commentsState: UiState<List<GalleryComment>>,
     isPostingComment: Boolean,
@@ -883,7 +895,7 @@ private fun InteractivePhotoDetailPane(
                                         color = Color(0x33F2B86B)
                                     ) {
                                         Text(
-                                            text = photo.resolvedCategory().localizedLabel(LocalAppLanguage.current),
+                                            text = resolveGalleryCategoryLabel(photo.category, categories, LocalAppLanguage.current),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFFF2B86B),
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

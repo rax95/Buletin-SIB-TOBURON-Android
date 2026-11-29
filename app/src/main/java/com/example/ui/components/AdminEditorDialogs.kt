@@ -80,7 +80,9 @@ import com.example.data.GalleryPhoto
 import com.example.data.ImageUtils
 import com.example.data.NewsArticle
 import com.example.data.NewsCategory
+import com.example.data.NewsCoverPresetItem
 import com.example.data.ScheduleCategory
+import com.example.data.resolveGalleryCategoryLabel
 import com.example.data.resolveNewsCategoryLabel
 import com.example.data.resolveScheduleCategoryLabel
 import com.example.ui.i18n.AppLanguage
@@ -99,6 +101,7 @@ import java.util.TimeZone
 fun AdminNewsEditorDialog(
     initial: NewsArticle?,
     categories: List<DynamicCategoryItem> = NewsCategory.defaultCategoryItems(),
+    coverPresets: List<NewsCoverPresetItem> = CoverPreset.defaultPresetItems(),
     defaultAuthorName: String,
     isBusy: Boolean,
     onDismiss: () -> Unit,
@@ -112,7 +115,8 @@ fun AdminNewsEditorDialog(
         imageUrl: String?,
         imageBase64: String?,
         pinned: Boolean,
-        published: Boolean
+        published: Boolean,
+        notifyOnUpdate: Boolean
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -135,9 +139,13 @@ fun AdminNewsEditorDialog(
         }
     }
 
-    var title by remember { mutableStateOf(initial?.title ?: "") }
-    var summary by remember { mutableStateOf(initial?.summary ?: "") }
-    var content by remember { mutableStateOf(initial?.content ?: "") }
+    val selectablePresets = remember(coverPresets) {
+        coverPresets.ifEmpty { CoverPreset.defaultPresetItems() }
+    }
+
+    var title by remember(initial?.id) { mutableStateOf(initial?.title ?: "") }
+    var summary by remember(initial?.id) { mutableStateOf(initial?.summary ?: "") }
+    var content by remember(initial?.id) { mutableStateOf(initial?.content ?: "") }
     var categoryCode by remember(initial?.id) {
         mutableStateOf(
             initial?.category?.takeIf { it.isNotBlank() }
@@ -145,13 +153,31 @@ fun AdminNewsEditorDialog(
                 ?: NewsCategory.WARTA.code
         )
     }
-    var authorName by remember { mutableStateOf(initial?.authorName?.ifBlank { defaultAuthorName } ?: defaultAuthorName) }
-    var coverPreset by remember { mutableStateOf(initial?.resolvedCoverPreset() ?: CoverPreset.SANCTUARY) }
-    var imageUrl by remember { mutableStateOf(initial?.imageUrl ?: "") }
-    var imageBase64 by remember { mutableStateOf(initial?.imageBase64) }
-    var pinned by remember { mutableStateOf(initial?.pinned ?: false) }
-    var published by remember { mutableStateOf(initial?.published ?: true) }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var coverPreset by remember(initial?.id) { mutableStateOf(initial?.resolvedCoverPreset() ?: CoverPreset.SANCTUARY) }
+    var imageUrl by remember(initial?.id) { mutableStateOf(initial?.imageUrl ?: "") }
+    var imageBase64 by remember(initial?.id) { mutableStateOf(initial?.imageBase64) }
+    var selectedPresetCode by remember(initial?.id, selectablePresets) {
+        mutableStateOf(
+            selectablePresets.firstOrNull { preset ->
+                when {
+                    !initial?.imageBase64.isNullOrBlank() -> preset.imageBase64 == initial?.imageBase64
+                    !initial?.imageUrl.isNullOrBlank() -> preset.imageUrl == initial?.imageUrl
+                    initial != null -> initial.resolvedCoverPreset() != CoverPreset.CUSTOM &&
+                        preset.effectiveCoverPreset() == initial.resolvedCoverPreset() &&
+                        preset.imageBase64.isNullOrBlank() &&
+                        preset.imageUrl.isNullOrBlank()
+                    else -> preset.resolvedFallbackPreset() == CoverPreset.SANCTUARY &&
+                        preset.imageBase64.isNullOrBlank() &&
+                        preset.imageUrl.isNullOrBlank()
+                }
+            }?.resolvedCode()
+        )
+    }
+    var authorName by remember(initial?.id) { mutableStateOf(initial?.authorName?.ifBlank { defaultAuthorName } ?: defaultAuthorName) }
+    var pinned by remember(initial?.id) { mutableStateOf(initial?.pinned ?: false) }
+    var published by remember(initial?.id) { mutableStateOf(initial?.published ?: true) }
+    var notifyOnUpdate by remember(initial?.id) { mutableStateOf(true) }
+    var validationError by remember(initial?.id) { mutableStateOf<String?>(null) }
     var isEncodingPhoto by remember { mutableStateOf(false) }
     var photoStatusNote by remember { mutableStateOf<String?>(null) }
 
@@ -166,6 +192,7 @@ fun AdminNewsEditorDialog(
                 imageBase64 = encoded.base64
                 imageUrl = ""
                 coverPreset = CoverPreset.CUSTOM
+                selectedPresetCode = null
                 photoStatusNote = AppLanguageManager.tr(
                     "Foto sedia dimuat naik (${encoded.sizeKb} KB • ${encoded.width}×${encoded.height})",
                     "Photo ready to upload (${encoded.sizeKb} KB • ${encoded.width}×${encoded.height})"
@@ -302,6 +329,7 @@ fun AdminNewsEditorDialog(
                     if (!imageBase64.isNullOrBlank()) {
                         OutlinedButton(onClick = {
                             imageBase64 = null
+                            selectedPresetCode = null
                             photoStatusNote = null
                         }) {
                             Icon(
@@ -320,22 +348,48 @@ fun AdminNewsEditorDialog(
                     )
                 }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(CoverPreset.SANCTUARY, CoverPreset.WORSHIP, CoverPreset.FELLOWSHIP).forEach { preset ->
+                Text(tr("Praset Gambar", "Preset Images"), style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    selectablePresets.forEach { preset ->
+                        val presetCode = preset.resolvedCode()
                         FilterChip(
-                            selected = coverPreset == preset && imageBase64 == null,
+                            selected = selectedPresetCode == presetCode,
                             onClick = {
-                                coverPreset = preset
-                                imageBase64 = null
+                                selectedPresetCode = presetCode
+                                coverPreset = preset.effectiveCoverPreset()
+                                imageUrl = preset.imageUrl.orEmpty()
+                                imageBase64 = preset.imageBase64
+                                photoStatusNote = null
                             },
-                            label = { Text(preset.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) }
+                            leadingIcon = {
+                                BulletinCoverImage(
+                                    coverPreset = preset.effectiveCoverPreset(),
+                                    imageUrl = preset.imageUrl,
+                                    imageBase64 = preset.imageBase64,
+                                    contentDescription = preset.localizedLabel(lang),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                )
+                            },
+                            label = { Text(preset.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("news_cover_preset_chip_$presetCode")
                         )
                     }
                 }
 
                 OutlinedTextField(
                     value = imageUrl,
-                    onValueChange = { imageUrl = it },
+                    onValueChange = {
+                        imageUrl = it
+                        selectedPresetCode = null
+                        if (it.isNotBlank() && imageBase64 == null) {
+                            coverPreset = CoverPreset.CUSTOM
+                        }
+                    },
                     label = { Text(tr("Atau URL Gambar HTTPS (Pilihan)", "Or HTTPS Image URL (Optional)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -357,6 +411,21 @@ fun AdminNewsEditorDialog(
                 ) {
                     Text(tr("Terbitkan terus kepada Jemaat", "Publish directly to Congregation"), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = published, onCheckedChange = { published = it })
+                }
+
+                if (initial != null && initial.published && published) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            tr("Hantar notifikasi kemas kini kepada Jemaat", "Send update notification to Congregation"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Switch(checked = notifyOnUpdate, onCheckedChange = { notifyOnUpdate = it })
+                    }
                 }
 
                 if (validationError != null) {
@@ -391,7 +460,8 @@ fun AdminNewsEditorDialog(
                         else -> onSave(
                             t, s, c, categoryCode, authorName, coverPreset,
                             imageUrl.trim().takeIf { it.isNotBlank() },
-                            imageBase64, pinned, published
+                            imageBase64, pinned, published,
+                            initial != null && initial.published && published && notifyOnUpdate
                         )
                     }
                 },
@@ -460,7 +530,9 @@ fun AdminScheduleEditorDialog(
         location: String,
         speaker: String,
         recurring: Boolean,
-        published: Boolean
+        published: Boolean,
+        pinned: Boolean,
+        notifyOnUpdate: Boolean
     ) -> Unit
 ) {
     val lang = LocalAppLanguage.current
@@ -486,10 +558,10 @@ fun AdminScheduleEditorDialog(
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
     }
-    val parsedTimes = remember(initial?.timeLabel) { parseInitialTimeRange(initial?.timeLabel) }
+    val parsedTimes = remember(initial?.id, initial?.timeLabel) { parseInitialTimeRange(initial?.timeLabel) }
 
-    var title by remember { mutableStateOf(initial?.title ?: "") }
-    var description by remember { mutableStateOf(initial?.description ?: "") }
+    var title by remember(initial?.id) { mutableStateOf(initial?.title ?: "") }
+    var description by remember(initial?.id) { mutableStateOf(initial?.description ?: "") }
     var categoryCode by remember(initial?.id) {
         mutableStateOf(
             initial?.category?.takeIf { it.isNotBlank() }
@@ -497,18 +569,18 @@ fun AdminScheduleEditorDialog(
                 ?: ScheduleCategory.IBADAH.code
         )
     }
-    var selectedDateMillis by remember { mutableStateOf(defaultUtcToday) }
-    var dateLabel by remember {
+    var selectedDateMillis by remember(initial?.id) { mutableStateOf(defaultUtcToday) }
+    var dateLabel by remember(initial?.id) {
         mutableStateOf(
             initial?.dateLabel?.ifBlank { formatScheduleDateLabel(defaultUtcToday, lang) }
                 ?: formatScheduleDateLabel(defaultUtcToday, lang)
         )
     }
-    var startHour by remember { mutableIntStateOf(parsedTimes[0]) }
-    var startMinute by remember { mutableIntStateOf(parsedTimes[1]) }
-    var endHour by remember { mutableIntStateOf(parsedTimes[2]) }
-    var endMinute by remember { mutableIntStateOf(parsedTimes[3]) }
-    var useEndTime by remember { mutableStateOf(parsedTimes[4] == 1) }
+    var startHour by remember(initial?.id) { mutableIntStateOf(parsedTimes[0]) }
+    var startMinute by remember(initial?.id) { mutableIntStateOf(parsedTimes[1]) }
+    var endHour by remember(initial?.id) { mutableIntStateOf(parsedTimes[2]) }
+    var endMinute by remember(initial?.id) { mutableIntStateOf(parsedTimes[3]) }
+    var useEndTime by remember(initial?.id) { mutableStateOf(parsedTimes[4] == 1) }
 
     val formattedTimeLabel = remember(startHour, startMinute, endHour, endMinute, useEndTime) {
         val startStr = formatTimeAmPm(startHour, startMinute)
@@ -519,15 +591,17 @@ fun AdminScheduleEditorDialog(
         }
     }
 
-    var location by remember {
+    var location by remember(initial?.id) {
         mutableStateOf(
             initial?.location ?: AppLanguageManager.tr("Bangunan Utama SIB Toburon", "SIB Toburon Main Hall")
         )
     }
-    var speaker by remember { mutableStateOf(initial?.speaker ?: "") }
-    var recurring by remember { mutableStateOf(initial?.recurring ?: false) }
-    var published by remember { mutableStateOf(initial?.published ?: true) }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var speaker by remember(initial?.id) { mutableStateOf(initial?.speaker ?: "") }
+    var recurring by remember(initial?.id) { mutableStateOf(initial?.recurring ?: false) }
+    var published by remember(initial?.id) { mutableStateOf(initial?.published ?: true) }
+    var pinned by remember(initial?.id) { mutableStateOf(initial?.pinned ?: false) }
+    var notifyOnUpdate by remember(initial?.id) { mutableStateOf(true) }
+    var validationError by remember(initial?.id) { mutableStateOf<String?>(null) }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showStartTimePicker by remember { mutableStateOf(false) }
@@ -775,8 +849,36 @@ fun AdminScheduleEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Text(tr("Sematkan di bahagian atas Jadual", "Pin to top of Schedule"), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = pinned,
+                        onCheckedChange = { pinned = it },
+                        modifier = Modifier.testTag("schedule_pinned_switch")
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(tr("Terbitkan terus kepada Jemaat", "Publish directly to Congregation"), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = published, onCheckedChange = { published = it })
+                }
+
+                if (initial != null && initial.published && published) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            tr("Hantar notifikasi kemas kini kepada Jemaat", "Send update notification to Congregation"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Switch(checked = notifyOnUpdate, onCheckedChange = { notifyOnUpdate = it })
+                    }
                 }
 
                 if (validationError != null) {
@@ -818,7 +920,10 @@ fun AdminScheduleEditorDialog(
                             "Keterangan kegiatan wajib diisi.",
                             "Event details are required."
                         )
-                        else -> onSave(t, d, categoryCode, dt, tm, loc, speaker.trim(), recurring, published)
+                        else -> onSave(
+                            t, d, categoryCode, dt, tm, loc, speaker.trim(), recurring, published, pinned,
+                            initial != null && initial.published && published && notifyOnUpdate
+                        )
                     }
                 },
                 modifier = Modifier.testTag("save_schedule_button")
@@ -932,13 +1037,14 @@ fun AdminScheduleEditorDialog(
 @Composable
 fun AdminPhotoEditorDialog(
     initial: GalleryPhoto?,
+    categories: List<DynamicCategoryItem> = GalleryCategory.defaultCategoryItems(),
     defaultPhotographer: String,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
         caption: String,
-        category: GalleryCategory,
+        categoryCode: String,
         eventDate: String,
         coverPreset: CoverPreset,
         imageUrl: String?,
@@ -952,13 +1058,35 @@ fun AdminPhotoEditorDialog(
     val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
 
+    val selectableCategories = remember(categories, initial?.category) {
+        val base = categories.ifEmpty { GalleryCategory.defaultCategoryItems() }
+        val existingCode = initial?.category?.trim().orEmpty()
+        if (existingCode.isNotBlank() && base.none { it.resolvedCode().equals(existingCode, ignoreCase = true) }) {
+            base + DynamicCategoryItem(
+                id = existingCode,
+                code = existingCode,
+                labelMs = resolveGalleryCategoryLabel(existingCode, base, AppLanguage.MS),
+                labelEn = resolveGalleryCategoryLabel(existingCode, base, AppLanguage.EN),
+                sortOrder = base.size
+            )
+        } else {
+            base
+        }
+    }
+
     val defaultTodayDate = remember(lang) {
         SimpleDateFormat("dd MMM yyyy", lang.locale).format(Date())
     }
 
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var caption by remember { mutableStateOf(initial?.caption ?: "") }
-    var category by remember { mutableStateOf(initial?.resolvedCategory() ?: GalleryCategory.IBADAH) }
+    var categoryCode by remember(initial?.id) {
+        mutableStateOf(
+            initial?.category?.takeIf { it.isNotBlank() }
+                ?: selectableCategories.firstOrNull()?.resolvedCode()
+                ?: GalleryCategory.IBADAH.code
+        )
+    }
     var eventDate by remember { mutableStateOf(initial?.eventDate?.ifBlank { defaultTodayDate } ?: defaultTodayDate) }
     var photographerName by remember { mutableStateOf(initial?.photographerName?.ifBlank { defaultPhotographer } ?: defaultPhotographer) }
     var coverPreset by remember { mutableStateOf(initial?.resolvedCoverPreset() ?: CoverPreset.CUSTOM) }
@@ -1466,10 +1594,11 @@ fun AdminPhotoEditorDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    GalleryCategory.entries.forEach { item ->
+                    selectableCategories.forEach { item ->
+                        val itemCode = item.resolvedCode()
                         FilterChip(
-                            selected = category == item,
-                            onClick = { category = item },
+                            selected = categoryCode.equals(itemCode, ignoreCase = true),
+                            onClick = { categoryCode = itemCode },
                             label = { Text(item.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) }
                         )
                     }
@@ -1517,7 +1646,7 @@ fun AdminPhotoEditorDialog(
                             "Event date must be at least 2 characters."
                         )
                         else -> onSave(
-                            t, caption.trim(), category, dt, coverPreset,
+                            t, caption.trim(), categoryCode, dt, coverPreset,
                             cleanUrl,
                             primaryBase64,
                             extraBase64,
