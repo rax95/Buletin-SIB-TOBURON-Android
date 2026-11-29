@@ -453,7 +453,7 @@ fun AdminAppVersionDialog(
                         value = versionName,
                         onValueChange = { versionName = it.take(32); validationError = null },
                         label = { Text(tr("Nama Versi *", "Version Name *")) },
-                        placeholder = { Text("1.2.3") },
+                        placeholder = { Text("1.3.0") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1.2f)
