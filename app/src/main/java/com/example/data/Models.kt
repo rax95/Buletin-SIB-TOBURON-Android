@@ -253,6 +253,122 @@ data class NewsCoverPresetItem(
         }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class InfoSection(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val titleMs: String = "",
+    val titleEn: String = "",
+    val descriptionMs: String = "",
+    val descriptionEn: String = "",
+    val sectionType: String = TYPE_LIST,
+    val sortOrder: Int = 0,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedCode(): String = code.ifBlank { id }
+
+    fun resolvedSectionType(): String =
+        if (sectionType.equals(TYPE_CHECKLIST, ignoreCase = true)) TYPE_CHECKLIST else TYPE_LIST
+
+    fun isChecklist(): Boolean = resolvedSectionType() == TYPE_CHECKLIST
+
+    fun localizedTitle(lang: AppLanguage = AppLanguageManager.current()): String =
+        if (lang == AppLanguage.EN) {
+            titleEn.ifBlank { titleMs }
+        } else {
+            titleMs.ifBlank { titleEn }
+        }
+
+    fun localizedDescription(lang: AppLanguage = AppLanguageManager.current()): String =
+        if (lang == AppLanguage.EN) {
+            descriptionEn.ifBlank { descriptionMs }
+        } else {
+            descriptionMs.ifBlank { descriptionEn }
+        }
+
+    companion object {
+        const val CODE_LYRICS = "LYRICS"
+        const val CODE_CHURCH_INFO = "CHURCH_INFO"
+        const val TYPE_LIST = "LIST"
+        const val TYPE_CHECKLIST = "CHECKLIST"
+
+        fun defaultSections(): List<InfoSection> = listOf(
+            InfoSection(
+                id = CODE_LYRICS,
+                code = CODE_LYRICS,
+                titleMs = "Lirik Lagu",
+                titleEn = "Lyrics",
+                descriptionMs = "Koleksi lirik lagu pujian & penyembahan",
+                descriptionEn = "Collection of praise & worship song lyrics",
+                sectionType = TYPE_LIST,
+                sortOrder = 0
+            ),
+            InfoSection(
+                id = CODE_CHURCH_INFO,
+                code = CODE_CHURCH_INFO,
+                titleMs = "Maklumat Gereja",
+                titleEn = "Church Info",
+                descriptionMs = "Panduan & maklumat tambahan gereja",
+                descriptionEn = "Additional church info and guides",
+                sectionType = TYPE_LIST,
+                sortOrder = 1
+            )
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class InfoEntry(
+    @DocumentId val id: String = "",
+    val sectionId: String = InfoSection.CODE_LYRICS,
+    val title: String = "",
+    val subtitle: String? = null,
+    val content: String = "",
+    val pinned: Boolean = false,
+    val authorId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun sortInfoEntriesOldToNew(entries: List<InfoEntry>): List<InfoEntry> =
+    entries.sortedWith(
+        compareByDescending<InfoEntry> { it.pinned }
+            .thenBy { (it.createdAt ?: it.updatedAt)?.seconds ?: Long.MAX_VALUE }
+            .thenBy { (it.createdAt ?: it.updatedAt)?.nanoseconds ?: Int.MAX_VALUE }
+            .thenBy { it.title.lowercase() }
+    )
+
+@Keep
+@IgnoreExtraProperties
+data class InfoChecklistItem(
+    @DocumentId val id: String = "",
+    val sectionId: String = "",
+    val title: String = "",
+    val note: String? = null,
+    val checked: Boolean = false,
+    val sortOrder: Int = 0,
+    val authorId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class ChecklistDraftItem(
+    val title: String,
+    val note: String? = null,
+    val checked: Boolean = false
+)
+
+fun sortChecklistItemsOldToNew(items: List<InfoChecklistItem>): List<InfoChecklistItem> =
+    items.sortedWith(
+        compareBy<InfoChecklistItem> { (it.createdAt ?: it.updatedAt)?.seconds ?: Long.MAX_VALUE }
+            .thenBy { (it.createdAt ?: it.updatedAt)?.nanoseconds ?: Int.MAX_VALUE }
+            .thenBy { it.sortOrder }
+            .thenBy { it.title.lowercase() }
+    )
+
 enum class FellowshipGroup(val code: String, val label: String, val labelEn: String) {
     UMUM("UMUM", "Jemaat Umum", "General Congregation"),
     PEMUDA("PEMUDA", "Belia & Remaja (PMM)", "Youth & Teens"),

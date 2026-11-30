@@ -18,6 +18,10 @@ import com.example.data.FellowshipGroup
 import com.example.data.GalleryCategory
 import com.example.data.GalleryComment
 import com.example.data.GalleryPhoto
+import com.example.data.ChecklistDraftItem
+import com.example.data.InfoChecklistItem
+import com.example.data.InfoEntry
+import com.example.data.InfoSection
 import com.example.data.MainThemeConfig
 import com.example.data.MaritalStatus
 import com.example.data.MemberGender
@@ -411,6 +415,53 @@ class BulletinViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = CoverPreset.defaultPresetItems()
+        )
+
+    // Info Tab Sections (/info_sections/{sectionId}) & Entries (/info_entries/{entryId})
+    val infoSections: StateFlow<List<InfoSection>> = repository
+        .observeInfoSections(currentUserId)
+        .catch { error ->
+            unwrapOrRethrow("infoSections", error)
+            emit(InfoSection.defaultSections())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = InfoSection.defaultSections()
+        )
+
+    val infoEntriesState: StateFlow<UiState<List<InfoEntry>>> = repository
+        .observeInfoEntries(currentUserId)
+        .map<List<InfoEntry>, UiState<List<InfoEntry>>> { UiState.Success(it) }
+        .catch { error ->
+            emit(
+                toErrorState(
+                    AppLanguageManager.tr("Gagal memuat kandungan Info", "Failed to load Info content"),
+                    error
+                )
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val infoChecklistItemsState: StateFlow<UiState<List<InfoChecklistItem>>> = repository
+        .observeChecklistItems(currentUserId)
+        .map<List<InfoChecklistItem>, UiState<List<InfoChecklistItem>>> { UiState.Success(it) }
+        .catch { error ->
+            emit(
+                toErrorState(
+                    AppLanguageManager.tr("Gagal memuat checklist Info", "Failed to load Info checklist"),
+                    error
+                )
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
         )
 
     // Real-time Gallery Comments stream for the currently opened gallery post
@@ -1702,6 +1753,204 @@ class BulletinViewModel(
             onComplete = onComplete
         ) {
             repository.deleteNewsCoverPreset(code)
+        }
+    }
+
+    fun saveInfoSection(
+        existingCode: String?,
+        titleMs: String,
+        titleEn: String,
+        descriptionMs: String,
+        descriptionEn: String,
+        sectionType: String = InfoSection.TYPE_LIST,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        val isChecklist = sectionType.equals(InfoSection.TYPE_CHECKLIST, ignoreCase = true)
+        val message = when {
+            existingCode.isNullOrBlank() && isChecklist -> AppLanguageManager.tr(
+                "Checklist Info baharu ditambah.",
+                "Info checklist added."
+            )
+            !existingCode.isNullOrBlank() && isChecklist -> AppLanguageManager.tr(
+                "Checklist Info dikemas kini.",
+                "Info checklist updated."
+            )
+            existingCode.isNullOrBlank() -> AppLanguageManager.tr(
+                "Item senarai Info ditambah.",
+                "Info list item added."
+            )
+            else -> AppLanguageManager.tr(
+                "Item senarai Info dikemas kini.",
+                "Info list item updated."
+            )
+        }
+        runMutation(successMessage = message, onComplete = onComplete) {
+            repository.saveInfoSection(
+                existingCode = existingCode,
+                titleMs = titleMs,
+                titleEn = titleEn,
+                descriptionMs = descriptionMs,
+                descriptionEn = descriptionEn,
+                sectionType = sectionType
+            )
+        }
+    }
+
+    fun deleteInfoSection(code: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Item senarai Info dipadam.", "Info list item deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteInfoSection(code)
+        }
+    }
+
+    fun saveInfoEntry(
+        existingId: String?,
+        sectionId: String,
+        title: String,
+        subtitle: String?,
+        content: String,
+        pinned: Boolean,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        val message = if (existingId.isNullOrBlank()) {
+            AppLanguageManager.tr("Kandungan / lirik berjaya ditambah.", "Entry / lyrics added successfully.")
+        } else {
+            AppLanguageManager.tr("Kandungan / lirik berjaya dikemas kini.", "Entry / lyrics updated successfully.")
+        }
+        runMutation(successMessage = message, onComplete = onComplete) {
+            repository.saveInfoEntry(
+                existingId = existingId,
+                sectionId = sectionId,
+                title = title,
+                subtitle = subtitle,
+                content = content,
+                pinned = pinned
+            )
+        }
+    }
+
+    fun toggleInfoEntryPinned(entry: InfoEntry) {
+        if (!isAdmin.value) return
+        val nextPinned = !entry.pinned
+        val msg = if (nextPinned) {
+            AppLanguageManager.tr("Tajuk disematkan di bahagian atas.", "Title pinned to top.")
+        } else {
+            AppLanguageManager.tr("Semat tajuk dibatalkan.", "Title unpinned.")
+        }
+        runMutation(successMessage = msg) {
+            repository.saveInfoEntry(
+                existingId = entry.id,
+                sectionId = entry.sectionId,
+                title = entry.title,
+                subtitle = entry.subtitle,
+                content = entry.content,
+                pinned = nextPinned
+            )
+        }
+    }
+
+    fun deleteInfoEntry(entryId: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Tajuk & kandungan telah dipadam.", "Title & content deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteInfoEntry(entryId)
+        }
+    }
+
+    fun createChecklistWithItems(
+        titleMs: String,
+        descriptionMs: String,
+        items: List<ChecklistDraftItem>,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        val cleanTitle = titleMs.trim()
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Checklist Info berjaya disimpan.",
+                "Info checklist saved successfully."
+            ),
+            onComplete = onComplete
+        ) {
+            repository.createChecklistWithItems(
+                titleMs = cleanTitle,
+                titleEn = cleanTitle,
+                descriptionMs = descriptionMs.trim(),
+                descriptionEn = descriptionMs.trim(),
+                items = items
+            )
+        }
+    }
+
+    fun saveChecklistItem(
+        existingId: String?,
+        sectionId: String,
+        title: String,
+        note: String?,
+        checked: Boolean,
+        sortOrder: Int = 0,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value) return
+        val message = if (existingId.isNullOrBlank()) {
+            AppLanguageManager.tr("Item checklist berjaya ditambah.", "Checklist item added successfully.")
+        } else {
+            AppLanguageManager.tr("Item checklist berjaya dikemas kini.", "Checklist item updated successfully.")
+        }
+        runMutation(successMessage = message, onComplete = onComplete) {
+            repository.saveChecklistItem(
+                existingId = existingId,
+                sectionId = sectionId,
+                title = title,
+                note = note,
+                checked = checked,
+                sortOrder = sortOrder
+            )
+        }
+    }
+
+    fun toggleChecklistItemChecked(item: InfoChecklistItem) {
+        if (!isAdmin.value) return
+        val nextChecked = !item.checked
+        viewModelScope.launch {
+            repository.toggleChecklistItemChecked(item.id, nextChecked)
+                .onFailure { err ->
+                    _snackbarMessage.tryEmit(
+                        err.localizedMessage ?: AppLanguageManager.tr(
+                            "Gagal mengemas kini status checklist.",
+                            "Failed to update checklist item status."
+                        )
+                    )
+                }
+        }
+    }
+
+    fun resetChecklistSection(sectionId: String) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Semua tanda checklist telah ditetapkan semula.",
+                "All checklist marks have been reset."
+            )
+        ) {
+            repository.resetChecklistSection(sectionId)
+        }
+    }
+
+    fun deleteChecklistItem(itemId: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Item checklist telah dipadam.", "Checklist item deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteChecklistItem(itemId)
         }
     }
 

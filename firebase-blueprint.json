@@ -784,6 +784,136 @@
         }
       },
       "required": ["code", "labelMs", "labelEn", "fallbackPreset", "sortOrder", "updatedBy", "updatedAt"]
+    },
+    "InfoSection": {
+      "title": "InfoSection",
+      "description": "Item senarai berbentuk segi empat pada tab Info (baris pertama ialah Lirik Lagu) yang boleh dilihat semua pengguna dan diuruskan oleh Admin.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Kod unik seksyen info (1-40 aksara alfanumerik/garis bawah)"
+        },
+        "titleMs": {
+          "type": "string",
+          "description": "Tajuk seksyen dalam Bahasa Melayu (1-80 aksara)"
+        },
+        "titleEn": {
+          "type": "string",
+          "description": "Tajuk seksyen dalam Bahasa Inggeris (1-80 aksara)"
+        },
+        "descriptionMs": {
+          "type": "string",
+          "description": "Keterangan ringkas dalam Bahasa Melayu (0-200 aksara)"
+        },
+        "descriptionEn": {
+          "type": "string",
+          "description": "Keterangan ringkas dalam Bahasa Inggeris (0-200 aksara)"
+        },
+        "sectionType": {
+          "type": "string",
+          "enum": ["LIST", "CHECKLIST"],
+          "description": "Jenis seksyen Info: LIST (senarai tajuk & lirik/teks) atau CHECKLIST (senarai semak tugasan)"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Susunan paparan baris dalam tab Info"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID admin yang mengemas kini seksyen info"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["code", "titleMs", "titleEn", "descriptionMs", "descriptionEn", "sortOrder", "updatedBy", "updatedAt"]
+    },
+    "InfoEntry": {
+      "title": "InfoEntry",
+      "description": "Tajuk dan kandungan penuh (seperti lirik lagu yang ditaip secara manual) di dalam seksyen tab Info.",
+      "type": "object",
+      "properties": {
+        "sectionId": {
+          "type": "string",
+          "description": "Kod seksyen InfoSection induk"
+        },
+        "title": {
+          "type": "string",
+          "description": "Tajuk entri atau tajuk lagu (1-160 aksara)"
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Subtajuk pilihan seperti penyanyi, nada kunci, atau catatan ringkas (0-160 aksara)"
+        },
+        "content": {
+          "type": "string",
+          "description": "Teks lirik lagu penuh atau kandungan maklumat yang ditaip secara manual (1-12000 aksara)"
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Sama ada entri disematkan di bahagian atas senarai"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID admin yang mencipta entri (immutable)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penciptaan (FieldValue.serverTimestamp(), immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["sectionId", "title", "content", "authorId", "createdAt", "updatedAt"]
+    },
+    "InfoChecklistItem": {
+      "title": "InfoChecklistItem",
+      "description": "Item boleh tanda semak di dalam seksyen Checklist pada tab Info.",
+      "type": "object",
+      "properties": {
+        "sectionId": {
+          "type": "string",
+          "description": "Kod seksyen InfoSection induk jenis CHECKLIST"
+        },
+        "title": {
+          "type": "string",
+          "description": "Nama atau tugasan item checklist (1-160 aksara)"
+        },
+        "note": {
+          "type": "string",
+          "description": "Catatan ringkas pilihan (0-300 aksara)"
+        },
+        "checked": {
+          "type": "boolean",
+          "description": "Status tanda semak item"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Susunan asal item dalam senarai checklist (pilihan)"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID admin yang mencipta item (immutable)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penciptaan (FieldValue.serverTimestamp(), immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["sectionId", "title", "checked", "authorId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -858,6 +988,18 @@
     "/news_cover_presets/{presetId}": {
       "schema": { "$ref": "#/entities/NewsCoverPresetItem" },
       "description": "Senarai praset gambar sampul berita yang boleh ditambah, diedit dan dipadam oleh Admin"
+    },
+    "/info_sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/InfoSection" },
+      "description": "Senarai seksyen pada tab Info (baris pertama ialah Lirik Lagu) yang boleh diuruskan oleh Admin"
+    },
+    "/info_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/InfoEntry" },
+      "description": "Senarai tajuk dan lirik/maklumat penuh yang ditaip secara manual dalam tab Info"
+    },
+    "/info_checklist_items/{itemId}": {
+      "schema": { "$ref": "#/entities/InfoChecklistItem" },
+      "description": "Senarai item boleh tanda semak di dalam seksyen Checklist pada tab Info"
     }
   }
 }

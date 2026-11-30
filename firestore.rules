@@ -339,6 +339,59 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidInfoSection(data) {
+      return data.code is string &&
+        data.code.size() >= 1 &&
+        data.code.size() <= 40 &&
+        data.code.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.titleMs is string &&
+        data.titleMs.size() >= 1 &&
+        data.titleMs.size() <= 80 &&
+        data.titleEn is string &&
+        data.titleEn.size() >= 1 &&
+        data.titleEn.size() <= 80 &&
+        data.descriptionMs is string &&
+        data.descriptionMs.size() <= 200 &&
+        data.descriptionEn is string &&
+        data.descriptionEn.size() <= 200 &&
+        (!('sectionType' in data) || data.sectionType in ['LIST', 'CHECKLIST']) &&
+        data.sortOrder is int &&
+        data.sortOrder >= 0 &&
+        data.sortOrder <= 100000 &&
+        isValidId(data.updatedBy) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInfoEntry(data) {
+      return isValidId(data.sectionId) &&
+        data.sectionId.size() <= 40 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        (!('subtitle' in data) || data.subtitle == null || (data.subtitle is string && data.subtitle.size() <= 160)) &&
+        data.content is string &&
+        data.content.size() >= 1 &&
+        data.content.size() <= 12000 &&
+        (!('pinned' in data) || data.pinned is bool) &&
+        isValidId(data.authorId) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInfoChecklistItem(data) {
+      return isValidId(data.sectionId) &&
+        data.sectionId.size() <= 40 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 300)) &&
+        data.checked is bool &&
+        (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000000)) &&
+        isValidId(data.authorId) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Berita Terkini (/news/{newsId})
@@ -931,6 +984,102 @@ service cloud.firestore {
         ]);
 
       allow delete: if isSignedIn() && isAdmin() && isValidId(presetId);
+    }
+
+    // 17. Senarai Seksyen Tab Info (/info_sections/{sectionId}) - Bacaan umum; Admin sahaja boleh urus
+    match /info_sections/{sectionId} {
+      allow get, list: if true;
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(sectionId) &&
+        isValidInfoSection(incoming()) &&
+        incoming().code == sectionId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().keys().hasAll([
+          'code', 'titleMs', 'titleEn', 'descriptionMs', 'descriptionEn',
+          'sortOrder', 'updatedBy', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'code', 'titleMs', 'titleEn', 'descriptionMs', 'descriptionEn',
+          'sectionType', 'sortOrder', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(sectionId) &&
+        isValidInfoSection(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().code == sectionId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'titleMs', 'titleEn', 'descriptionMs', 'descriptionEn',
+          'sortOrder', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(sectionId);
+    }
+
+    // 18. Entri Kandungan Tab Info & Lirik (/info_entries/{entryId}) - Bacaan umum; Admin sahaja boleh urus
+    match /info_entries/{entryId} {
+      allow get, list: if true;
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(entryId) &&
+        isValidInfoEntry(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'sectionId', 'title', 'content', 'authorId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'sectionId', 'title', 'subtitle', 'content', 'pinned',
+          'authorId', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(entryId) &&
+        isValidInfoEntry(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().sectionId == existing().sectionId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'content', 'pinned', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(entryId);
+    }
+
+    // 19. Item Checklist Tab Info (/info_checklist_items/{itemId}) - Bacaan umum; Admin sahaja boleh urus
+    match /info_checklist_items/{itemId} {
+      allow get, list: if true;
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(itemId) &&
+        isValidInfoChecklistItem(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'sectionId', 'title', 'checked', 'authorId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'sectionId', 'title', 'note', 'checked', 'sortOrder',
+          'authorId', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(itemId) &&
+        isValidInfoChecklistItem(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().sectionId == existing().sectionId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'note', 'checked', 'sortOrder', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(itemId);
     }
   }
 }

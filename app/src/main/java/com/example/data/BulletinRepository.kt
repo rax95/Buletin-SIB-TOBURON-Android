@@ -2843,6 +2843,633 @@ class BulletinRepository(
         }
     }
 
+    // --- INFO TAB SECTIONS (/info_sections/{sectionId}) & ENTRIES (/info_entries/{entryId}) ---
+
+    fun observeInfoSections(uid: String?): Flow<List<InfoSection>> {
+        val defaults = InfoSection.defaultSections()
+        return db.collection(COLLECTION_INFO_SECTIONS)
+            .snapshots()
+            .map { snapshot ->
+                if (snapshot.documents.isEmpty()) {
+                    defaults
+                } else {
+                    snapshot.toObjects(
+                        InfoSection::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                        .filter { it.resolvedCode().isNotBlank() }
+                        .sortedWith(
+                            compareBy<InfoSection> { it.sortOrder }
+                                .thenBy { it.titleMs.lowercase() }
+                        )
+                        .ifEmpty { defaults }
+                }
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_INFO_SECTIONS)
+                emit(defaults)
+            }
+    }
+
+    suspend fun saveInfoSection(
+        existingCode: String?,
+        titleMs: String,
+        titleEn: String,
+        descriptionMs: String,
+        descriptionEn: String,
+        sectionType: String = InfoSection.TYPE_LIST
+    ): Result<Unit> {
+        var docPath = COLLECTION_INFO_SECTIONS
+        return try {
+            val uid = requireUserId()
+            val cleanTitleMs = titleMs.trim().take(80)
+            val cleanTitleEn = titleEn.trim().ifBlank { cleanTitleMs }.take(80)
+            val cleanDescMs = descriptionMs.trim().take(200)
+            val cleanDescEn = descriptionEn.trim().ifBlank { cleanDescMs }.take(200)
+            val normalizedType = if (sectionType.equals(InfoSection.TYPE_CHECKLIST, ignoreCase = true)) {
+                InfoSection.TYPE_CHECKLIST
+            } else {
+                InfoSection.TYPE_LIST
+            }
+
+            require(cleanTitleMs.length in 1..80) {
+                AppLanguageManager.tr(
+                    "Tajuk item wajib diisi (1–80 aksara).",
+                    "Item title is required (1–80 characters)."
+                )
+            }
+            require(cleanTitleEn.length in 1..80) {
+                AppLanguageManager.tr(
+                    "Tajuk (Inggeris) mestilah 1–80 aksara.",
+                    "English title must be 1–80 characters."
+                )
+            }
+
+            val defaults = InfoSection.defaultSections()
+            val existingSnap = db.collection(COLLECTION_INFO_SECTIONS).get().await()
+            if (existingSnap.isEmpty) {
+                val batch = db.batch()
+                var maxOrder = 0
+                var updatedExisting = false
+                defaults.forEachIndexed { idx, def ->
+                    val code = def.resolvedCode()
+                    val docRef = db.collection(COLLECTION_INFO_SECTIONS).document(code)
+                    val isEditedDefault = !existingCode.isNullOrBlank() && code.equals(existingCode, ignoreCase = true)
+                    if (isEditedDefault) updatedExisting = true
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "code" to code,
+                            "titleMs" to if (isEditedDefault) cleanTitleMs else def.titleMs,
+                            "titleEn" to if (isEditedDefault) cleanTitleEn else def.titleEn,
+                            "descriptionMs" to if (isEditedDefault) cleanDescMs else def.descriptionMs,
+                            "descriptionEn" to if (isEditedDefault) cleanDescEn else def.descriptionEn,
+                            "sectionType" to def.resolvedSectionType(),
+                            "sortOrder" to idx,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    maxOrder = idx + 1
+                }
+                if (existingCode.isNullOrBlank() || !updatedExisting) {
+                    val code = existingCode?.trim()?.takeIf { it.isNotBlank() }
+                        ?: generateUniqueCategoryCode(cleanTitleMs, defaults.map { it.resolvedCode() }.toSet())
+                    val docRef = db.collection(COLLECTION_INFO_SECTIONS).document(code)
+                    docPath = docRef.path
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "code" to code,
+                            "titleMs" to cleanTitleMs,
+                            "titleEn" to cleanTitleEn,
+                            "descriptionMs" to cleanDescMs,
+                            "descriptionEn" to cleanDescEn,
+                            "sectionType" to normalizedType,
+                            "sortOrder" to maxOrder,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            } else if (!existingCode.isNullOrBlank()) {
+                val cleanCode = existingCode.trim()
+                val docRef = db.collection(COLLECTION_INFO_SECTIONS).document(cleanCode)
+                docPath = docRef.path
+                val existingDoc = existingSnap.documents.firstOrNull { it.id == cleanCode }
+                if (existingDoc != null) {
+                    docRef.update(
+                        mapOf(
+                            "titleMs" to cleanTitleMs,
+                            "titleEn" to cleanTitleEn,
+                            "descriptionMs" to cleanDescMs,
+                            "descriptionEn" to cleanDescEn,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    val nextOrder = existingSnap.documents.size
+                    docRef.set(
+                        mapOf(
+                            "code" to cleanCode,
+                            "titleMs" to cleanTitleMs,
+                            "titleEn" to cleanTitleEn,
+                            "descriptionMs" to cleanDescMs,
+                            "descriptionEn" to cleanDescEn,
+                            "sectionType" to normalizedType,
+                            "sortOrder" to nextOrder,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else {
+                val existingCodes = existingSnap.documents.map { it.id }.toSet()
+                val newCode = generateUniqueCategoryCode(cleanTitleMs, existingCodes)
+                val maxSortOrder = existingSnap.documents.maxOfOrNull { doc ->
+                    (doc.get("sortOrder") as? Number)?.toInt() ?: 0
+                } ?: existingSnap.documents.size
+                val docRef = db.collection(COLLECTION_INFO_SECTIONS).document(newCode)
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "code" to newCode,
+                        "titleMs" to cleanTitleMs,
+                        "titleEn" to cleanTitleEn,
+                        "descriptionMs" to cleanDescMs,
+                        "descriptionEn" to cleanDescEn,
+                        "sectionType" to normalizedType,
+                        "sortOrder" to (maxSortOrder + 1),
+                        "updatedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInfoSection(code: String): Result<Unit> {
+        var docPath = "$COLLECTION_INFO_SECTIONS/$code"
+        return try {
+            val uid = requireUserId()
+            val cleanCode = code.trim()
+            require(cleanCode.isNotBlank()) {
+                AppLanguageManager.tr("Kod senarai info tidak sah.", "Invalid info list code.")
+            }
+
+            val defaults = InfoSection.defaultSections()
+            val existingSnap = db.collection(COLLECTION_INFO_SECTIONS).get().await()
+            if (existingSnap.isEmpty) {
+                val remaining = defaults.filterNot { it.resolvedCode().equals(cleanCode, ignoreCase = true) }
+                require(remaining.isNotEmpty()) {
+                    AppLanguageManager.tr(
+                        "Sekurang-kurangnya satu item senarai info mesti dikekalkan.",
+                        "At least one info list item must remain."
+                    )
+                }
+                val batch = db.batch()
+                remaining.forEachIndexed { idx, def ->
+                    val defCode = def.resolvedCode()
+                    batch.set(
+                        db.collection(COLLECTION_INFO_SECTIONS).document(defCode),
+                        mapOf(
+                            "code" to defCode,
+                            "titleMs" to def.titleMs,
+                            "titleEn" to def.titleEn,
+                            "descriptionMs" to def.descriptionMs,
+                            "descriptionEn" to def.descriptionEn,
+                            "sectionType" to def.resolvedSectionType(),
+                            "sortOrder" to idx,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            } else {
+                val remainingDocs = existingSnap.documents.filterNot { it.id.equals(cleanCode, ignoreCase = true) }
+                require(remainingDocs.isNotEmpty()) {
+                    AppLanguageManager.tr(
+                        "Sekurang-kurangnya satu item senarai info mesti dikekalkan.",
+                        "At least one info list item must remain."
+                    )
+                }
+                val docRef = db.collection(COLLECTION_INFO_SECTIONS).document(cleanCode)
+                docPath = docRef.path
+                val childEntries = db.collection(COLLECTION_INFO_ENTRIES)
+                    .whereEqualTo("sectionId", cleanCode)
+                    .get()
+                    .await()
+                val childChecklistItems = db.collection(COLLECTION_INFO_CHECKLIST_ITEMS)
+                    .whereEqualTo("sectionId", cleanCode)
+                    .get()
+                    .await()
+                val refsToDelete = buildList {
+                    add(docRef)
+                    childEntries.documents.forEach { add(it.reference) }
+                    childChecklistItems.documents.forEach { add(it.reference) }
+                }
+                refsToDelete.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it) }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeInfoEntries(uid: String?): Flow<List<InfoEntry>> =
+        db.collection(COLLECTION_INFO_ENTRIES)
+            .snapshots()
+            .map { snapshot ->
+                sortInfoEntriesOldToNew(
+                    snapshot.toObjects(
+                        InfoEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_INFO_ENTRIES)
+                throw error
+            }
+
+    suspend fun saveInfoEntry(
+        existingId: String?,
+        sectionId: String,
+        title: String,
+        subtitle: String?,
+        content: String,
+        pinned: Boolean
+    ): Result<Unit> {
+        var docPath = COLLECTION_INFO_ENTRIES
+        return try {
+            val uid = requireUserId()
+            val cleanSectionId = sectionId.trim().take(40)
+            val cleanTitle = title.trim().take(160)
+            val cleanSubtitle = subtitle?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+            val cleanContent = content.trimEnd().take(12000)
+
+            require(cleanSectionId.isNotBlank()) {
+                AppLanguageManager.tr("Seksyen info tidak sah.", "Invalid info section.")
+            }
+            require(cleanTitle.length in 1..160) {
+                AppLanguageManager.tr(
+                    "Tajuk entri wajib diisi (1–160 aksara).",
+                    "Title is required (1–160 characters)."
+                )
+            }
+            require(cleanContent.isNotBlank() && cleanContent.length <= 12000) {
+                AppLanguageManager.tr(
+                    "Lirik / kandungan wajib diisi (1–12000 aksara).",
+                    "Lyrics / content is required (1–12000 characters)."
+                )
+            }
+
+            if (existingId.isNullOrBlank()) {
+                val docRef = db.collection(COLLECTION_INFO_ENTRIES).document()
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "sectionId" to cleanSectionId,
+                        "title" to cleanTitle,
+                        "subtitle" to cleanSubtitle,
+                        "content" to cleanContent,
+                        "pinned" to pinned,
+                        "authorId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val docRef = db.collection(COLLECTION_INFO_ENTRIES).document(existingId.trim())
+                docPath = docRef.path
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "subtitle" to cleanSubtitle,
+                        "content" to cleanContent,
+                        "pinned" to pinned,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInfoEntry(entryId: String): Result<Unit> {
+        val cleanId = entryId.trim()
+        val docPath = "$COLLECTION_INFO_ENTRIES/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) {
+                AppLanguageManager.tr("ID entri tidak sah.", "Invalid entry ID.")
+            }
+            db.collection(COLLECTION_INFO_ENTRIES).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeChecklistItems(uid: String?): Flow<List<InfoChecklistItem>> =
+        db.collection(COLLECTION_INFO_CHECKLIST_ITEMS)
+            .snapshots()
+            .map { snapshot ->
+                sortChecklistItemsOldToNew(
+                    snapshot.toObjects(
+                        InfoChecklistItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_INFO_CHECKLIST_ITEMS)
+                throw error
+            }
+
+    suspend fun createChecklistWithItems(
+        titleMs: String,
+        titleEn: String,
+        descriptionMs: String,
+        descriptionEn: String,
+        items: List<ChecklistDraftItem>
+    ): Result<Unit> {
+        var docPath = COLLECTION_INFO_SECTIONS
+        return try {
+            val uid = requireUserId()
+            val cleanTitleMs = titleMs.trim().take(80)
+            val cleanTitleEn = titleEn.trim().ifBlank { cleanTitleMs }.take(80)
+            val cleanDescMs = descriptionMs.trim().take(200)
+            val cleanDescEn = descriptionEn.trim().ifBlank { cleanDescMs }.take(200)
+
+            require(cleanTitleMs.length in 1..80) {
+                AppLanguageManager.tr(
+                    "Tajuk checklist wajib diisi (1–80 aksara).",
+                    "Checklist title is required (1–80 characters)."
+                )
+            }
+
+            val cleanItems = items.mapNotNull { draft ->
+                val cleanItemTitle = draft.title.trim().take(160)
+                if (cleanItemTitle.isEmpty()) null
+                else ChecklistDraftItem(
+                    title = cleanItemTitle,
+                    note = draft.note?.trim()?.take(300)?.takeIf { it.isNotEmpty() },
+                    checked = draft.checked
+                )
+            }
+
+            val existingSnap = db.collection(COLLECTION_INFO_SECTIONS).get().await()
+            val defaults = InfoSection.defaultSections()
+            val writes = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any?>>>()
+
+            val newCode: String
+            if (existingSnap.isEmpty) {
+                defaults.forEachIndexed { idx, def ->
+                    val defCode = def.resolvedCode()
+                    writes += db.collection(COLLECTION_INFO_SECTIONS).document(defCode) to mapOf(
+                        "code" to defCode,
+                        "titleMs" to def.titleMs,
+                        "titleEn" to def.titleEn,
+                        "descriptionMs" to def.descriptionMs,
+                        "descriptionEn" to def.descriptionEn,
+                        "sectionType" to def.resolvedSectionType(),
+                        "sortOrder" to idx,
+                        "updatedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                }
+                newCode = generateUniqueCategoryCode(cleanTitleMs, defaults.map { it.resolvedCode() }.toSet())
+                val sectionRef = db.collection(COLLECTION_INFO_SECTIONS).document(newCode)
+                docPath = sectionRef.path
+                writes += sectionRef to mapOf(
+                    "code" to newCode,
+                    "titleMs" to cleanTitleMs,
+                    "titleEn" to cleanTitleEn,
+                    "descriptionMs" to cleanDescMs,
+                    "descriptionEn" to cleanDescEn,
+                    "sectionType" to InfoSection.TYPE_CHECKLIST,
+                    "sortOrder" to defaults.size,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            } else {
+                val existingCodes = existingSnap.documents.map { it.id }.toSet()
+                newCode = generateUniqueCategoryCode(cleanTitleMs, existingCodes)
+                val maxSortOrder = existingSnap.documents.maxOfOrNull { doc ->
+                    (doc.get("sortOrder") as? Number)?.toInt() ?: 0
+                } ?: existingSnap.documents.size
+                val sectionRef = db.collection(COLLECTION_INFO_SECTIONS).document(newCode)
+                docPath = sectionRef.path
+                writes += sectionRef to mapOf(
+                    "code" to newCode,
+                    "titleMs" to cleanTitleMs,
+                    "titleEn" to cleanTitleEn,
+                    "descriptionMs" to cleanDescMs,
+                    "descriptionEn" to cleanDescEn,
+                    "sectionType" to InfoSection.TYPE_CHECKLIST,
+                    "sortOrder" to (maxSortOrder + 1),
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+
+            cleanItems.forEachIndexed { idx, draft ->
+                val itemRef = db.collection(COLLECTION_INFO_CHECKLIST_ITEMS).document()
+                writes += itemRef to mapOf(
+                    "sectionId" to newCode,
+                    "title" to draft.title,
+                    "note" to draft.note,
+                    "checked" to draft.checked,
+                    "sortOrder" to idx.coerceIn(0, 1_000_000),
+                    "authorId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+
+            writes.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (ref, payload) ->
+                    batch.set(ref, payload)
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveChecklistItem(
+        existingId: String?,
+        sectionId: String,
+        title: String,
+        note: String?,
+        checked: Boolean,
+        sortOrder: Int = 0
+    ): Result<Unit> {
+        var docPath = COLLECTION_INFO_CHECKLIST_ITEMS
+        return try {
+            val uid = requireUserId()
+            val cleanSectionId = sectionId.trim().take(40)
+            val cleanTitle = title.trim().take(160)
+            val cleanNote = note?.trim()?.take(300)?.takeIf { it.isNotEmpty() }
+
+            require(cleanSectionId.isNotBlank()) {
+                AppLanguageManager.tr("Seksyen checklist tidak sah.", "Invalid checklist section.")
+            }
+            require(cleanTitle.length in 1..160) {
+                AppLanguageManager.tr(
+                    "Tajuk item checklist wajib diisi (1–160 aksara).",
+                    "Checklist item title is required (1–160 characters)."
+                )
+            }
+
+            if (existingId.isNullOrBlank()) {
+                val docRef = db.collection(COLLECTION_INFO_CHECKLIST_ITEMS).document()
+                docPath = docRef.path
+                docRef.set(
+                    mapOf(
+                        "sectionId" to cleanSectionId,
+                        "title" to cleanTitle,
+                        "note" to cleanNote,
+                        "checked" to checked,
+                        "sortOrder" to sortOrder.coerceIn(0, 1_000_000),
+                        "authorId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val docRef = db.collection(COLLECTION_INFO_CHECKLIST_ITEMS).document(existingId.trim())
+                docPath = docRef.path
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "note" to cleanNote,
+                        "checked" to checked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleChecklistItemChecked(itemId: String, checked: Boolean): Result<Unit> {
+        val cleanId = itemId.trim()
+        val docPath = "$COLLECTION_INFO_CHECKLIST_ITEMS/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) {
+                AppLanguageManager.tr("ID item checklist tidak sah.", "Invalid checklist item ID.")
+            }
+            db.collection(COLLECTION_INFO_CHECKLIST_ITEMS).document(cleanId)
+                .update(
+                    mapOf(
+                        "checked" to checked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetChecklistSection(sectionId: String): Result<Unit> {
+        val cleanSectionId = sectionId.trim()
+        val docPath = COLLECTION_INFO_CHECKLIST_ITEMS
+        return try {
+            requireUserId()
+            require(cleanSectionId.isNotBlank()) {
+                AppLanguageManager.tr("Seksyen checklist tidak sah.", "Invalid checklist section.")
+            }
+            val checkedDocs = db.collection(COLLECTION_INFO_CHECKLIST_ITEMS)
+                .whereEqualTo("sectionId", cleanSectionId)
+                .get()
+                .await()
+                .documents
+                .filter { it.getBoolean("checked") == true }
+            if (checkedDocs.isNotEmpty()) {
+                checkedDocs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { doc ->
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "checked" to false,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteChecklistItem(itemId: String): Result<Unit> {
+        val cleanId = itemId.trim()
+        val docPath = "$COLLECTION_INFO_CHECKLIST_ITEMS/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) {
+                AppLanguageManager.tr("ID item checklist tidak sah.", "Invalid checklist item ID.")
+            }
+            db.collection(COLLECTION_INFO_CHECKLIST_ITEMS).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? =
         generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -2868,5 +3495,8 @@ class BulletinRepository(
         const val COLLECTION_SCHEDULE_CATEGORIES = "schedule_categories"
         const val COLLECTION_GALLERY_CATEGORIES = "gallery_categories"
         const val COLLECTION_NEWS_COVER_PRESETS = "news_cover_presets"
+        const val COLLECTION_INFO_SECTIONS = "info_sections"
+        const val COLLECTION_INFO_ENTRIES = "info_entries"
+        const val COLLECTION_INFO_CHECKLIST_ITEMS = "info_checklist_items"
     }
 }

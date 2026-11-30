@@ -2115,6 +2115,228 @@ test("News cover presets allow public read and admin-only CRUD with immutable co
   );
 });
 
+// 17. Info Tab Sections & Lyrics/Entries (/info_sections/{sectionId}, /info_entries/{entryId})
+test("Info sections and entries allow public read and admin-only validated CRUD", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+
+  // Admin creates Lyrics section
+  await assertSucceeds(
+    adminDb.collection("info_sections").doc("LYRICS").set({
+      code: "LYRICS",
+      titleMs: "Lirik Lagu",
+      titleEn: "Lyrics",
+      descriptionMs: "Koleksi lirik lagu pujian & penyembahan",
+      descriptionEn: "Collection of praise & worship song lyrics",
+      sortOrder: 0,
+      updatedBy: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Guest and Jemaat CAN read/list info_sections
+  await assertSucceeds(guestDb.collection("info_sections").get());
+  await assertSucceeds(aliceDb.collection("info_sections").doc("LYRICS").get());
+
+  // Non-admin & Guest CANNOT create, update, or delete info_sections
+  await assertFails(
+    aliceDb.collection("info_sections").doc("FAKE_INFO").set({
+      code: "FAKE_INFO",
+      titleMs: "Palsu",
+      titleEn: "Fake",
+      descriptionMs: "",
+      descriptionEn: "",
+      sortOrder: 1,
+      updatedBy: JEMAAT_ALICE,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    guestDb.collection("info_sections").doc("LYRICS").delete()
+  );
+
+  // Admin CAN update info section title & description, but CANNOT mutate immutable code
+  await assertSucceeds(
+    adminDb.collection("info_sections").doc("LYRICS").update({
+      titleMs: "Lirik Lagu Pujian",
+      titleEn: "Worship Lyrics",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    adminDb.collection("info_sections").doc("LYRICS").update({
+      code: "CHANGED",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Admin creates a manual lyric entry inside LYRICS section
+  await assertSucceeds(
+    adminDb.collection("info_entries").doc("lyric_001").set({
+      sectionId: "LYRICS",
+      title: "Tuhan Adalah Gembalaku",
+      subtitle: "Key: G",
+      content: "Tuhan adalah gembalaku\nTakkan kekurangan aku\nIa membaringkan aku di padang yang berumput hijau",
+      pinned: true,
+      authorId: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Guest and Jemaat CAN read/list info_entries
+  await assertSucceeds(guestDb.collection("info_entries").get());
+  await assertSucceeds(aliceDb.collection("info_entries").doc("lyric_001").get());
+
+  // Non-admin & Guest CANNOT create, update, or delete info_entries
+  await assertFails(
+    aliceDb.collection("info_entries").doc("lyric_fake").set({
+      sectionId: "LYRICS",
+      title: "Palsu",
+      content: "Kandungan palsu",
+      authorId: JEMAAT_ALICE,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("info_entries").doc("lyric_001").update({
+      title: "Hijack",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    guestDb.collection("info_entries").doc("lyric_001").delete()
+  );
+
+  // Admin CAN update lyric title/content, but CANNOT mutate createdAt, authorId, or sectionId
+  await assertSucceeds(
+    adminDb.collection("info_entries").doc("lyric_001").update({
+      title: "Tuhan Gembalaku (Dikemas kini)",
+      content: "Tuhan adalah gembalaku\nTakkan kekurangan aku.",
+      pinned: false,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    adminDb.collection("info_entries").doc("lyric_001").update({
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Reject oversized content (> 12000 chars)
+  await assertFails(
+    adminDb.collection("info_entries").doc("lyric_too_long").set({
+      sectionId: "LYRICS",
+      title: "Terlalu Panjang",
+      content: "a".repeat(12001),
+      authorId: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin CAN delete entry and section
+  await assertSucceeds(adminDb.collection("info_entries").doc("lyric_001").delete());
+  await assertSucceeds(adminDb.collection("info_sections").doc("LYRICS").delete());
+});
+
+// 18. Info Tab Checklist Sections & Items (/info_sections with sectionType CHECKLIST + /info_checklist_items)
+test("Info checklist sections and items allow public read and admin-only CRUD with check toggles", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+
+  // Admin atomically creates a CHECKLIST InfoSection + multiple ordered checklist items (Keep Notes style batch)
+  const batch = adminDb.batch();
+  batch.set(adminDb.collection("info_sections").doc("PERSIAPAN_IBADAH"), {
+    code: "PERSIAPAN_IBADAH",
+    titleMs: "Persiapan Ibadah",
+    titleEn: "Service Prep",
+    descriptionMs: "Senarai semak sebelum ibadah bermula",
+    descriptionEn: "Checklist before worship begins",
+    sectionType: "CHECKLIST",
+    sortOrder: 2,
+    updatedBy: ADMIN_UID,
+    updatedAt: ts,
+  });
+  batch.set(adminDb.collection("info_checklist_items").doc("chk_001"), {
+    sectionId: "PERSIAPAN_IBADAH",
+    title: "Uji mikrofon dan audio",
+    note: "Pasukan Multimedia",
+    checked: false,
+    sortOrder: 0,
+    authorId: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(adminDb.collection("info_checklist_items").doc("chk_002"), {
+    sectionId: "PERSIAPAN_IBADAH",
+    title: "Sediakan susunan kerusi",
+    note: null,
+    checked: true,
+    sortOrder: 1,
+    authorId: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Guest and Jemaat CAN read/list checklist items
+  await assertSucceeds(guestDb.collection("info_checklist_items").get());
+  await assertSucceeds(aliceDb.collection("info_checklist_items").doc("chk_001").get());
+
+  // Non-admin and Guest CANNOT create, toggle, or delete checklist items
+  await assertFails(
+    aliceDb.collection("info_checklist_items").doc("chk_fake").set({
+      sectionId: "PERSIAPAN_IBADAH",
+      title: "Palsu",
+      checked: false,
+      sortOrder: 2,
+      authorId: JEMAAT_ALICE,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("info_checklist_items").doc("chk_001").update({
+      checked: true,
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    guestDb.collection("info_checklist_items").doc("chk_001").delete()
+  );
+
+  // Admin CAN toggle checked and update title/note, but CANNOT mutate authorId or createdAt
+  await assertSucceeds(
+    adminDb.collection("info_checklist_items").doc("chk_001").update({
+      checked: true,
+      note: "Siap diuji",
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    adminDb.collection("info_checklist_items").doc("chk_001").update({
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Admin CAN delete checklist items and section
+  await assertSucceeds(adminDb.collection("info_checklist_items").doc("chk_001").delete());
+  await assertSucceeds(adminDb.collection("info_checklist_items").doc("chk_002").delete());
+  await assertSucceeds(adminDb.collection("info_sections").doc("PERSIAPAN_IBADAH").delete());
+});
+
+
+
 
 
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,12 +33,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Badge
@@ -79,6 +83,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
@@ -91,6 +96,9 @@ import com.example.data.BulletinRepository
 import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchSchedule
 import com.example.data.GalleryPhoto
+import com.example.data.InfoChecklistItem
+import com.example.data.InfoEntry
+import com.example.data.InfoSection
 import com.example.data.MemberExportFormat
 import com.example.data.MemberExportUtils
 import com.example.data.NewsArticle
@@ -99,6 +107,9 @@ import com.example.notifications.BulletinNotificationManager
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.AdminAppVersionDialog
+import com.example.ui.components.AdminChecklistItemEditorDialog
+import com.example.ui.components.AdminInfoEntryEditorDialog
+import com.example.ui.components.AdminInfoSectionEditorDialog
 import com.example.ui.components.AdminMemberAddDialog
 import com.example.ui.components.AdminMemberEditorDialog
 import com.example.ui.components.AdminMemberExportDialog
@@ -106,6 +117,7 @@ import com.example.ui.components.AdminNewsEditorDialog
 import com.example.ui.components.AdminPhotoEditorDialog
 import com.example.ui.components.AdminScheduleEditorDialog
 import com.example.ui.components.AppUpdateAvailableDialog
+import com.example.ui.components.KeepChecklistComposerScreen
 import com.example.ui.components.MemberQrScannerDialog
 import com.example.ui.components.PushNotificationOptInDialog
 import com.example.ui.i18n.AppLanguage
@@ -114,6 +126,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.GalleryScreen
+import com.example.ui.screens.InfoScreen
 import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.ProfileAdminScreen
 import com.example.ui.screens.SchedulesScreen
@@ -136,6 +149,7 @@ private enum class BulletinTab(
 ) {
     NEWS("news", "Utama", "Main", Icons.Filled.Home, Icons.Outlined.Home),
     SCHEDULES("schedules", "Jadual", "Schedule", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    INFO("info", "Info", "Info", Icons.Filled.Info, Icons.Outlined.Info),
     GALLERY("gallery", "Galeri", "Gallery", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
     ADMIN("admin", "Admin", "Admin", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings),
     ACCOUNT("account", "Akaun", "Account", Icons.Filled.Person, Icons.Outlined.Person);
@@ -334,6 +348,9 @@ private fun BuletinMainShell(
     val galleryCategories by viewModel.galleryCategories.collectAsStateWithLifecycle()
     val mainThemeConfig by viewModel.mainThemeConfig.collectAsStateWithLifecycle()
     val newsCoverPresets by viewModel.newsCoverPresets.collectAsStateWithLifecycle()
+    val infoSections by viewModel.infoSections.collectAsStateWithLifecycle()
+    val infoEntriesState by viewModel.infoEntriesState.collectAsStateWithLifecycle()
+    val infoChecklistItemsState by viewModel.infoChecklistItemsState.collectAsStateWithLifecycle()
 
     val newsSearchQuery by viewModel.newsSearchQuery.collectAsStateWithLifecycle()
     val selectedNewsCategory by viewModel.selectedNewsCategory.collectAsStateWithLifecycle()
@@ -353,6 +370,9 @@ private fun BuletinMainShell(
     var currentTab by rememberSaveable { mutableStateOf(BulletinTab.NEWS) }
     var isViewingNewsDetail by remember { mutableStateOf(false) }
     var isViewingGalleryDetail by remember { mutableStateOf(false) }
+    var activeInfoSectionCode by remember { mutableStateOf<String?>(null) }
+    var isActiveInfoSectionChecklist by remember { mutableStateOf(false) }
+    var isViewingInfoDetail by remember { mutableStateOf(false) }
     val isGuest = currentUser == null
     val visibleTabs = remember(isAdmin) {
         if (isAdmin) BulletinTab.entries
@@ -376,6 +396,16 @@ private fun BuletinMainShell(
     var editingSchedule by remember { mutableStateOf<ChurchSchedule?>(null) }
     var showPhotoEditor by remember { mutableStateOf(false) }
     var editingPhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
+    var showInfoSectionEditor by remember { mutableStateOf(false) }
+    var editingInfoSection by remember { mutableStateOf<InfoSection?>(null) }
+    var infoSectionTypeToCreate by remember { mutableStateOf(InfoSection.TYPE_LIST) }
+    var showKeepChecklistComposer by rememberSaveable { mutableStateOf(false) }
+    var showInfoEntryEditor by remember { mutableStateOf(false) }
+    var editingInfoEntry by remember { mutableStateOf<InfoEntry?>(null) }
+    var infoEntryTargetSectionId by remember { mutableStateOf(InfoSection.CODE_LYRICS) }
+    var showChecklistItemEditor by remember { mutableStateOf(false) }
+    var editingChecklistItem by remember { mutableStateOf<InfoChecklistItem?>(null) }
+    var checklistTargetSectionId by remember { mutableStateOf("") }
     var showMemberEditor by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<ChurchMemberDetail?>(null) }
     var showSelfMemberEditor by remember { mutableStateOf(false) }
@@ -645,6 +675,7 @@ private fun BuletinMainShell(
                                 onClick = {
                                     showMemberEditor = false
                                     showSelfMemberEditor = false
+                                    showKeepChecklistComposer = false
                                     currentTab = tab
                                 },
                                 icon = {
@@ -670,7 +701,15 @@ private fun BuletinMainShell(
                                         )
                                     }
                                 },
-                                label = { Text(label) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_tab_${tab.route}")
                             )
                         }
@@ -680,30 +719,77 @@ private fun BuletinMainShell(
             floatingActionButton = {
                 val hideNewsDetailFab = currentTab == BulletinTab.NEWS && isViewingNewsDetail && !isExpandedScreen
                 val hideGalleryDetailFab = currentTab == BulletinTab.GALLERY && isViewingGalleryDetail
-                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && !hideNewsDetailFab && !hideGalleryDetailFab && !showMemberEditor && !showSelfMemberEditor) {
-                    val (fabLabel, onFabClick) = when (currentTab) {
-                        BulletinTab.NEWS -> Pair(tr("Tulis Berita", "Write News")) {
-                            editingNews = null
-                            showNewsEditor = true
+                val hideInfoDetailFab = currentTab == BulletinTab.INFO && (isViewingInfoDetail || showKeepChecklistComposer)
+                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor) {
+                    if (currentTab == BulletinTab.INFO && activeInfoSectionCode == null) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    showKeepChecklistComposer = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                icon = { Icon(Icons.Filled.Checklist, contentDescription = null) },
+                                text = { Text(tr("Tambah Checklist", "Add Checklist")) },
+                                modifier = Modifier.testTag("admin_fab_info_checklist")
+                            )
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    editingInfoSection = null
+                                    infoSectionTypeToCreate = InfoSection.TYPE_LIST
+                                    showInfoSectionEditor = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                text = { Text(tr("Tambah Senarai", "Add List")) },
+                                modifier = Modifier.testTag("admin_fab_info")
+                            )
                         }
-                        BulletinTab.SCHEDULES -> Pair(tr("Tambah Jadual", "Add Schedule")) {
-                            editingSchedule = null
-                            showScheduleEditor = true
+                    } else {
+                        val (fabLabel, onFabClick) = when (currentTab) {
+                            BulletinTab.NEWS -> Pair(tr("Tulis Berita", "Write News")) {
+                                editingNews = null
+                                showNewsEditor = true
+                            }
+                            BulletinTab.SCHEDULES -> Pair(tr("Tambah Jadual", "Add Schedule")) {
+                                editingSchedule = null
+                                showScheduleEditor = true
+                            }
+                            BulletinTab.INFO -> {
+                                val sectionCode = activeInfoSectionCode.orEmpty()
+                                if (isActiveInfoSectionChecklist) {
+                                    Pair(tr("Tambah Item", "Add Item")) {
+                                        editingChecklistItem = null
+                                        checklistTargetSectionId = sectionCode
+                                        showChecklistItemEditor = true
+                                    }
+                                } else {
+                                    Pair(tr("Tambah Tajuk", "Add Title")) {
+                                        editingInfoEntry = null
+                                        infoEntryTargetSectionId = sectionCode
+                                        showInfoEntryEditor = true
+                                    }
+                                }
+                            }
+                            BulletinTab.GALLERY -> Pair(tr("Muat Naik Foto", "Upload Photo")) {
+                                editingPhoto = null
+                                showPhotoEditor = true
+                            }
+                            BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
                         }
-                        BulletinTab.GALLERY -> Pair(tr("Muat Naik Foto", "Upload Photo")) {
-                            editingPhoto = null
-                            showPhotoEditor = true
-                        }
-                        BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
+                        ExtendedFloatingActionButton(
+                            onClick = onFabClick,
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = { Text(fabLabel) },
+                            modifier = Modifier.testTag("admin_fab_${currentTab.route}")
+                        )
                     }
-                    ExtendedFloatingActionButton(
-                        onClick = onFabClick,
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        text = { Text(fabLabel) },
-                        modifier = Modifier.testTag("admin_fab_${currentTab.route}")
-                    )
                 }
             }
         ) { innerPadding ->
@@ -747,6 +833,7 @@ private fun BuletinMainShell(
                                 onClick = {
                                     showMemberEditor = false
                                     showSelfMemberEditor = false
+                                    showKeepChecklistComposer = false
                                     currentTab = tab
                                 },
                                 icon = {
@@ -868,6 +955,84 @@ private fun BuletinMainShell(
                                     showScheduleEditor = true
                                 }
                             )
+                        }
+
+                        BulletinTab.INFO -> {
+                            if (showKeepChecklistComposer && isAdmin) {
+                                KeepChecklistComposerScreen(
+                                    isBusy = isBusy,
+                                    onBack = { showKeepChecklistComposer = false },
+                                    onSave = { title, desc, items ->
+                                        viewModel.createChecklistWithItems(
+                                            titleMs = title,
+                                            descriptionMs = desc,
+                                            items = items,
+                                            onComplete = { showKeepChecklistComposer = false }
+                                        )
+                                    }
+                                )
+                            } else {
+                                InfoScreen(
+                                    sections = infoSections,
+                                    entriesState = infoEntriesState,
+                                    checklistItemsState = infoChecklistItemsState,
+                                    isAdmin = isAdmin,
+                                    isBusy = isBusy,
+                                    onActiveContextChange = { sectionCode, isChecklistSection, viewingDetail ->
+                                        activeInfoSectionCode = sectionCode
+                                        isActiveInfoSectionChecklist = isChecklistSection
+                                        isViewingInfoDetail = viewingDetail
+                                    },
+                                    onShowMessage = viewModel::showSnackbar,
+                                    onEditSection = { section ->
+                                        editingInfoSection = section
+                                        infoSectionTypeToCreate = section.resolvedSectionType()
+                                        showInfoSectionEditor = true
+                                    },
+                                    onDeleteSection = { section ->
+                                        viewModel.deleteInfoSection(section.resolvedCode())
+                                    },
+                                    onAddEntry = { sectionId ->
+                                        editingInfoEntry = null
+                                        infoEntryTargetSectionId = sectionId
+                                        showInfoEntryEditor = true
+                                    },
+                                    onEditEntry = { entry ->
+                                        editingInfoEntry = entry
+                                        infoEntryTargetSectionId = entry.sectionId
+                                        showInfoEntryEditor = true
+                                    },
+                                    onTogglePinEntry = viewModel::toggleInfoEntryPinned,
+                                    onDeleteEntry = { entry ->
+                                        viewModel.deleteInfoEntry(entry.id)
+                                    },
+                                    onAddChecklistItem = { sectionId ->
+                                        editingChecklistItem = null
+                                        checklistTargetSectionId = sectionId
+                                        showChecklistItemEditor = true
+                                    },
+                                    onQuickAddChecklistItem = { sectionId, itemTitle, sortOrder ->
+                                        viewModel.saveChecklistItem(
+                                            existingId = null,
+                                            sectionId = sectionId,
+                                            title = itemTitle,
+                                            note = null,
+                                            checked = false,
+                                            sortOrder = sortOrder
+                                        )
+                                    },
+                                    onEditChecklistItem = { item ->
+                                        editingChecklistItem = item
+                                        checklistTargetSectionId = item.sectionId
+                                        showChecklistItemEditor = true
+                                    },
+                                    onToggleChecklistItem = viewModel::toggleChecklistItemChecked,
+                                    onResetChecklistSection = viewModel::resetChecklistSection,
+                                    onDeleteChecklistItem = { item ->
+                                        viewModel.deleteChecklistItem(item.id)
+                                    }
+                                )
+                            }
                         }
 
                         BulletinTab.GALLERY -> {
@@ -1216,6 +1381,86 @@ private fun BuletinMainShell(
                     photographerName = photographer,
                     published = published,
                     onComplete = { showPhotoEditor = false }
+                )
+            }
+        )
+    }
+
+    if (showInfoSectionEditor && currentUser != null) {
+        val resolvedType = editingInfoSection?.resolvedSectionType() ?: infoSectionTypeToCreate
+        AdminInfoSectionEditorDialog(
+            initial = editingInfoSection,
+            isChecklist = resolvedType == InfoSection.TYPE_CHECKLIST,
+            isBusy = isBusy,
+            onDismiss = { showInfoSectionEditor = false },
+            onSave = { titleMs, titleEn, descMs, descEn ->
+                viewModel.saveInfoSection(
+                    existingCode = editingInfoSection?.resolvedCode(),
+                    titleMs = titleMs,
+                    titleEn = titleEn,
+                    descriptionMs = descMs,
+                    descriptionEn = descEn,
+                    sectionType = resolvedType,
+                    onComplete = { showInfoSectionEditor = false }
+                )
+            }
+        )
+    }
+
+    if (showInfoEntryEditor && currentUser != null) {
+        val targetSection = infoSections.firstOrNull {
+            it.resolvedCode().equals(infoEntryTargetSectionId, ignoreCase = true)
+        }
+        val targetTitle = targetSection?.localizedTitle(appLang)
+            ?: tr("Maklumat Info", "Info")
+        val isLyricsSection = infoEntryTargetSectionId.equals(InfoSection.CODE_LYRICS, ignoreCase = true) ||
+            targetTitle.contains("lirik", ignoreCase = true) ||
+            targetTitle.contains("lyric", ignoreCase = true)
+        AdminInfoEntryEditorDialog(
+            initial = editingInfoEntry,
+            sectionTitle = targetTitle,
+            isLyricsSection = isLyricsSection,
+            isBusy = isBusy,
+            onDismiss = { showInfoEntryEditor = false },
+            onSave = { title, subtitle, content, pinned ->
+                viewModel.saveInfoEntry(
+                    existingId = editingInfoEntry?.id,
+                    sectionId = editingInfoEntry?.sectionId ?: infoEntryTargetSectionId,
+                    title = title,
+                    subtitle = subtitle,
+                    content = content,
+                    pinned = pinned,
+                    onComplete = { showInfoEntryEditor = false }
+                )
+            }
+        )
+    }
+
+    if (showChecklistItemEditor && currentUser != null) {
+        val targetSectionId = editingChecklistItem?.sectionId ?: checklistTargetSectionId
+        val targetSection = infoSections.firstOrNull {
+            it.resolvedCode().equals(targetSectionId, ignoreCase = true)
+        }
+        val targetTitle = targetSection?.localizedTitle(appLang)
+            ?: tr("Checklist Info", "Info Checklist")
+        val existingItems = (infoChecklistItemsState as? UiState.Success)?.data.orEmpty()
+            .filter { it.sectionId.equals(targetSectionId, ignoreCase = true) }
+        val resolvedSortOrder = editingChecklistItem?.sortOrder
+            ?: ((existingItems.maxOfOrNull { it.sortOrder } ?: -1) + 1)
+        AdminChecklistItemEditorDialog(
+            initial = editingChecklistItem,
+            sectionTitle = targetTitle,
+            isBusy = isBusy,
+            onDismiss = { showChecklistItemEditor = false },
+            onSave = { title, note, checked ->
+                viewModel.saveChecklistItem(
+                    existingId = editingChecklistItem?.id,
+                    sectionId = targetSectionId,
+                    title = title,
+                    note = note,
+                    checked = checked,
+                    sortOrder = resolvedSortOrder,
+                    onComplete = { showChecklistItemEditor = false }
                 )
             }
         )
