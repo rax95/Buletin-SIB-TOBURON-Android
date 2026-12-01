@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.CoverPreset
 import com.example.data.ImageUtils
 import com.example.data.MainThemeConfig
@@ -84,18 +85,30 @@ fun AdminMainThemeView(
     mainThemeConfig: MainThemeConfig?,
     isBusy: Boolean,
     onBack: () -> Unit,
-    onSaveTheme: (imageUrl: String?, imageBase64: String?) -> Unit,
+    onSaveTheme: (
+        imageUrl: String?,
+        imageBase64: String?,
+        taglineMs: String?,
+        taglineEn: String?
+    ) -> Unit,
     onResetTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appLang = LocalAppLanguage.current
 
     var imageUrl by remember(mainThemeConfig?.updatedAt, mainThemeConfig?.imageUrl) {
         mutableStateOf(mainThemeConfig?.imageUrl.orEmpty())
     }
     var imageBase64 by remember(mainThemeConfig?.updatedAt, mainThemeConfig?.imageBase64) {
         mutableStateOf(mainThemeConfig?.imageBase64)
+    }
+    var taglineMs by remember(mainThemeConfig?.updatedAt, mainThemeConfig?.taglineMs) {
+        mutableStateOf(mainThemeConfig?.taglineMs.orEmpty())
+    }
+    var taglineEn by remember(mainThemeConfig?.updatedAt, mainThemeConfig?.taglineEn) {
+        mutableStateOf(mainThemeConfig?.taglineEn.orEmpty())
     }
     var isEncodingPhoto by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
@@ -144,6 +157,12 @@ fun AdminMainThemeView(
 
     val effectiveUrl = imageUrl.trim().takeIf { it.isNotBlank() }
     val hasDraftCustomImage = !imageBase64.isNullOrBlank() || effectiveUrl != null
+    val hasDraftCustomTagline = taglineMs.isNotBlank() || taglineEn.isNotBlank()
+    val hasDraftCustomTheme = hasDraftCustomImage || hasDraftCustomTagline
+    val draftPreviewTagline = MainThemeConfig(
+        taglineMs = taglineMs.trim().takeIf { it.isNotBlank() },
+        taglineEn = taglineEn.trim().takeIf { it.isNotBlank() }
+    ).resolvedTagline(appLang)
 
     Box(
         contentAlignment = Alignment.TopCenter,
@@ -161,10 +180,10 @@ fun AdminMainThemeView(
             AdminSubPageHeader(
                 title = tr("Tema Tab Utama", "Main Tab Theme"),
                 subtitle = tr(
-                    "Edit gambar latar kad SIB Toburon di tab Utama",
-                    "Edit the SIB Toburon header background on the Main tab"
+                    "Edit teks tema & gambar latar kad SIB Toburon di tab Utama",
+                    "Edit the theme text & header background on the Main tab"
                 ),
-                badgeText = if (mainThemeConfig?.hasCustomImage() == true) {
+                badgeText = if (mainThemeConfig?.hasCustomTheme() == true) {
                     tr("Tersuai", "Custom")
                 } else {
                     tr("Asal", "Default")
@@ -274,12 +293,11 @@ fun AdminMainThemeView(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = tr(
-                                        "Bersatu dalam Kasih, Bertumbuh dalam Iman",
-                                        "United in Love, Growing in Faith"
-                                    ),
+                                    text = draftPreviewTagline,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.88f)
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -321,12 +339,33 @@ fun AdminMainThemeView(
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp)
                         ) {
-                            Text(
-                                text = "SIB Toburon",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "SIB Toburon",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.58f)
+                                )
+                                Text(
+                                    text = draftPreviewTagline,
+                                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = MaterialTheme.colorScheme.secondary
@@ -343,7 +382,7 @@ fun AdminMainThemeView(
                 }
             }
 
-            // Image Source Controls
+            // Theme Text & Image Source Controls
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(
@@ -356,6 +395,56 @@ fun AdminMainThemeView(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(16.dp)
                 ) {
+                    Text(
+                        text = tr("Teks Tema Tab Utama", "Main Tab Theme Text"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    OutlinedTextField(
+                        value = taglineEn,
+                        onValueChange = {
+                            if (it.length <= MainThemeConfig.MAX_TAGLINE_LENGTH) {
+                                taglineEn = it
+                            }
+                            validationError = null
+                        },
+                        label = { Text(tr("Teks Tema (Bahasa Inggeris)", "Theme Text (English)")) },
+                        placeholder = { Text(MainThemeConfig.DEFAULT_TAGLINE_EN) },
+                        supportingText = {
+                            Text(
+                                text = "${taglineEn.length}/${MainThemeConfig.MAX_TAGLINE_LENGTH} • " +
+                                    tr("Kosongkan untuk teks asal", "Leave blank for default")
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("main_theme_tagline_en_input")
+                    )
+
+                    OutlinedTextField(
+                        value = taglineMs,
+                        onValueChange = {
+                            if (it.length <= MainThemeConfig.MAX_TAGLINE_LENGTH) {
+                                taglineMs = it
+                            }
+                            validationError = null
+                        },
+                        label = { Text(tr("Teks Tema (Bahasa Melayu)", "Theme Text (Malay)")) },
+                        placeholder = { Text(MainThemeConfig.DEFAULT_TAGLINE_MS) },
+                        supportingText = {
+                            Text(
+                                text = "${taglineMs.length}/${MainThemeConfig.MAX_TAGLINE_LENGTH} • " +
+                                    tr("Pilihan (guna teks EN jika kosong)", "Optional (uses EN text if blank)")
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("main_theme_tagline_ms_input")
+                    )
+
                     Text(
                         text = tr("Tukar Gambar Tema", "Change Theme Image"),
                         style = MaterialTheme.typography.titleMedium,
@@ -453,6 +542,8 @@ fun AdminMainThemeView(
                             onClick = {
                                 imageBase64 = null
                                 imageUrl = ""
+                                taglineMs = ""
+                                taglineEn = ""
                                 statusNote = null
                                 validationError = null
                                 onResetTheme()
@@ -472,6 +563,8 @@ fun AdminMainThemeView(
                         Button(
                             onClick = {
                                 val trimmedUrl = imageUrl.trim()
+                                val trimmedTaglineMs = taglineMs.trim().takeIf { it.isNotEmpty() }
+                                val trimmedTaglineEn = taglineEn.trim().takeIf { it.isNotEmpty() }
                                 if (trimmedUrl.isNotEmpty() && !trimmedUrl.startsWith("https://")) {
                                     validationError = AppLanguageManager.tr(
                                         "URL gambar mesti bermula dengan https://",
@@ -479,12 +572,23 @@ fun AdminMainThemeView(
                                     )
                                     return@Button
                                 }
-                                if (!hasDraftCustomImage) {
+                                if ((trimmedTaglineMs?.length ?: 0) > MainThemeConfig.MAX_TAGLINE_LENGTH ||
+                                    (trimmedTaglineEn?.length ?: 0) > MainThemeConfig.MAX_TAGLINE_LENGTH
+                                ) {
+                                    validationError = AppLanguageManager.tr(
+                                        "Teks tema terlalu panjang (maks ${MainThemeConfig.MAX_TAGLINE_LENGTH} aksara).",
+                                        "Theme text is too long (max ${MainThemeConfig.MAX_TAGLINE_LENGTH} characters)."
+                                    )
+                                    return@Button
+                                }
+                                if (!hasDraftCustomTheme) {
                                     onResetTheme()
                                 } else {
                                     onSaveTheme(
                                         trimmedUrl.takeIf { it.isNotEmpty() },
-                                        imageBase64
+                                        imageBase64,
+                                        trimmedTaglineMs,
+                                        trimmedTaglineEn
                                     )
                                 }
                             },

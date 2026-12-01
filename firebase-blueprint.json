@@ -123,7 +123,7 @@
         },
         "description": {
           "type": "string",
-          "description": "Detail kegiatan dan catatan jemaat (1-1500 karakter)"
+          "description": "Detail kegiatan dan catatan jemaat (1-4000 karakter)"
         },
         "category": {
           "type": "string",
@@ -716,7 +716,7 @@
     },
     "MainThemeConfig": {
       "title": "MainThemeConfig",
-      "description": "Konfigurasi gambar tema kad atas pada tab Utama (/app_config/main_theme).",
+      "description": "Konfigurasi gambar latar dan teks tema kad atas pada tab Utama (/app_config/main_theme).",
       "type": "object",
       "properties": {
         "imageUrl": {
@@ -726,6 +726,14 @@
         "imageBase64": {
           "type": "string",
           "description": "Gambar tema terkompresi Base64 opsional (maks 260000 aksara)"
+        },
+        "taglineMs": {
+          "type": "string",
+          "description": "Teks tema tab Utama dalam Bahasa Melayu (maks 120 aksara; pilihan)"
+        },
+        "taglineEn": {
+          "type": "string",
+          "description": "Teks tema tab Utama dalam Bahasa Inggeris (maks 120 aksara; pilihan)"
         },
         "updatedBy": {
           "type": "string",
@@ -855,6 +863,10 @@
         "pinned": {
           "type": "boolean",
           "description": "Sama ada entri disematkan di bahagian atas senarai"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Susunan tersuai entri apabila disusun semula oleh Admin (pilihan)"
         },
         "authorId": {
           "type": "string",

@@ -20,6 +20,33 @@ class AppearanceModelsTest {
     }
 
     @Test
+    fun mainThemeConfig_resolvedTagline_supportsCustomCrossLanguageAndDefaultFallbacks() {
+        val defaultConfig = MainThemeConfig(id = "main_theme")
+        assertFalse(defaultConfig.hasCustomTagline())
+        assertFalse(defaultConfig.hasCustomTheme())
+        assertEquals(MainThemeConfig.DEFAULT_TAGLINE_MS, defaultConfig.resolvedTagline(AppLanguage.MS))
+        assertEquals(MainThemeConfig.DEFAULT_TAGLINE_EN, defaultConfig.resolvedTagline(AppLanguage.EN))
+
+        val englishOnlyConfig = MainThemeConfig(
+            id = "main_theme",
+            taglineMs = "   ",
+            taglineEn = "Walking in Grace Together"
+        )
+        assertTrue(englishOnlyConfig.hasCustomTagline())
+        assertTrue(englishOnlyConfig.hasCustomTheme())
+        assertEquals("Walking in Grace Together", englishOnlyConfig.resolvedTagline(AppLanguage.EN))
+        assertEquals("Walking in Grace Together", englishOnlyConfig.resolvedTagline(AppLanguage.MS))
+
+        val bilingualConfig = MainThemeConfig(
+            id = "main_theme",
+            taglineMs = "  Bertumbuh Bersama Kristus  ",
+            taglineEn = "  Growing Together in Christ  "
+        )
+        assertEquals("Bertumbuh Bersama Kristus", bilingualConfig.resolvedTagline(AppLanguage.MS))
+        assertEquals("Growing Together in Christ", bilingualConfig.resolvedTagline(AppLanguage.EN))
+    }
+
+    @Test
     fun newsCoverPresetItem_resolvesCodeLabelsFallbackAndEffectivePreset() {
         val defaultItems = CoverPreset.defaultPresetItems()
         assertEquals(3, defaultItems.size)

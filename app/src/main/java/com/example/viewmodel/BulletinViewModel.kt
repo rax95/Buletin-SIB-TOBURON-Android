@@ -1692,17 +1692,24 @@ class BulletinViewModel(
     fun saveMainThemeConfig(
         imageUrl: String?,
         imageBase64: String?,
+        taglineMs: String?,
+        taglineEn: String?,
         onComplete: () -> Unit = {}
     ) {
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr(
-                "Gambar tema tab Utama berjaya dikemas kini.",
-                "Main tab theme image updated successfully."
+                "Tema tab Utama berjaya dikemas kini.",
+                "Main tab theme updated successfully."
             ),
             onComplete = onComplete
         ) {
-            repository.saveMainThemeConfig(imageUrl = imageUrl, imageBase64 = imageBase64)
+            repository.saveMainThemeConfig(
+                imageUrl = imageUrl,
+                imageBase64 = imageBase64,
+                taglineMs = taglineMs,
+                taglineEn = taglineEn
+            )
         }
     }
 
@@ -1710,8 +1717,8 @@ class BulletinViewModel(
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr(
-                "Gambar tema tab Utama dikembalikan kepada asal.",
-                "Main tab theme image reset to default."
+                "Tema tab Utama dikembalikan kepada asal.",
+                "Main tab theme reset to default."
             ),
             onComplete = onComplete
         ) {
@@ -1807,6 +1814,21 @@ class BulletinViewModel(
         }
     }
 
+    fun reorderInfoSections(orderedCodes: List<String>) {
+        if (!isAdmin.value || orderedCodes.isEmpty()) return
+        viewModelScope.launch {
+            repository.reorderInfoSections(orderedCodes)
+                .onFailure { err ->
+                    _snackbarMessage.tryEmit(
+                        err.localizedMessage ?: AppLanguageManager.tr(
+                            "Gagal mengemas kini susunan senarai Info.",
+                            "Failed to update Info list order."
+                        )
+                    )
+                }
+        }
+    }
+
     fun saveInfoEntry(
         existingId: String?,
         sectionId: String,
@@ -1851,6 +1873,21 @@ class BulletinViewModel(
                 content = entry.content,
                 pinned = nextPinned
             )
+        }
+    }
+
+    fun reorderInfoEntries(sectionId: String, orderedEntryIds: List<String>) {
+        if (!isAdmin.value || sectionId.isBlank() || orderedEntryIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.reorderInfoEntries(sectionId, orderedEntryIds)
+                .onFailure { err ->
+                    _snackbarMessage.tryEmit(
+                        err.localizedMessage ?: AppLanguageManager.tr(
+                            "Gagal mengemas kini susunan kandungan Info.",
+                            "Failed to update Info entry order."
+                        )
+                    )
+                }
         }
     }
 

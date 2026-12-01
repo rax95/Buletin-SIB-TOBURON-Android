@@ -371,6 +371,42 @@ test("Schedules enforce admin writes and published-only jemaat list queries", as
       updatedAt: pastDate(1000),
     })
   );
+
+  // Admin CAN create detailed Ibadah Ahad SIBTT schedule (>1500 chars up to 4000 chars) and rejects >4000
+  await assertSucceeds(
+    adminDb.collection("schedules").doc("sched_ibadah_sibtt").set({
+      title: "⛪ *IBADAH AHAD SIBTT* ⛪",
+      description: "🎤 *MC*\nPn. Anna\n\n" + "a".repeat(2000),
+      category: "IBADAH",
+      dateLabel: "Ahad, 06 Dis 2026",
+      timeLabel: "8:00 AM - 10:00 AM",
+      location: "Bangunan Utama SIB Toburon",
+      speaker: "Pdt. Markus",
+      sortOrder: 202612060800,
+      recurring: true,
+      published: true,
+      authorId: ADMIN_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    adminDb.collection("schedules").doc("sched_too_long").set({
+      title: "⛪ *IBADAH AHAD SIBTT* ⛪",
+      description: "a".repeat(4001),
+      category: "IBADAH",
+      dateLabel: "Ahad, 06 Dis 2026",
+      timeLabel: "8:00 AM",
+      location: "Bangunan Utama SIB Toburon",
+      speaker: "",
+      sortOrder: 202612060800,
+      recurring: false,
+      published: true,
+      authorId: ADMIN_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
 });
 
 // 5. Gallery Photos & Atomic Like/Unlike via WriteBatch
@@ -2036,11 +2072,45 @@ test("Main tab theme config allows public read and admin-only updates/resets wit
     })
   );
 
-  // Admin CAN reset theme back to default (null imageUrl and imageBase64)
+  // Admin CAN update theme tagline text (taglineMs, taglineEn) and rejects >120 chars
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: "dGVzdF90aGVtZV9pbWFnZQ==",
+      taglineMs: "Bertumbuh Bersama Kristus",
+      taglineEn: "Growing Together in Christ",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(450),
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: null,
+      taglineMs: "m".repeat(121),
+      taglineEn: null,
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: null,
+      taglineMs: null,
+      taglineEn: "e".repeat(121),
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Admin CAN reset theme back to default (null imageUrl, imageBase64, taglineMs, taglineEn)
   await assertSucceeds(
     adminDb.collection("app_config").doc("main_theme").set({
       imageUrl: null,
       imageBase64: null,
+      taglineMs: null,
+      taglineEn: null,
       updatedBy: ADMIN_UID,
       updatedAt: pastDate(300),
     })
@@ -2157,11 +2227,12 @@ test("Info sections and entries allow public read and admin-only validated CRUD"
     guestDb.collection("info_sections").doc("LYRICS").delete()
   );
 
-  // Admin CAN update info section title & description, but CANNOT mutate immutable code
+  // Admin CAN update info section title, description & sortOrder, but CANNOT mutate immutable code
   await assertSucceeds(
     adminDb.collection("info_sections").doc("LYRICS").update({
       titleMs: "Lirik Lagu Pujian",
       titleEn: "Worship Lyrics",
+      sortOrder: 3,
       updatedBy: ADMIN_UID,
       updatedAt: pastDate(1000),
     })
@@ -2192,7 +2263,7 @@ test("Info sections and entries allow public read and admin-only validated CRUD"
   await assertSucceeds(guestDb.collection("info_entries").get());
   await assertSucceeds(aliceDb.collection("info_entries").doc("lyric_001").get());
 
-  // Non-admin & Guest CANNOT create, update, or delete info_entries
+  // Non-admin & Guest CANNOT create, update, reorder, or delete info_entries
   await assertFails(
     aliceDb.collection("info_entries").doc("lyric_fake").set({
       sectionId: "LYRICS",
@@ -2210,15 +2281,22 @@ test("Info sections and entries allow public read and admin-only validated CRUD"
     })
   );
   await assertFails(
+    aliceDb.collection("info_entries").doc("lyric_001").update({
+      sortOrder: 0,
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
     guestDb.collection("info_entries").doc("lyric_001").delete()
   );
 
-  // Admin CAN update lyric title/content, but CANNOT mutate createdAt, authorId, or sectionId
+  // Admin CAN update lyric title/content/sortOrder, but CANNOT mutate createdAt, authorId, or sectionId
   await assertSucceeds(
     adminDb.collection("info_entries").doc("lyric_001").update({
       title: "Tuhan Gembalaku (Dikemas kini)",
       content: "Tuhan adalah gembalaku\nTakkan kekurangan aku.",
       pinned: false,
+      sortOrder: 2,
       updatedAt: pastDate(500),
     })
   );

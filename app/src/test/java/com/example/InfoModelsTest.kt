@@ -1,13 +1,20 @@
 package com.example
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.example.data.ChecklistDraftItem
 import com.example.data.InfoChecklistItem
 import com.example.data.InfoEntry
 import com.example.data.InfoSection
 import com.example.data.generateUniqueCategoryCode
+import com.example.data.moveListItem
 import com.example.data.sortChecklistItemsOldToNew
 import com.example.data.sortInfoEntriesOldToNew
+import com.example.data.sortInfoSections
+import com.example.ui.components.extractDetectedLinks
 import com.example.ui.i18n.AppLanguage
+import com.example.ui.screens.InfoReaderPreferences
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,6 +130,75 @@ class InfoModelsTest {
     }
 
     @Test
+    fun sortInfoEntriesOldToNew_respectsPinnedThenCustomSortOrderThenCreatedAt() {
+        val pinnedSecond = InfoEntry(
+            id = "p2",
+            title = "Pinned Two",
+            content = "P2",
+            pinned = true,
+            sortOrder = 1,
+            createdAt = Timestamp(1000L, 0)
+        )
+        val pinnedFirst = InfoEntry(
+            id = "p1",
+            title = "Pinned One",
+            content = "P1",
+            pinned = true,
+            sortOrder = 0,
+            createdAt = Timestamp(2000L, 0)
+        )
+        val customSecond = InfoEntry(
+            id = "e2",
+            title = "Custom Two",
+            content = "C2",
+            pinned = false,
+            sortOrder = 1,
+            createdAt = Timestamp(500L, 0)
+        )
+        val customFirst = InfoEntry(
+            id = "e1",
+            title = "Custom One",
+            content = "C1",
+            pinned = false,
+            sortOrder = 0,
+            createdAt = Timestamp(3000L, 0)
+        )
+        val unordered = InfoEntry(
+            id = "e3",
+            title = "Unordered New",
+            content = "C3",
+            pinned = false,
+            sortOrder = null,
+            createdAt = Timestamp(400L, 0)
+        )
+
+        val sorted = sortInfoEntriesOldToNew(
+            listOf(unordered, customSecond, pinnedSecond, customFirst, pinnedFirst)
+        )
+        assertEquals(listOf("p1", "p2", "e1", "e2", "e3"), sorted.map { it.id })
+    }
+
+    @Test
+    fun sortInfoSections_ordersBySortOrderThenTitleMs() {
+        val alphaLate = InfoSection(id = "ALPHA", code = "ALPHA", titleMs = "Alpha", sortOrder = 2)
+        val church = InfoSection(id = "CHURCH_INFO", code = "CHURCH_INFO", titleMs = "Maklumat Gereja", sortOrder = 0)
+        val lyrics = InfoSection(id = "LYRICS", code = "LYRICS", titleMs = "Lirik Lagu", sortOrder = 1)
+
+        val sorted = sortInfoSections(listOf(alphaLate, lyrics, church))
+        assertEquals(listOf("CHURCH_INFO", "LYRICS", "ALPHA"), sorted.map { it.resolvedCode() })
+    }
+
+    @Test
+    fun moveListItem_reordersForwardBackwardAndIgnoresInvalidIndices() {
+        val initial = listOf("LYRICS", "CHURCH_INFO", "CHECKLIST")
+        assertEquals(listOf("CHURCH_INFO", "CHECKLIST", "LYRICS"), moveListItem(initial, 0, 2))
+        assertEquals(listOf("CHECKLIST", "LYRICS", "CHURCH_INFO"), moveListItem(initial, 2, 0))
+        assertEquals(initial, moveListItem(initial, 1, 1))
+        assertEquals(initial, moveListItem(initial, -1, 1))
+        assertEquals(initial, moveListItem(initial, 0, 5))
+    }
+
+    @Test
     fun sortChecklistItemsOldToNew_preservesOldToNewOrderAndCheckedFlag() {
         val first = InfoChecklistItem(
             id = "c1",
@@ -189,5 +265,77 @@ class InfoModelsTest {
         assertEquals("Sediakan projektor", draft.title)
         assertEquals(null, draft.note)
         assertFalse(draft.checked)
+    }
+
+    @Test
+    fun infoReaderPreferences_defaultsBoldEnabledAndPersistsChanges() {
+        val store = mutableMapOf<String, Any?>()
+        val prefs = object : SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = store
+            override fun getString(key: String?, defValue: String?): String? = store[key] as? String ?: defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = store[key] as? Int ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = store[key] as? Long ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = store[key] as? Float ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = store[key] as? Boolean ?: defValue
+            override fun contains(key: String?): Boolean = store.containsKey(key)
+            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+                private val pending = mutableMapOf<String, Any?>()
+                override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+                override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply { if (key != null) pending[key] = values }
+                override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+                override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+                override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+                override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+                override fun remove(key: String?): SharedPreferences.Editor = apply { if (key != null) pending[key] = null }
+                override fun clear(): SharedPreferences.Editor = apply { store.clear(); pending.clear() }
+                override fun commit(): Boolean { apply(); return true }
+                override fun apply() {
+                    pending.forEach { (k, v) -> if (v == null) store.remove(k) else store[k] = v }
+                }
+            }
+        }
+        val context = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+        }
+
+        assertFalse(InfoReaderPreferences.isBoldTextEnabled(context))
+
+        InfoReaderPreferences.setBoldTextEnabled(context, true)
+        assertTrue(InfoReaderPreferences.isBoldTextEnabled(context))
+
+        InfoReaderPreferences.setBoldTextEnabled(context, false)
+        assertFalse(InfoReaderPreferences.isBoldTextEnabled(context))
+
+        assertEquals(InfoReaderPreferences.DEFAULT_FONT_SCALE, InfoReaderPreferences.getFontScale(context), 0.001f)
+
+        InfoReaderPreferences.setFontScale(context, 1.36f)
+        assertEquals(1.36f, InfoReaderPreferences.getFontScale(context), 0.001f)
+
+        InfoReaderPreferences.setFontScale(context, 2.5f)
+        assertEquals(InfoReaderPreferences.MAX_FONT_SCALE, InfoReaderPreferences.getFontScale(context), 0.001f)
+
+        InfoReaderPreferences.setFontScale(context, 0.5f)
+        assertEquals(InfoReaderPreferences.MIN_FONT_SCALE, InfoReaderPreferences.getFontScale(context), 0.001f)
+    }
+
+    @Test
+    fun extractDetectedLinks_parsesHttpHttpsWwwAndTrimsPunctuation() {
+        val sample = "Lokasi: https://maps.app.goo.gl/abc123, atau layari www.sibtoburon.org/ibadah! " +
+            "(lihat http://example.com/info)."
+        val links = extractDetectedLinks(sample)
+
+        assertEquals(3, links.size)
+        assertEquals("https://maps.app.goo.gl/abc123", links[0].displayText)
+        assertEquals("https://maps.app.goo.gl/abc123", links[0].resolvedUrl)
+
+        assertEquals("www.sibtoburon.org/ibadah", links[1].displayText)
+        assertEquals("https://www.sibtoburon.org/ibadah", links[1].resolvedUrl)
+
+        assertEquals("http://example.com/info", links[2].displayText)
+        assertEquals("http://example.com/info", links[2].resolvedUrl)
     }
 }

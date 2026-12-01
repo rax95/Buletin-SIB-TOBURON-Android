@@ -95,7 +95,7 @@ service cloud.firestore {
 
     function isValidChurchSchedule(data) {
       return data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
-        data.description is string && data.description.size() >= 1 && data.description.size() <= 1500 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 4000 &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 40 && data.category.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.dateLabel is string && data.dateLabel.size() >= 3 && data.dateLabel.size() <= 60 &&
         data.timeLabel is string && data.timeLabel.size() >= 3 && data.timeLabel.size() <= 40 &&
@@ -314,6 +314,8 @@ service cloud.firestore {
     function isValidMainThemeConfig(data) {
       return (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
         (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
+        (!('taglineMs' in data) || data.taglineMs == null || (data.taglineMs is string && data.taglineMs.size() <= 120)) &&
+        (!('taglineEn' in data) || data.taglineEn == null || (data.taglineEn is string && data.taglineEn.size() <= 120)) &&
         isValidId(data.updatedBy) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -373,6 +375,7 @@ service cloud.firestore {
         data.content.size() >= 1 &&
         data.content.size() <= 12000 &&
         (!('pinned' in data) || data.pinned is bool) &&
+        (!('sortOrder' in data) || data.sortOrder == null || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000000)) &&
         isValidId(data.authorId) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -856,7 +859,7 @@ service cloud.firestore {
           isValidMainThemeConfig(incoming()) &&
           incoming().updatedBy == request.auth.uid &&
           incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
-          incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'updatedBy', 'updatedAt']))
+          incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'taglineMs', 'taglineEn', 'updatedBy', 'updatedAt']))
       );
 
       allow delete: if false;
@@ -1033,7 +1036,7 @@ service cloud.firestore {
           'sectionId', 'title', 'content', 'authorId', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'sectionId', 'title', 'subtitle', 'content', 'pinned',
+          'sectionId', 'title', 'subtitle', 'content', 'pinned', 'sortOrder',
           'authorId', 'createdAt', 'updatedAt'
         ]);
 
@@ -1045,7 +1048,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().sectionId == existing().sectionId &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'subtitle', 'content', 'pinned', 'updatedAt'
+          'title', 'subtitle', 'content', 'pinned', 'sortOrder', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() && isAdmin() && isValidId(entryId);

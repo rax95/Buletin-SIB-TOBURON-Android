@@ -186,7 +186,7 @@ fun AdminScreen(
     onDeleteScheduleCategory: (code: String, onDone: () -> Unit) -> Unit,
     onSaveGalleryCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteGalleryCategory: (code: String, onDone: () -> Unit) -> Unit,
-    onSaveMainTheme: (imageUrl: String?, imageBase64: String?) -> Unit,
+    onSaveMainTheme: (imageUrl: String?, imageBase64: String?, taglineMs: String?, taglineEn: String?) -> Unit,
     onResetMainTheme: () -> Unit,
     onSaveNewsCoverPreset: (
         existingCode: String?,
@@ -324,10 +324,10 @@ fun AdminScreen(
                             iconTintColor = MaterialTheme.colorScheme.onTertiaryContainer,
                             title = tr("Tema Tab Utama", "Main Tab Theme"),
                             subtitle = tr(
-                                "Ubah gambar latar kad SIB Toburon pada tab Utama",
-                                "Edit the SIB Toburon header background image on the Main tab"
+                                "Ubah teks tema & gambar latar kad SIB Toburon pada tab Utama",
+                                "Edit the theme text & header background image on the Main tab"
                             ),
-                            badgeText = if (mainThemeConfig?.hasCustomImage() == true) {
+                            badgeText = if (mainThemeConfig?.hasCustomTheme() == true) {
                                 tr("Tersuai", "Custom")
                             } else {
                                 tr("Asal", "Default")

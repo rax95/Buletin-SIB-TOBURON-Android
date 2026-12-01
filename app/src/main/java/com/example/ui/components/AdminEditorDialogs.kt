@@ -8,23 +8,32 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,10 +53,12 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -58,6 +69,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,13 +77,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChurchSchedule
 import com.example.data.CoverPreset
 import com.example.data.DynamicCategoryItem
@@ -478,6 +498,148 @@ fun AdminNewsEditorDialog(
     )
 }
 
+@Composable
+private fun IbadahAhadGridInputBox(
+    field: IbadahAhadSibttField,
+    value: String,
+    onValueChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    imeAction: ImeAction = if (field.isMultiline) ImeAction.Default else ImeAction.Next,
+    onImeAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val tapInteractionSource = remember { MutableInteractionSource() }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        modifier = modifier.clickable(
+            interactionSource = tapInteractionSource,
+            indication = null
+        ) {
+            focusRequester.requestFocus()
+        }
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = "${field.emoji} ${field.label}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (field.isMultiline) 68.dp else 44.dp)
+            ) {
+                Box(
+                    contentAlignment = if (field.isMultiline) Alignment.TopStart else Alignment.CenterStart,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        singleLine = !field.isMultiline,
+                        maxLines = if (field.isMultiline) 6 else 1,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = imeAction
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { onImeAction?.invoke() },
+                            onDone = { onImeAction?.invoke() }
+                        ),
+                        decorationBox = { innerTextField ->
+                            if (value.isEmpty()) {
+                                Text(
+                                    text = if (field.isMultiline) {
+                                        tr("Tulis butiran di sini...", "Write details here...")
+                                    } else {
+                                        tr("Isi nama...", "Enter name...")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .testTag("sibtt_field_${field.name.lowercase()}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleOptionRadioRow(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = null
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
 private fun formatScheduleDateLabel(
     utcMillis: Long,
     lang: AppLanguage = AppLanguageManager.current()
@@ -518,6 +680,7 @@ private fun parseInitialTimeRange(raw: String?): List<Int> {
 @Composable
 fun AdminScheduleEditorDialog(
     initial: ChurchSchedule?,
+    initialFormatType: ScheduleFormatType = ScheduleFormatType.STANDARD,
     categories: List<DynamicCategoryItem> = ScheduleCategory.defaultCategoryItems(),
     isBusy: Boolean,
     onDismiss: () -> Unit,
@@ -560,13 +723,46 @@ fun AdminScheduleEditorDialog(
     }
     val parsedTimes = remember(initial?.id, initial?.timeLabel) { parseInitialTimeRange(initial?.timeLabel) }
 
-    var title by remember(initial?.id) { mutableStateOf(initial?.title ?: "") }
+    val parsedInitialSibtt = remember(initial?.id, initial?.description) {
+        initial?.description?.let { parseIbadahAhadSibttDescription(it) }
+    }
+    val formatType = remember(initial?.id, initial?.title, parsedInitialSibtt, initialFormatType) {
+        if (initial == null) {
+            initialFormatType
+        } else if (parsedInitialSibtt != null || initial.title.contains("IBADAH AHAD SIBTT", ignoreCase = true)) {
+            ScheduleFormatType.IBADAH_AHAD_SIBTT
+        } else {
+            ScheduleFormatType.STANDARD
+        }
+    }
+
+    var title by remember(initial?.id, formatType) {
+        mutableStateOf(
+            initial?.title ?: if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                IBADAH_AHAD_SIBTT_TITLE
+            } else {
+                ""
+            }
+        )
+    }
     var description by remember(initial?.id) { mutableStateOf(initial?.description ?: "") }
-    var categoryCode by remember(initial?.id) {
+    val sibttValues = remember(initial?.id) {
+        mutableStateMapOf<IbadahAhadSibttField, String>().apply {
+            IbadahAhadSibttField.entries.forEach { field ->
+                this[field] = parsedInitialSibtt?.get(field).orEmpty()
+            }
+        }
+    }
+    var categoryCode by remember(initial?.id, formatType) {
         mutableStateOf(
             initial?.category?.takeIf { it.isNotBlank() }
-                ?: selectableCategories.firstOrNull()?.resolvedCode()
-                ?: ScheduleCategory.IBADAH.code
+                ?: if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                    selectableCategories.firstOrNull {
+                        it.resolvedCode().equals(ScheduleCategory.IBADAH.code, ignoreCase = true)
+                    }?.resolvedCode() ?: ScheduleCategory.IBADAH.code
+                } else {
+                    selectableCategories.firstOrNull()?.resolvedCode() ?: ScheduleCategory.IBADAH.code
+                }
         )
     }
     var selectedDateMillis by remember(initial?.id) { mutableStateOf(defaultUtcToday) }
@@ -593,7 +789,7 @@ fun AdminScheduleEditorDialog(
 
     var location by remember(initial?.id) {
         mutableStateOf(
-            initial?.location ?: AppLanguageManager.tr("Bangunan Utama SIB Toburon", "SIB Toburon Main Hall")
+            initial?.location ?: "Gereja SIB Toburon Tengah"
         )
     }
     var speaker by remember(initial?.id) { mutableStateOf(initial?.speaker ?: "") }
@@ -603,35 +799,76 @@ fun AdminScheduleEditorDialog(
     var notifyOnUpdate by remember(initial?.id) { mutableStateOf(true) }
     var validationError by remember(initial?.id) { mutableStateOf<String?>(null) }
 
+    val titleFocusRequester = remember { FocusRequester() }
+    val locationFocusRequester = remember { FocusRequester() }
+    val speakerFocusRequester = remember { FocusRequester() }
+    val descriptionFocusRequester = remember { FocusRequester() }
+    val sibttFocusRequesters = remember {
+        IbadahAhadSibttField.entries.associateWith { FocusRequester() }
+    }
+
     var showDatePicker by remember { mutableStateOf(false) }
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val dialogTitle = when {
+        formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT && initial == null ->
+            tr("Tambah Ibadah Ahad", "Add Sunday Worship")
+        formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT ->
+            tr("Edit Ibadah Ahad", "Edit Sunday Worship")
+        initial == null ->
+            tr("Tambah Jadual Kegiatan", "Add Event Schedule")
+        else ->
+            tr("Edit Jadual Kegiatan", "Edit Event Schedule")
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (initial == null) {
-                    tr("Tambah Jadual Kegiatan", "Add Event Schedule")
-                } else {
-                    tr("Edit Jadual Kegiatan", "Edit Event Schedule")
-                },
-                style = MaterialTheme.typography.headlineSmall
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 20.dp)
+                .widthIn(max = 640.dp)
+                .heightIn(max = 820.dp)
+                .imePadding()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = dialogTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp)
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it; validationError = null },
                     label = { Text(tr("Nama Kegiatan *", "Event Name *")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("schedule_title_input")
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { locationFocusRequester.requestFocus() }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(titleFocusRequester)
+                        .testTag("schedule_title_input")
                 )
 
                 // Hari / Tarikh — Material 3 Date Picker
@@ -692,25 +929,20 @@ fun AdminScheduleEditorDialog(
                 }
 
                 // Waktu — Material 3 Time Picker (Mula & Tamat)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Text(tr("Waktu Kegiatan *", "Event Time *"), style = MaterialTheme.typography.labelLarge)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(tr("Waktu Kegiatan *", "Event Time *"), style = MaterialTheme.typography.labelLarge)
-                    FilterChip(
+                    ScheduleOptionRadioRow(
+                        selected = !useEndTime,
+                        label = tr("Waktu Mula Sahaja", "Start Time Only"),
+                        onClick = { useEndTime = false }
+                    )
+                    ScheduleOptionRadioRow(
                         selected = useEndTime,
-                        onClick = { useEndTime = !useEndTime },
-                        label = {
-                            Text(
-                                text = if (useEndTime) {
-                                    tr("Ada Waktu Tamat", "Has End Time")
-                                } else {
-                                    tr("Waktu Mula Sahaja", "Start Time Only")
-                                },
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
+                        label = tr("Ada Waktu Mula & Tamat", "Has Start & End Time"),
+                        onClick = { useEndTime = true }
                     )
                 }
                 Row(
@@ -802,23 +1034,122 @@ fun AdminScheduleEditorDialog(
                     onValueChange = { location = it; validationError = null },
                     label = { Text(tr("Lokasi *", "Location *")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = {
+                            if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                                sibttFocusRequesters[IbadahAhadSibttField.MC]?.requestFocus()
+                            } else {
+                                speakerFocusRequester.requestFocus()
+                            }
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(locationFocusRequester)
+                        .testTag("schedule_location_input")
                 )
-                OutlinedTextField(
-                    value = speaker,
-                    onValueChange = { speaker = it },
-                    label = { Text(tr("Pelayan Firman / Penyelaras", "Speaker / Coordinator")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it; validationError = null },
-                    label = { Text(tr("Keterangan Kegiatan *", "Event Details *")) },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (formatType != ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                    OutlinedTextField(
+                        value = speaker,
+                        onValueChange = { speaker = it },
+                        label = { Text(tr("Pelayan Firman / Penyelaras", "Speaker / Coordinator")) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { descriptionFocusRequester.requestFocus() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(speakerFocusRequester)
+                    )
+                }
+                if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                    val orderedFields = remember { IbadahAhadSibttField.entries }
+                    val gridRoleFields = remember {
+                        IbadahAhadSibttField.entries.filter { !it.isMultiline }
+                    }
+                    val fullWidthFields = remember {
+                        IbadahAhadSibttField.entries.filter { it.isMultiline }
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = tr(
+                                "Susunan Pelayanan Ibadah Ahad SIBTT",
+                                "Ibadah Ahad SIBTT Ministry Roster"
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        gridRoleFields.chunked(2).forEach { rowFields ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max)
+                            ) {
+                                rowFields.forEach { field ->
+                                    val nextField = orderedFields.getOrNull(orderedFields.indexOf(field) + 1)
+                                    IbadahAhadGridInputBox(
+                                        field = field,
+                                        value = sibttValues[field].orEmpty(),
+                                        onValueChange = { newVal ->
+                                            sibttValues[field] = newVal
+                                            validationError = null
+                                        },
+                                        focusRequester = sibttFocusRequesters.getValue(field),
+                                        imeAction = ImeAction.Next,
+                                        onImeAction = {
+                                            nextField?.let { sibttFocusRequesters[it]?.requestFocus() }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                                if (rowFields.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        fullWidthFields.forEach { field ->
+                            IbadahAhadGridInputBox(
+                                field = field,
+                                value = sibttValues[field].orEmpty(),
+                                onValueChange = { newVal ->
+                                    sibttValues[field] = newVal
+                                    validationError = null
+                                },
+                                focusRequester = sibttFocusRequesters.getValue(field),
+                                imeAction = ImeAction.Default,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it; validationError = null },
+                        label = { Text(tr("Keterangan Kegiatan *", "Event Details *")) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(descriptionFocusRequester)
+                    )
+                }
 
                 Text(tr("Kategori Kegiatan", "Event Category"), style = MaterialTheme.typography.labelLarge)
                 FlowRow(
@@ -830,7 +1161,8 @@ fun AdminScheduleEditorDialog(
                         FilterChip(
                             selected = categoryCode.equals(itemCode, ignoreCase = true),
                             onClick = { categoryCode = itemCode },
-                            label = { Text(item.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(item.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("schedule_category_option_$itemCode")
                         )
                     }
                 }
@@ -888,53 +1220,74 @@ fun AdminScheduleEditorDialog(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !isBusy,
-                onClick = {
-                    val t = title.trim()
-                    val d = description.trim()
-                    val dt = dateLabel.trim()
-                    val tm = formattedTimeLabel.trim()
-                    val loc = location.trim()
-                    when {
-                        t.length < 3 -> validationError = AppLanguageManager.tr(
-                            "Nama kegiatan minimum 3 aksara.",
-                            "Event name must be at least 3 characters."
-                        )
-                        dt.length < 3 -> validationError = AppLanguageManager.tr(
-                            "Sila pilih hari / tarikh kegiatan.",
-                            "Please select the event date."
-                        )
-                        tm.length < 3 -> validationError = AppLanguageManager.tr(
-                            "Sila pilih waktu kegiatan.",
-                            "Please select the event time."
-                        )
-                        loc.length < 2 -> validationError = AppLanguageManager.tr(
-                            "Lokasi kegiatan minimum 2 aksara.",
-                            "Location must be at least 2 characters."
-                        )
-                        d.isEmpty() -> validationError = AppLanguageManager.tr(
-                            "Keterangan kegiatan wajib diisi.",
-                            "Event details are required."
-                        )
-                        else -> onSave(
-                            t, d, categoryCode, dt, tm, loc, speaker.trim(), recurring, published, pinned,
-                            initial != null && initial.published && published && notifyOnUpdate
-                        )
+                Spacer(modifier = Modifier.height(4.dp))
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    TextButton(onClick = onDismiss) { Text(tr("Batal", "Cancel")) }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        enabled = !isBusy,
+                        onClick = {
+                            val t = title.trim()
+                            val d = if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                                buildIbadahAhadSibttDescription(sibttValues).trim()
+                            } else {
+                                description.trim()
+                            }
+                            val dt = dateLabel.trim()
+                            val tm = formattedTimeLabel.trim()
+                            val loc = location.trim()
+                            val resolvedSpeaker = if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                                ""
+                            } else {
+                                speaker.trim()
+                            }
+                            when {
+                                t.length < 3 -> validationError = AppLanguageManager.tr(
+                                    "Nama kegiatan minimum 3 aksara.",
+                                    "Event name must be at least 3 characters."
+                                )
+                                dt.length < 3 -> validationError = AppLanguageManager.tr(
+                                    "Sila pilih hari / tarikh kegiatan.",
+                                    "Please select the event date."
+                                )
+                                tm.length < 3 -> validationError = AppLanguageManager.tr(
+                                    "Sila pilih waktu kegiatan.",
+                                    "Please select the event time."
+                                )
+                                loc.length < 2 -> validationError = AppLanguageManager.tr(
+                                    "Lokasi kegiatan minimum 2 aksara.",
+                                    "Location must be at least 2 characters."
+                                )
+                                d.isEmpty() -> validationError = AppLanguageManager.tr(
+                                    "Keterangan kegiatan wajib diisi.",
+                                    "Event details are required."
+                                )
+                                d.length > MAX_SCHEDULE_DESCRIPTION_LENGTH -> validationError = AppLanguageManager.tr(
+                                    "Keterangan kegiatan terlalu panjang (maks $MAX_SCHEDULE_DESCRIPTION_LENGTH aksara).",
+                                    "Event details are too long (max $MAX_SCHEDULE_DESCRIPTION_LENGTH characters)."
+                                )
+                                else -> onSave(
+                                    t, d, categoryCode, dt, tm, loc, resolvedSpeaker, recurring, published, pinned,
+                                    initial != null && initial.published && published && notifyOnUpdate
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("save_schedule_button")
+                    ) {
+                        Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan & Segerak", "Save & Sync"))
                     }
-                },
-                modifier = Modifier.testTag("save_schedule_button")
-            ) {
-                Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan & Segerak", "Save & Sync"))
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr("Batal", "Cancel")) }
         }
-    )
+    }
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(

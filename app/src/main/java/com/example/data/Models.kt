@@ -209,11 +209,36 @@ data class MainThemeConfig(
     @DocumentId val id: String = "",
     val imageUrl: String? = null,
     val imageBase64: String? = null,
+    val taglineMs: String? = null,
+    val taglineEn: String? = null,
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun hasCustomImage(): Boolean =
         !imageBase64.isNullOrBlank() || !imageUrl.isNullOrBlank()
+
+    fun hasCustomTagline(): Boolean =
+        !taglineMs.isNullOrBlank() || !taglineEn.isNullOrBlank()
+
+    fun hasCustomTheme(): Boolean =
+        hasCustomImage() || hasCustomTagline()
+
+    fun resolvedTagline(lang: AppLanguage = AppLanguageManager.current()): String {
+        val primary = if (lang == AppLanguage.EN) taglineEn else taglineMs
+        val fallback = if (lang == AppLanguage.EN) taglineMs else taglineEn
+        return primary?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallback?.trim()?.takeIf { it.isNotBlank() }
+            ?: defaultTagline(lang)
+    }
+
+    companion object {
+        const val MAX_TAGLINE_LENGTH = 120
+        const val DEFAULT_TAGLINE_MS = "Bersatu dalam Kasih, Bertumbuh dalam Iman"
+        const val DEFAULT_TAGLINE_EN = "United in Love, Growing in Faith"
+
+        fun defaultTagline(lang: AppLanguage = AppLanguageManager.current()): String =
+            if (lang == AppLanguage.EN) DEFAULT_TAGLINE_EN else DEFAULT_TAGLINE_MS
+    }
 }
 
 @Keep
@@ -319,6 +344,21 @@ data class InfoSection(
     }
 }
 
+fun sortInfoSections(sections: List<InfoSection>): List<InfoSection> =
+    sections.sortedWith(
+        compareBy<InfoSection> { it.sortOrder }
+            .thenBy { it.titleMs.lowercase() }
+    )
+
+fun <T> moveListItem(items: List<T>, fromIndex: Int, toIndex: Int): List<T> {
+    if (fromIndex == toIndex || fromIndex !in items.indices || toIndex !in items.indices) {
+        return items
+    }
+    return items.toMutableList().apply {
+        add(toIndex, removeAt(fromIndex))
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class InfoEntry(
@@ -328,6 +368,7 @@ data class InfoEntry(
     val subtitle: String? = null,
     val content: String = "",
     val pinned: Boolean = false,
+    val sortOrder: Int? = null,
     val authorId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -336,6 +377,7 @@ data class InfoEntry(
 fun sortInfoEntriesOldToNew(entries: List<InfoEntry>): List<InfoEntry> =
     entries.sortedWith(
         compareByDescending<InfoEntry> { it.pinned }
+            .thenBy { it.sortOrder ?: Int.MAX_VALUE }
             .thenBy { (it.createdAt ?: it.updatedAt)?.seconds ?: Long.MAX_VALUE }
             .thenBy { (it.createdAt ?: it.updatedAt)?.nanoseconds ?: Int.MAX_VALUE }
             .thenBy { it.title.lowercase() }

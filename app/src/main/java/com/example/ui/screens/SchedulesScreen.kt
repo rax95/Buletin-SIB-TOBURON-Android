@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
@@ -79,7 +81,13 @@ import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.IbadahAhadSibttDisplayData
+import com.example.ui.components.IbadahAhadSibttField
+import com.example.ui.components.LinkifiedText
+import com.example.ui.components.extractIbadahAhadSibttDisplayData
 import com.example.ui.components.formatScheduleTimeDisplay
+import com.example.ui.components.formatScheduleTitleDisplay
+import com.example.ui.components.parseIbadahAhadSibttDescription
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.HarvestGold
@@ -103,6 +111,7 @@ fun SchedulesScreen(
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
+    onCopySchedule: (ChurchSchedule) -> Unit = {},
     onTogglePinSchedule: (ChurchSchedule) -> Unit,
     onToggleFeaturedInNews: (ChurchSchedule) -> Unit,
     onEditSchedule: (ChurchSchedule) -> Unit,
@@ -157,6 +166,7 @@ fun SchedulesScreen(
             showBackButton = true,
             onBack = { selectedScheduleId = null },
             onToggleBookmark = { onToggleBookmark(activeSchedule) },
+            onCopy = { onCopySchedule(activeSchedule) },
             onTogglePin = { onTogglePinSchedule(activeSchedule) },
             onToggleFeaturedInNews = { onToggleFeaturedInNews(activeSchedule) },
             onEdit = { onEditSchedule(activeSchedule) },
@@ -184,6 +194,7 @@ fun SchedulesScreen(
                 onSelectCategory = onSelectCategory,
                 onScheduleClick = { selectedScheduleId = it.id },
                 onToggleBookmark = onToggleBookmark,
+                onCopySchedule = onCopySchedule,
                 onTogglePinSchedule = onTogglePinSchedule,
                 onAddSchedule = onAddSchedule,
                 modifier = Modifier
@@ -206,6 +217,7 @@ fun SchedulesScreen(
                         showBackButton = false,
                         onBack = {},
                         onToggleBookmark = { onToggleBookmark(activeSchedule) },
+                        onCopy = { onCopySchedule(activeSchedule) },
                         onTogglePin = { onTogglePinSchedule(activeSchedule) },
                         onToggleFeaturedInNews = { onToggleFeaturedInNews(activeSchedule) },
                         onEdit = { onEditSchedule(activeSchedule) },
@@ -242,6 +254,7 @@ fun SchedulesScreen(
             onSelectCategory = onSelectCategory,
             onScheduleClick = { selectedScheduleId = it.id },
             onToggleBookmark = onToggleBookmark,
+            onCopySchedule = onCopySchedule,
             onTogglePinSchedule = onTogglePinSchedule,
             onAddSchedule = onAddSchedule,
             modifier = modifier.fillMaxSize()
@@ -263,12 +276,13 @@ private fun ScheduleListPane(
     onSelectCategory: (String?) -> Unit,
     onScheduleClick: (ChurchSchedule) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
+    onCopySchedule: (ChurchSchedule) -> Unit,
     onTogglePinSchedule: (ChurchSchedule) -> Unit,
     onAddSchedule: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = if (isAdmin) 160.dp else 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
     ) {
@@ -358,6 +372,7 @@ private fun ScheduleListPane(
                             isBookmarked = bookmarkedIds.contains(schedule.id),
                             isAdmin = isAdmin,
                             onClick = { onScheduleClick(schedule) },
+                            onCopy = { onCopySchedule(schedule) },
                             onToggleBookmark = { onToggleBookmark(schedule) },
                             onTogglePin = { onTogglePinSchedule(schedule) },
                             modifier = Modifier.padding(horizontal = 16.dp)
@@ -386,53 +401,56 @@ private fun ScheduleSpotlightBanner(
             )
             .padding(20.dp)
     ) {
-        Column {
-            Text(
-                text = tr("$totalCount Agenda Aktif", "$totalCount Active Events"),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.86f)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = tr("Jadual Kegiatan Gereja", "Church Activity Schedule"),
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            if (highlightSchedule != null) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "${tr("AGENDA UTAMA", "FEATURED EVENT")} • ${highlightSchedule.dateLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFFD8A8)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = highlightSchedule.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "${formatScheduleTimeDisplay(highlightSchedule.timeLabel)} • ${highlightSchedule.location}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                }
-            } else {
+        SelectionContainer {
+            Column {
                 Text(
-                    text = tr(
-                        "Ibadah Raya, Persekutuan Doa, Pemuda, dan Pelayanan SIB Toburon disegerakkan secara automatik.",
-                        "Sunday Worship, Prayer Fellowship, Youth, and SIB Toburon Ministries synced automatically."
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
+                    text = tr("$totalCount Agenda Aktif", "$totalCount Active Events"),
+                    style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.86f)
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = tr("Jadual Kegiatan Gereja", "Church Activity Schedule"),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                if (highlightSchedule != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "${tr("AGENDA UTAMA", "FEATURED EVENT")} • ${highlightSchedule.dateLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFD8A8)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = formatScheduleTitleDisplay(highlightSchedule.title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                            LinkifiedText(
+                                text = "${formatScheduleTimeDisplay(highlightSchedule.timeLabel)} • ${highlightSchedule.location}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                linkColor = Color(0xFFFFD8A8)
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = tr(
+                            "Ibadah Raya, Persekutuan Doa, Pemuda, dan Pelayanan SIB Toburon disegerakkan secara automatik.",
+                            "Sunday Worship, Prayer Fellowship, Youth, and SIB Toburon Ministries synced automatically."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.86f)
+                    )
+                }
             }
         }
     }
@@ -447,6 +465,7 @@ private fun ScheduleTimelineCard(
     isBookmarked: Boolean,
     isAdmin: Boolean,
     onClick: () -> Unit,
+    onCopy: () -> Unit,
     onToggleBookmark: () -> Unit,
     onTogglePin: () -> Unit,
     modifier: Modifier = Modifier
@@ -631,6 +650,18 @@ private fun ScheduleTimelineCard(
                             }
                         }
                         IconButton(
+                            onClick = onCopy,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("copy_schedule_button_${schedule.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = tr("Salin jadual untuk dikongsi", "Copy schedule for sharing"),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
                             onClick = onToggleBookmark,
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -643,24 +674,43 @@ private fun ScheduleTimelineCard(
                     }
                 }
 
-                Text(
-                    text = schedule.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                val parsedSibtt = remember(schedule.id, schedule.description) {
+                    parseIbadahAhadSibttDescription(schedule.description)
+                }
+                val sibttDisplay = remember(parsedSibtt) {
+                    parsedSibtt?.let { extractIbadahAhadSibttDisplayData(it) }
+                }
 
-                ScheduleMetaLine(
-                    icon = Icons.Filled.CalendarMonth,
-                    text = "${schedule.dateLabel} • ${formatScheduleTimeDisplay(schedule.timeLabel)}"
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                ScheduleMetaLine(icon = Icons.Filled.LocationOn, text = schedule.location)
-                if (schedule.speaker.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    ScheduleMetaLine(icon = Icons.Filled.Person, text = schedule.speaker)
+                SelectionContainer {
+                    Column {
+                        Text(
+                            text = formatScheduleTitleDisplay(schedule.title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        ScheduleMetaLine(
+                            icon = Icons.Filled.CalendarMonth,
+                            text = "${schedule.dateLabel} • ${formatScheduleTimeDisplay(schedule.timeLabel)}"
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        ScheduleMetaLine(icon = Icons.Filled.LocationOn, text = schedule.location)
+                        if (sibttDisplay == null && schedule.speaker.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            ScheduleMetaLine(icon = Icons.Filled.Person, text = schedule.speaker)
+                        }
+                        if (sibttDisplay != null && sibttDisplay.gridRoleItems.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            IbadahAhadTwoColumnGrid(
+                                items = sibttDisplay.gridRoleItems.take(4),
+                                compact = true,
+                                modifier = Modifier.testTag("schedule_card_sibtt_grid_${schedule.id}")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -677,7 +727,7 @@ private fun ScheduleMetaLine(icon: ImageVector, text: String) {
             modifier = Modifier.size(16.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
-        Text(
+        LinkifiedText(
             text = text,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -697,6 +747,7 @@ private fun ScheduleDetailPane(
     showBackButton: Boolean,
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onCopy: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleFeaturedInNews: () -> Unit,
     onEdit: () -> Unit,
@@ -745,6 +796,18 @@ private fun ScheduleDetailPane(
                         )
                     }
                 }
+                IconButton(
+                    onClick = onCopy,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("detail_copy_schedule_button_${schedule.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = tr("Salin jadual untuk dikongsi", "Copy schedule for sharing"),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 IconButton(onClick = onToggleBookmark, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -782,11 +845,13 @@ private fun ScheduleDetailPane(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = schedule.title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        SelectionContainer {
+            Text(
+                text = formatScheduleTitleDisplay(schedule.title),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
 
         if (isAdmin) {
             Spacer(modifier = Modifier.height(14.dp))
@@ -837,56 +902,208 @@ private fun ScheduleDetailPane(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(16.dp)
-            ) {
-                DetailInfoRow(Icons.Filled.CalendarMonth, tr("Hari / Tarikh", "Day / Date"), schedule.dateLabel)
-                DetailInfoRow(
-                    Icons.Filled.AccessTime,
-                    tr("Waktu Pelaksanaan", "Time"),
-                    formatScheduleTimeDisplay(schedule.timeLabel)
-                )
-                DetailInfoRow(Icons.Filled.LocationOn, tr("Lokasi", "Location"), schedule.location)
-                if (schedule.speaker.isNotBlank()) {
-                    DetailInfoRow(
-                        Icons.Filled.Person,
-                        tr("Pelayan Firman / Penyelaras", "Speaker / Coordinator"),
-                        schedule.speaker
-                    )
+        val parsedSibtt = remember(schedule.id, schedule.description) {
+            parseIbadahAhadSibttDescription(schedule.description)
+        }
+        val sibttDisplay = remember(parsedSibtt) {
+            parsedSibtt?.let { extractIbadahAhadSibttDisplayData(it) }
+        }
+
+        SelectionContainer {
+            Column {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        DetailInfoRow(Icons.Filled.CalendarMonth, tr("Hari / Tarikh", "Day / Date"), schedule.dateLabel)
+                        DetailInfoRow(
+                            Icons.Filled.AccessTime,
+                            tr("Waktu Pelaksanaan", "Time"),
+                            formatScheduleTimeDisplay(schedule.timeLabel)
+                        )
+                        DetailInfoRow(Icons.Filled.LocationOn, tr("Lokasi", "Location"), schedule.location)
+                        if (sibttDisplay == null && schedule.speaker.isNotBlank()) {
+                            DetailInfoRow(
+                                Icons.Filled.Person,
+                                tr("Pelayan Firman / Penyelaras", "Speaker / Coordinator"),
+                                schedule.speaker
+                            )
+                        }
+                        if (schedule.recurring) {
+                            DetailInfoRow(
+                                Icons.Filled.Repeat,
+                                tr("Kekerapan", "Frequency"),
+                                tr("Kegiatan Berkala Mingguan", "Weekly Recurring Activity")
+                            )
+                        }
+                    }
                 }
-                if (schedule.recurring) {
-                    DetailInfoRow(
-                        Icons.Filled.Repeat,
-                        tr("Kekerapan", "Frequency"),
-                        tr("Kegiatan Berkala Mingguan", "Weekly Recurring Activity")
+
+                Spacer(modifier = Modifier.height(18.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (sibttDisplay != null &&
+                    (sibttDisplay.gridRoleItems.isNotEmpty() || sibttDisplay.fullWidthItems.isNotEmpty())
+                ) {
+                    IbadahAhadSibttRosterSection(
+                        displayData = sibttDisplay,
+                        modifier = Modifier.testTag("schedule_detail_sibtt_roster")
+                    )
+                } else {
+                    Text(
+                        text = tr("Keterangan & Maklumat Jemaat", "Details & Congregation Info"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinkifiedText(
+                        text = schedule.description,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(18.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = tr("Keterangan & Maklumat Jemaat", "Details & Congregation Info"),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = schedule.description,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
         Spacer(modifier = Modifier.height(64.dp))
+    }
+}
+
+@Composable
+private fun IbadahAhadSibttRosterSection(
+    displayData: IbadahAhadSibttDisplayData,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        if (displayData.gridRoleItems.isNotEmpty()) {
+            Text(
+                text = tr("Susunan Pelayanan Ibadah Ahad", "Sunday Worship Roster"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            IbadahAhadTwoColumnGrid(
+                items = displayData.gridRoleItems,
+                compact = false
+            )
+        }
+
+        if (displayData.fullWidthItems.isNotEmpty()) {
+            displayData.fullWidthItems.forEach { (field, value) ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = "${field.emoji} ${field.label}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LinkifiedText(
+                            text = value,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IbadahAhadTwoColumnGrid(
+    items: List<Pair<IbadahAhadSibttField, String>>,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rows = remember(items) { items.chunked(2) }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        rows.forEach { rowItems ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max)
+            ) {
+                rowItems.forEach { (field, value) ->
+                    IbadahAhadRoleBox(
+                        field = field,
+                        value = value,
+                        compact = compact,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+                if (rowItems.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IbadahAhadRoleBox(
+    field: IbadahAhadSibttField,
+    value: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+        modifier = modifier
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = if (compact) 10.dp else 12.dp,
+                    vertical = if (compact) 8.dp else 12.dp
+                )
+        ) {
+            Text(
+                text = "${field.emoji} ${field.label}",
+                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            LinkifiedText(
+                text = value,
+                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (compact) 2 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -914,7 +1131,7 @@ private fun DetailInfoRow(icon: ImageVector, label: String, value: String) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
+            LinkifiedText(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,

@@ -771,8 +771,8 @@ class BulletinRepository(
             require(cleanTitle.length in 3..140) {
                 AppLanguageManager.tr("Nama kegiatan mestilah 3-140 aksara.", "Activity name must be 3-140 characters.")
             }
-            require(cleanDesc.length in 1..1500) {
-                AppLanguageManager.tr("Keterangan kegiatan wajib diisi (maks 1500 aksara).", "Activity description is required (max 1500 characters).")
+            require(cleanDesc.length in 1..4000) {
+                AppLanguageManager.tr("Keterangan kegiatan wajib diisi (maks 4000 aksara).", "Activity description is required (max 4000 characters).")
             }
             require(cleanDate.length in 3..60) {
                 AppLanguageManager.tr("Tarikh / hari wajib diisi (3-60 aksara).", "Date / day is required (3-60 characters).")
@@ -870,8 +870,8 @@ class BulletinRepository(
             require(cleanTitle.length in 3..140) {
                 AppLanguageManager.tr("Nama kegiatan mestilah 3-140 aksara.", "Activity name must be 3-140 characters.")
             }
-            require(cleanDesc.length in 1..1500) {
-                AppLanguageManager.tr("Keterangan kegiatan wajib diisi.", "Activity description is required.")
+            require(cleanDesc.length in 1..4000) {
+                AppLanguageManager.tr("Keterangan kegiatan wajib diisi (maks 4000 aksara).", "Activity description is required (max 4000 characters).")
             }
             require(cleanDate.length in 3..60) {
                 AppLanguageManager.tr("Tarikh / hari wajib diisi.", "Date / day is required.")
@@ -2553,13 +2553,17 @@ class BulletinRepository(
 
     suspend fun saveMainThemeConfig(
         imageUrl: String?,
-        imageBase64: String?
+        imageBase64: String?,
+        taglineMs: String?,
+        taglineEn: String?
     ): Result<Unit> {
         val docPath = "app_config/main_theme"
         return try {
             val uid = requireUserId()
             val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() }
             val cleanBase64 = imageBase64?.trim()?.takeIf { it.isNotBlank() }
+            val cleanTaglineMs = taglineMs?.trim()?.takeIf { it.isNotBlank() }
+            val cleanTaglineEn = taglineEn?.trim()?.takeIf { it.isNotBlank() }
 
             if (cleanUrl != null) {
                 require(cleanUrl.length <= 1000 && cleanUrl.startsWith("https://")) {
@@ -2574,12 +2578,30 @@ class BulletinRepository(
                     AppLanguageManager.tr("Saiz gambar tema terlalu besar.", "Theme image size is too large.")
                 }
             }
+            if (cleanTaglineMs != null) {
+                require(cleanTaglineMs.length <= MainThemeConfig.MAX_TAGLINE_LENGTH) {
+                    AppLanguageManager.tr(
+                        "Teks tema BM terlalu panjang (maks ${MainThemeConfig.MAX_TAGLINE_LENGTH} aksara).",
+                        "BM theme text is too long (max ${MainThemeConfig.MAX_TAGLINE_LENGTH} characters)."
+                    )
+                }
+            }
+            if (cleanTaglineEn != null) {
+                require(cleanTaglineEn.length <= MainThemeConfig.MAX_TAGLINE_LENGTH) {
+                    AppLanguageManager.tr(
+                        "Teks tema EN terlalu panjang (maks ${MainThemeConfig.MAX_TAGLINE_LENGTH} aksara).",
+                        "EN theme text is too long (max ${MainThemeConfig.MAX_TAGLINE_LENGTH} characters)."
+                    )
+                }
+            }
 
             db.collection("app_config").document("main_theme")
                 .set(
                     mapOf(
                         "imageUrl" to cleanUrl,
                         "imageBase64" to cleanBase64,
+                        "taglineMs" to cleanTaglineMs,
+                        "taglineEn" to cleanTaglineEn,
                         "updatedBy" to uid,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -2595,7 +2617,12 @@ class BulletinRepository(
     }
 
     suspend fun resetMainThemeConfig(): Result<Unit> =
-        saveMainThemeConfig(imageUrl = null, imageBase64 = null)
+        saveMainThemeConfig(
+            imageUrl = null,
+            imageBase64 = null,
+            taglineMs = null,
+            taglineEn = null
+        )
 
     // --- DYNAMIC NEWS COVER PRESETS (/news_cover_presets/{presetId}) ---
 
@@ -2853,16 +2880,12 @@ class BulletinRepository(
                 if (snapshot.documents.isEmpty()) {
                     defaults
                 } else {
-                    snapshot.toObjects(
-                        InfoSection::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                        .filter { it.resolvedCode().isNotBlank() }
-                        .sortedWith(
-                            compareBy<InfoSection> { it.sortOrder }
-                                .thenBy { it.titleMs.lowercase() }
-                        )
-                        .ifEmpty { defaults }
+                    sortInfoSections(
+                        snapshot.toObjects(
+                            InfoSection::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).filter { it.resolvedCode().isNotBlank() }
+                    ).ifEmpty { defaults }
                 }
             }
             .catch { error ->
@@ -3092,6 +3115,74 @@ class BulletinRepository(
         }
     }
 
+    suspend fun reorderInfoSections(orderedCodes: List<String>): Result<Unit> {
+        val docPath = COLLECTION_INFO_SECTIONS
+        return try {
+            val uid = requireUserId()
+            val normalizedOrder = orderedCodes.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            if (normalizedOrder.isEmpty()) return Result.success(Unit)
+
+            val orderIndexByCode = normalizedOrder.withIndex().associate { (idx, code) -> code.uppercase() to idx }
+            val existingSnap = db.collection(COLLECTION_INFO_SECTIONS).get().await()
+
+            if (existingSnap.isEmpty) {
+                val sortedDefaults = InfoSection.defaultSections().sortedWith(
+                    compareBy<InfoSection> { orderIndexByCode[it.resolvedCode().uppercase()] ?: Int.MAX_VALUE }
+                        .thenBy { it.sortOrder }
+                )
+                val batch = db.batch()
+                sortedDefaults.forEachIndexed { idx, def ->
+                    val code = def.resolvedCode()
+                    batch.set(
+                        db.collection(COLLECTION_INFO_SECTIONS).document(code),
+                        mapOf(
+                            "code" to code,
+                            "titleMs" to def.titleMs,
+                            "titleEn" to def.titleEn,
+                            "descriptionMs" to def.descriptionMs,
+                            "descriptionEn" to def.descriptionEn,
+                            "sectionType" to def.resolvedSectionType(),
+                            "sortOrder" to idx,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            } else {
+                val sortedDocs = existingSnap.documents.sortedWith(
+                    compareBy<DocumentSnapshot> { doc ->
+                        val docCode = (doc.getString("code")?.takeIf { it.isNotBlank() } ?: doc.id).uppercase()
+                        orderIndexByCode[docCode] ?: Int.MAX_VALUE
+                    }.thenBy { doc ->
+                        (doc.get("sortOrder") as? Number)?.toInt() ?: Int.MAX_VALUE
+                    }
+                )
+                sortedDocs.chunked(400).forEachIndexed { chunkIdx, chunk ->
+                    val batch = db.batch()
+                    chunk.forEachIndexed { localIdx, doc ->
+                        val newOrder = (chunkIdx * 400 + localIdx).coerceIn(0, 100_000)
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "sortOrder" to newOrder,
+                                "updatedBy" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     fun observeInfoEntries(uid: String?): Flow<List<InfoEntry>> =
         db.collection(COLLECTION_INFO_ENTRIES)
             .snapshots()
@@ -3191,6 +3282,52 @@ class BulletinRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reorderInfoEntries(sectionId: String, orderedEntryIds: List<String>): Result<Unit> {
+        val cleanSectionId = sectionId.trim()
+        val docPath = COLLECTION_INFO_ENTRIES
+        return try {
+            requireUserId()
+            require(cleanSectionId.isNotBlank()) {
+                AppLanguageManager.tr("Seksyen info tidak sah.", "Invalid info section.")
+            }
+            val cleanOrder = orderedEntryIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            if (cleanOrder.isEmpty()) return Result.success(Unit)
+
+            val orderIndexById = cleanOrder.withIndex().associate { (idx, id) -> id to idx }
+            val sectionDocs = db.collection(COLLECTION_INFO_ENTRIES)
+                .whereEqualTo("sectionId", cleanSectionId)
+                .get()
+                .await()
+                .documents
+            if (sectionDocs.isEmpty()) return Result.success(Unit)
+
+            val sortedDocs = sectionDocs.sortedWith(
+                compareBy<DocumentSnapshot> { orderIndexById[it.id] ?: Int.MAX_VALUE }
+                    .thenBy { (it.get("sortOrder") as? Number)?.toInt() ?: Int.MAX_VALUE }
+            )
+            sortedDocs.chunked(400).forEachIndexed { chunkIdx, chunk ->
+                val batch = db.batch()
+                chunk.forEachIndexed { localIdx, doc ->
+                    val newOrder = (chunkIdx * 400 + localIdx).coerceIn(0, 1_000_000)
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "sortOrder" to newOrder,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
         }
     }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.Info
@@ -75,8 +77,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -86,6 +90,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.InfoChecklistItem
 import com.example.data.InfoEntry
 import com.example.data.InfoSection
@@ -94,6 +99,9 @@ import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.KeepBorderlessTextField
+import com.example.ui.components.LinkifiedText
+import com.example.ui.components.longPressDragToReorder
+import com.example.ui.components.rememberReorderableListState
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
@@ -127,6 +135,8 @@ fun InfoScreen(
     onToggleChecklistItem: (InfoChecklistItem) -> Unit,
     onResetChecklistSection: (sectionId: String) -> Unit,
     onDeleteChecklistItem: (InfoChecklistItem) -> Unit,
+    onReorderSections: (orderedCodes: List<String>) -> Unit = {},
+    onReorderEntries: (sectionId: String, orderedEntryIds: List<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val appLang = LocalAppLanguage.current
@@ -222,7 +232,8 @@ fun InfoScreen(
                             entrySearchQuery = ""
                         },
                         onEditSection = onEditSection,
-                        onRequestDeleteSection = { pendingDeleteSection = it }
+                        onRequestDeleteSection = { pendingDeleteSection = it },
+                        onReorderSections = onReorderSections
                     )
                 }
 
@@ -294,7 +305,10 @@ fun InfoScreen(
                             onAddEntry = { onAddEntry(section.resolvedCode()) },
                             onEditEntry = onEditEntry,
                             onTogglePinEntry = onTogglePinEntry,
-                            onRequestDeleteEntry = { pendingDeleteEntry = it }
+                            onRequestDeleteEntry = { pendingDeleteEntry = it },
+                            onReorderEntries = { orderedIds ->
+                                onReorderEntries(section.resolvedCode(), orderedIds)
+                            }
                         )
                     }
                 }
@@ -426,11 +440,22 @@ private fun InfoSectionListView(
     isBusy: Boolean,
     onOpenSection: (InfoSection) -> Unit,
     onEditSection: (InfoSection) -> Unit,
-    onRequestDeleteSection: (InfoSection) -> Unit
+    onRequestDeleteSection: (InfoSection) -> Unit,
+    onReorderSections: (orderedCodes: List<String>) -> Unit
 ) {
     val appLang = LocalAppLanguage.current
+    val canReorder = isAdmin && !isBusy && sections.size > 1
+    val reorderState = rememberReorderableListState(
+        items = sections,
+        keySelector = { it.resolvedCode() },
+        onReorderCommitted = { reordered ->
+            onReorderSections(reordered.map { it.resolvedCode() })
+        }
+    )
 
     LazyColumn(
+        state = reorderState.lazyListState,
+        userScrollEnabled = reorderState.draggingKey == null,
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -443,22 +468,50 @@ private fun InfoSectionListView(
             .testTag("info_sections_list")
     ) {
         item(key = "info_header") {
-            Text(
-                text = tr("Info & Sumber Gereja", "Church Info & Resources"),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 4.dp)
-            )
+            ) {
+                Text(
+                    text = tr("Info & Sumber Gereja", "Church Info & Resources"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (canReorder) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("info_sections_reorder_hint")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DragIndicator,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = tr(
+                                "Tekan lama & seret kad untuk susun semula",
+                                "Long-press & drag cards to reorder"
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
 
         itemsIndexed(
-            items = sections,
+            items = reorderState.displayItems,
             key = { _, item -> item.resolvedCode() }
         ) { index, section ->
             val code = section.resolvedCode()
+            val isDragging = reorderState.draggingKey == code
+            val dragOffsetY = if (isDragging) reorderState.draggingOffsetY else 0f
             val isChecklist = section.isChecklist()
             val entryCount = remember(allEntries, allChecklistItems, code, isChecklist) {
                 if (isChecklist) {
@@ -502,6 +555,22 @@ private fun InfoSectionListView(
                 else -> Icons.Filled.Info
             }
 
+            val cardModifier = Modifier
+                .then(if (isDragging) Modifier else Modifier.animateItem())
+                .zIndex(if (isDragging) 10f else 0f)
+                .graphicsLayer {
+                    translationY = dragOffsetY
+                    if (isDragging) {
+                        scaleX = 1.02f
+                        scaleY = 1.02f
+                    }
+                }
+                .longPressDragToReorder(
+                    state = reorderState,
+                    key = code,
+                    enabled = canReorder
+                )
+
             RectangularInfoRowCard(
                 section = section,
                 title = section.localizedTitle(appLang),
@@ -515,7 +584,14 @@ private fun InfoSectionListView(
                 isAdmin = isAdmin,
                 canDelete = sections.size > 1,
                 isBusy = isBusy,
-                onClick = { onOpenSection(section) },
+                isDragging = isDragging,
+                showDragHint = canReorder,
+                cardModifier = cardModifier,
+                onClick = {
+                    if (!reorderState.isClickSuppressed()) {
+                        onOpenSection(section)
+                    }
+                },
                 onEdit = { onEditSection(section) },
                 onDelete = { onRequestDeleteSection(section) }
             )
@@ -537,6 +613,9 @@ private fun RectangularInfoRowCard(
     isAdmin: Boolean,
     canDelete: Boolean,
     isBusy: Boolean,
+    isDragging: Boolean,
+    showDragHint: Boolean,
+    cardModifier: Modifier = Modifier,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -544,11 +623,18 @@ private fun RectangularInfoRowCard(
     val code = section.resolvedCode()
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        color = if (isDragging) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
+        tonalElevation = if (isDragging) 6.dp else 1.dp,
+        shadowElevation = if (isDragging) 12.dp else 1.dp,
+        border = BorderStroke(
+            width = if (isDragging) 2.dp else 1.dp,
+            color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = cardModifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
@@ -560,6 +646,24 @@ private fun RectangularInfoRowCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 14.dp)
         ) {
+            if (showDragHint) {
+                Icon(
+                    imageVector = Icons.Filled.DragIndicator,
+                    contentDescription = tr(
+                        "Tekan lama dan seret untuk susun semula",
+                        "Long-press and drag to reorder"
+                    ),
+                    tint = if (isDragging) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("drag_handle_info_section_$code")
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             Box(
                 modifier = Modifier
                     .width(5.dp)
@@ -1187,7 +1291,8 @@ private fun InfoSectionEntriesView(
     onAddEntry: () -> Unit,
     onEditEntry: (InfoEntry) -> Unit,
     onTogglePinEntry: (InfoEntry) -> Unit,
-    onRequestDeleteEntry: (InfoEntry) -> Unit
+    onRequestDeleteEntry: (InfoEntry) -> Unit,
+    onReorderEntries: (orderedEntryIds: List<String>) -> Unit
 ) {
     val appLang = LocalAppLanguage.current
     val sectionTitle = section.localizedTitle(appLang)
@@ -1310,7 +1415,19 @@ private fun InfoSectionEntriesView(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
                     )
                 } else {
+                    val canReorderEntries = isAdmin && !isBusy && searchQuery.isBlank() && filteredEntries.size > 1
+                    val entriesReorderState = rememberReorderableListState(
+                        items = filteredEntries,
+                        keySelector = { it.id },
+                        canSwap = { from, to -> from.pinned == to.pinned },
+                        onReorderCommitted = { reordered ->
+                            onReorderEntries(reordered.map { it.id })
+                        }
+                    )
+
                     LazyColumn(
+                        state = entriesReorderState.lazyListState,
+                        userScrollEnabled = entriesReorderState.draggingKey == null,
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
@@ -1322,16 +1439,69 @@ private fun InfoSectionEntriesView(
                             .fillMaxSize()
                             .testTag("info_entries_list")
                     ) {
+                        if (canReorderEntries) {
+                            item(key = "info_entries_reorder_hint") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 2.dp)
+                                        .testTag("info_entries_reorder_hint")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DragIndicator,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "Tekan lama & seret untuk susun semula",
+                                            "Long-press & drag to reorder"
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
                         itemsIndexed(
-                            items = filteredEntries,
+                            items = entriesReorderState.displayItems,
                             key = { _, entry -> entry.id }
                         ) { _, entry ->
+                            val isDragging = entriesReorderState.draggingKey == entry.id
+                            val dragOffsetY = if (isDragging) entriesReorderState.draggingOffsetY else 0f
+                            val cardModifier = Modifier
+                                .then(if (isDragging) Modifier else Modifier.animateItem())
+                                .zIndex(if (isDragging) 10f else 0f)
+                                .graphicsLayer {
+                                    translationY = dragOffsetY
+                                    if (isDragging) {
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                    }
+                                }
+                                .longPressDragToReorder(
+                                    state = entriesReorderState,
+                                    key = entry.id,
+                                    enabled = canReorderEntries
+                                )
+
                             InfoEntryTitleRowCard(
                                 entry = entry,
                                 isLyrics = isLyrics,
                                 isAdmin = isAdmin,
                                 isBusy = isBusy,
-                                onClick = { onOpenEntry(entry) },
+                                isDragging = isDragging,
+                                showDragHint = canReorderEntries,
+                                cardModifier = cardModifier,
+                                onClick = {
+                                    if (!entriesReorderState.isClickSuppressed()) {
+                                        onOpenEntry(entry)
+                                    }
+                                },
                                 onTogglePin = { onTogglePinEntry(entry) },
                                 onEdit = { onEditEntry(entry) },
                                 onDelete = { onRequestDeleteEntry(entry) }
@@ -1350,6 +1520,9 @@ private fun InfoEntryTitleRowCard(
     isLyrics: Boolean,
     isAdmin: Boolean,
     isBusy: Boolean,
+    isDragging: Boolean,
+    showDragHint: Boolean,
+    cardModifier: Modifier = Modifier,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onEdit: () -> Unit,
@@ -1357,14 +1530,25 @@ private fun InfoEntryTitleRowCard(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = if (isDragging) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
         border = BorderStroke(
-            width = if (entry.pinned) 1.5.dp else 1.dp,
-            color = if (entry.pinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.outlineVariant
+            width = when {
+                isDragging -> 2.dp
+                entry.pinned -> 1.5.dp
+                else -> 1.dp
+            },
+            color = when {
+                isDragging -> MaterialTheme.colorScheme.primary
+                entry.pinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
-        shadowElevation = 1.dp,
-        modifier = Modifier
+        shadowElevation = if (isDragging) 10.dp else 1.dp,
+        modifier = cardModifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
@@ -1376,6 +1560,24 @@ private fun InfoEntryTitleRowCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
+            if (showDragHint) {
+                Icon(
+                    imageVector = Icons.Filled.DragIndicator,
+                    contentDescription = tr(
+                        "Tekan lama dan seret untuk susun semula",
+                        "Long-press and drag to reorder"
+                    ),
+                    tint = if (isDragging) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                    modifier = Modifier
+                        .size(18.dp)
+                        .testTag("drag_handle_info_entry_${entry.id}")
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
@@ -1485,9 +1687,14 @@ private fun InfoEntryDetailView(
     onEditEntry: () -> Unit,
     onRequestDeleteEntry: () -> Unit
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var fontScale by rememberSaveable(entry.id) { mutableFloatStateOf(1.0f) }
-    var isBoldText by rememberSaveable(entry.id) { mutableStateOf(false) }
+    var fontScale by rememberSaveable {
+        mutableFloatStateOf(InfoReaderPreferences.getFontScale(context))
+    }
+    var isBoldText by rememberSaveable {
+        mutableStateOf(InfoReaderPreferences.isBoldTextEnabled(context))
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -1528,7 +1735,11 @@ private fun InfoEntryDetailView(
                     )
                 }
                 IconButton(
-                    onClick = { fontScale = (fontScale - 0.12f).coerceAtLeast(0.85f) },
+                    onClick = {
+                        val nextScale = (fontScale - 0.12f).coerceAtLeast(InfoReaderPreferences.MIN_FONT_SCALE)
+                        fontScale = nextScale
+                        InfoReaderPreferences.setFontScale(context, nextScale)
+                    },
                     modifier = Modifier.testTag("info_detail_font_decrease")
                 ) {
                     Text(
@@ -1538,7 +1749,11 @@ private fun InfoEntryDetailView(
                     )
                 }
                 IconButton(
-                    onClick = { fontScale = (fontScale + 0.12f).coerceAtMost(1.6f) },
+                    onClick = {
+                        val nextScale = (fontScale + 0.12f).coerceAtMost(InfoReaderPreferences.MAX_FONT_SCALE)
+                        fontScale = nextScale
+                        InfoReaderPreferences.setFontScale(context, nextScale)
+                    },
                     modifier = Modifier.testTag("info_detail_font_increase")
                 ) {
                     Text(
@@ -1548,7 +1763,11 @@ private fun InfoEntryDetailView(
                     )
                 }
                 IconButton(
-                    onClick = { isBoldText = !isBoldText },
+                    onClick = {
+                        val nextBold = !isBoldText
+                        isBoldText = nextBold
+                        InfoReaderPreferences.setBoldTextEnabled(context, nextBold)
+                    },
                     modifier = Modifier.testTag("info_detail_bold_toggle")
                 ) {
                     Surface(
@@ -1605,41 +1824,43 @@ private fun InfoEntryDetailView(
                 shadowElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(18.dp)
-                ) {
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (!entry.subtitle.isNullOrBlank()) {
+                SelectionContainer {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(18.dp)
+                    ) {
                         Text(
-                            text = entry.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
+                            text = entry.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (!entry.subtitle.isNullOrBlank()) {
+                            LinkifiedText(
+                                text = entry.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val contentWeight = if (isBoldText) FontWeight.Bold else FontWeight.Normal
+                        LinkifiedText(
+                            text = entry.content,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = contentWeight,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = (17f * fontScale).sp,
+                                lineHeight = (27f * fontScale).sp,
+                                fontWeight = contentWeight
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("info_detail_content_text")
                         )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val contentWeight = if (isBoldText) FontWeight.Bold else FontWeight.Normal
-                    Text(
-                        text = entry.content,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = contentWeight,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = (17f * fontScale).sp,
-                            lineHeight = (27f * fontScale).sp,
-                            fontWeight = contentWeight
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("info_detail_content_text")
-                    )
                 }
             }
 

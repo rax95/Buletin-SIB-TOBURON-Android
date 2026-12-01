@@ -29,19 +29,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Badge
@@ -81,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +121,8 @@ import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.KeepChecklistComposerScreen
 import com.example.ui.components.MemberQrScannerDialog
 import com.example.ui.components.PushNotificationOptInDialog
+import com.example.ui.components.ScheduleFormatType
+import com.example.ui.components.formatScheduleForShareCopy
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
@@ -144,17 +147,49 @@ private enum class BulletinTab(
     val route: String,
     val labelMs: String,
     val labelEn: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val selectedIcon: ImageVector? = null,
+    val unselectedIcon: ImageVector? = null,
+    @DrawableRes val selectedDrawableRes: Int? = null,
+    @DrawableRes val unselectedDrawableRes: Int? = null
 ) {
     NEWS("news", "Utama", "Main", Icons.Filled.Home, Icons.Outlined.Home),
     SCHEDULES("schedules", "Jadual", "Schedule", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-    INFO("info", "Info", "Info", Icons.Filled.Info, Icons.Outlined.Info),
+    INFO(
+        route = "info",
+        labelMs = "Info",
+        labelEn = "Info",
+        selectedDrawableRes = R.drawable.ic_tab_cross_filled,
+        unselectedDrawableRes = R.drawable.ic_tab_cross_outlined
+    ),
     GALLERY("gallery", "Galeri", "Gallery", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
     ADMIN("admin", "Admin", "Admin", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings),
     ACCOUNT("account", "Akaun", "Account", Icons.Filled.Person, Icons.Outlined.Person);
 
     fun label(lang: AppLanguage): String = if (lang == AppLanguage.EN) labelEn else labelMs
+}
+
+@Composable
+private fun BulletinTabIcon(
+    tab: BulletinTab,
+    selected: Boolean,
+    contentDescription: String
+) {
+    val drawableRes = if (selected) tab.selectedDrawableRes else tab.unselectedDrawableRes
+    if (drawableRes != null) {
+        Icon(
+            painter = painterResource(id = drawableRes),
+            contentDescription = contentDescription,
+            modifier = Modifier.size(24.dp)
+        )
+    } else {
+        val vector = if (selected) tab.selectedIcon else tab.unselectedIcon
+        if (vector != null) {
+            Icon(
+                imageVector = vector,
+                contentDescription = contentDescription
+            )
+        }
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -394,6 +429,7 @@ private fun BuletinMainShell(
     var editingNews by remember { mutableStateOf<NewsArticle?>(null) }
     var showScheduleEditor by remember { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<ChurchSchedule?>(null) }
+    var scheduleFormatToCreate by remember { mutableStateOf(ScheduleFormatType.STANDARD) }
     var showPhotoEditor by remember { mutableStateOf(false) }
     var editingPhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
     var showInfoSectionEditor by remember { mutableStateOf(false) }
@@ -689,14 +725,16 @@ private fun BuletinMainShell(
                                                 }
                                             }
                                         ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            BulletinTabIcon(
+                                                tab = tab,
+                                                selected = selected,
                                                 contentDescription = label
                                             )
                                         }
                                     } else {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        BulletinTabIcon(
+                                            tab = tab,
+                                            selected = selected,
                                             contentDescription = label
                                         )
                                     }
@@ -749,6 +787,36 @@ private fun BuletinMainShell(
                                 modifier = Modifier.testTag("admin_fab_info")
                             )
                         }
+                    } else if (currentTab == BulletinTab.SCHEDULES) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    editingSchedule = null
+                                    scheduleFormatToCreate = ScheduleFormatType.IBADAH_AHAD_SIBTT
+                                    showScheduleEditor = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                icon = { Icon(Icons.AutoMirrored.Filled.EventNote, contentDescription = null) },
+                                text = { Text(tr("Tambah Ibadah Ahad", "Add Sunday Worship")) },
+                                modifier = Modifier.testTag("admin_fab_schedule_ibadah_ahad")
+                            )
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    editingSchedule = null
+                                    scheduleFormatToCreate = ScheduleFormatType.STANDARD
+                                    showScheduleEditor = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                text = { Text(tr("Tambah Jadual", "Add Schedule")) },
+                                modifier = Modifier.testTag("admin_fab_schedules")
+                            )
+                        }
                     } else {
                         val (fabLabel, onFabClick) = when (currentTab) {
                             BulletinTab.NEWS -> Pair(tr("Tulis Berita", "Write News")) {
@@ -757,6 +825,7 @@ private fun BuletinMainShell(
                             }
                             BulletinTab.SCHEDULES -> Pair(tr("Tambah Jadual", "Add Schedule")) {
                                 editingSchedule = null
+                                scheduleFormatToCreate = ScheduleFormatType.STANDARD
                                 showScheduleEditor = true
                             }
                             BulletinTab.INFO -> {
@@ -847,14 +916,16 @@ private fun BuletinMainShell(
                                                 }
                                             }
                                         ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            BulletinTabIcon(
+                                                tab = tab,
+                                                selected = selected,
                                                 contentDescription = label
                                             )
                                         }
                                     } else {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        BulletinTabIcon(
+                                            tab = tab,
+                                            selected = selected,
                                             contentDescription = label
                                         )
                                     }
@@ -941,6 +1012,15 @@ private fun BuletinMainShell(
                                 onToggleBookmark = { schedule ->
                                     viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
                                 },
+                                onCopySchedule = { schedule ->
+                                    clipboard.setText(AnnotatedString(formatScheduleForShareCopy(schedule)))
+                                    viewModel.showSnackbar(
+                                        AppLanguageManager.tr(
+                                            "Jadual disalin untuk dikongsi.",
+                                            "Schedule copied for sharing."
+                                        )
+                                    )
+                                },
                                 onTogglePinSchedule = viewModel::toggleSchedulePinned,
                                 onToggleFeaturedInNews = viewModel::toggleScheduleFeaturedInNews,
                                 onEditSchedule = { schedule ->
@@ -952,6 +1032,7 @@ private fun BuletinMainShell(
                                 },
                                 onAddSchedule = {
                                     editingSchedule = null
+                                    scheduleFormatToCreate = ScheduleFormatType.STANDARD
                                     showScheduleEditor = true
                                 }
                             )
@@ -1030,7 +1111,9 @@ private fun BuletinMainShell(
                                     onResetChecklistSection = viewModel::resetChecklistSection,
                                     onDeleteChecklistItem = { item ->
                                         viewModel.deleteChecklistItem(item.id)
-                                    }
+                                    },
+                                    onReorderSections = viewModel::reorderInfoSections,
+                                    onReorderEntries = viewModel::reorderInfoEntries
                                 )
                             }
                         }
@@ -1127,8 +1210,13 @@ private fun BuletinMainShell(
                                     onDeleteScheduleCategory = viewModel::deleteScheduleCategory,
                                     onSaveGalleryCategory = viewModel::saveGalleryCategory,
                                     onDeleteGalleryCategory = viewModel::deleteGalleryCategory,
-                                    onSaveMainTheme = { imageUrl, imageBase64 ->
-                                        viewModel.saveMainThemeConfig(imageUrl = imageUrl, imageBase64 = imageBase64)
+                                    onSaveMainTheme = { imageUrl, imageBase64, taglineMs, taglineEn ->
+                                        viewModel.saveMainThemeConfig(
+                                            imageUrl = imageUrl,
+                                            imageBase64 = imageBase64,
+                                            taglineMs = taglineMs,
+                                            taglineEn = taglineEn
+                                        )
                                     },
                                     onResetMainTheme = {
                                         viewModel.resetMainThemeConfig()
@@ -1337,6 +1425,7 @@ private fun BuletinMainShell(
     if (showScheduleEditor && currentUser != null) {
         AdminScheduleEditorDialog(
             initial = editingSchedule,
+            initialFormatType = scheduleFormatToCreate,
             categories = scheduleCategories,
             isBusy = isBusy,
             onDismiss = { showScheduleEditor = false },
