@@ -211,6 +211,7 @@ data class MainThemeConfig(
     val imageBase64: String? = null,
     val taglineMs: String? = null,
     val taglineEn: String? = null,
+    val christmasMode: Boolean = false,
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -221,7 +222,7 @@ data class MainThemeConfig(
         !taglineMs.isNullOrBlank() || !taglineEn.isNullOrBlank()
 
     fun hasCustomTheme(): Boolean =
-        hasCustomImage() || hasCustomTagline()
+        hasCustomImage() || hasCustomTagline() || christmasMode
 
     fun resolvedTagline(lang: AppLanguage = AppLanguageManager.current()): String {
         val primary = if (lang == AppLanguage.EN) taglineEn else taglineMs
@@ -781,6 +782,12 @@ data class ChurchMemberDetail(
     fun calculatedAge(): Int? = calculateAgeFromIsoDate(birthDate)
 }
 
+data class OwnMemberStatus(
+    val detail: ChurchMemberDetail? = null,
+    val isInMembersList: Boolean = false,
+    val isLoaded: Boolean = false
+)
+
 /**
  * Calculates age in completed years from an ISO date string ("YYYY-MM-DD").
  * Returns null if the string is invalid or in the future.
@@ -861,4 +868,60 @@ fun isoDateToEpochMillis(isoDate: String): Long? {
     }.timeInMillis
 }
 
+@Keep
+@IgnoreExtraProperties
+data class DiscussionPost(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val content: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val imageBase64: String? = null,
+    val fileName: String? = null,
+    val fileMimeType: String? = null,
+    val fileSizeBytes: Long? = null,
+    val fileBase64: String? = null,
+    val likesCount: Long = 0L,
+    val edited: Boolean = false,
+    val published: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
+@Keep
+@IgnoreExtraProperties
+data class DiscussionReply(
+    @DocumentId val id: String = "",
+    val discussionId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val text: String = "",
+    val imageBase64: String? = null,
+    val fileName: String? = null,
+    val fileMimeType: String? = null,
+    val fileSizeBytes: Long? = null,
+    val fileBase64: String? = null,
+    val parentReplyId: String? = null,
+    val replyToAuthorName: String? = null,
+    val likesCount: Long = 0L,
+    val edited: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DiscussionPostLike(
+    @DocumentId val id: String = "",
+    val discussionId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DiscussionReplyLike(
+    @DocumentId val id: String = "",
+    val discussionId: String = "",
+    val replyId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)

@@ -34,12 +34,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,10 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ui.components.OpenSourceLicensesDialog
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.CompactLanguageTogglePill
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.theme.LocalIsChristmasTheme
+import com.example.ui.theme.LocalIsDarkTheme
 
 @Composable
 fun AuthScreen(
@@ -76,6 +82,8 @@ fun AuthScreen(
     var isCheckingAutoSignIn by remember { mutableStateOf(false) }
     var hasAttemptedAutoSignIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showOpenSourceLicenses by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(isSplashVisible) {
         if (!isSplashVisible && !hasAttemptedAutoSignIn) {
@@ -118,16 +126,30 @@ fun AuthScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            val isChristmas = LocalIsChristmasTheme.current
+            val isDark = LocalIsDarkTheme.current
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xAA0E4139),
-                                Color(0x660E4139),
-                                MaterialTheme.colorScheme.background
-                            )
+                            colors = when {
+                                isChristmas && isDark -> listOf(
+                                    Color(0xAA6A0F14),
+                                    Color(0x669E1B1B),
+                                    MaterialTheme.colorScheme.background
+                                )
+                                isChristmas -> listOf(
+                                    Color(0xAA437C65),
+                                    Color(0x66C44924),
+                                    MaterialTheme.colorScheme.background
+                                )
+                                else -> listOf(
+                                    Color(0xAA0E4139),
+                                    Color(0x660E4139),
+                                    MaterialTheme.colorScheme.background
+                                )
+                            }
                         )
                     )
             )
@@ -394,8 +416,52 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+            ) {
+                TextButton(
+                    onClick = { showPrivacyPolicy = true },
+                    modifier = Modifier.testTag("auth_privacy_policy_button")
+                ) {
+                    Text(
+                        text = tr("Dasar Privasi", "Privacy Policy"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "•",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
+                TextButton(
+                    onClick = { showOpenSourceLicenses = true },
+                    modifier = Modifier.testTag("auth_open_source_licenses_button")
+                ) {
+                    Text(
+                        text = tr("Lesen Sumber Terbuka", "Open Source Licenses"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showPrivacyPolicy) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicy = false })
+    }
+
+    if (showOpenSourceLicenses) {
+        OpenSourceLicensesDialog(onDismiss = { showOpenSourceLicenses = false })
     }
 }
 

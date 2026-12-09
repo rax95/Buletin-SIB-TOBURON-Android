@@ -88,7 +88,8 @@ fun AdminQuickRegistrationQrTile(
     config: MemberRegistrationConfig?,
     onEnsureConfig: () -> Unit,
     tileSize: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showCardChrome: Boolean = true
 ) {
     var requestedAutoInit by remember { mutableStateOf(false) }
     var showEnlargedQr by remember { mutableStateOf(false) }
@@ -119,20 +120,81 @@ fun AdminQuickRegistrationQrTile(
         }
     }
 
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = modifier
-            .size(tileSize)
-            .testTag("admin_member_reg_quick_qr_card")
-    ) {
+    val qrTileInner: @Composable () -> Unit = {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color.White,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isEnabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                }
+            ),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+            ) {
+                val bmp = qrBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = tr(
+                            "Kod QR pendaftaran ahli - ketik untuk besarkan",
+                            "Member registration QR code - tap to enlarge"
+                        ),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(if (isEnabled) 1f else 0.4f)
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCardChrome) {
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = modifier
+                .size(tileSize)
+                .testTag("admin_member_reg_quick_qr_card")
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        if (qrBitmap != null) {
+                            showEnlargedQr = true
+                        } else {
+                            onEnsureConfig()
+                        }
+                    }
+                    .padding(8.dp)
+            ) {
+                qrTileInner()
+            }
+        }
+    } else {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = modifier
+                .size(tileSize)
                 .clickable {
                     if (qrBitmap != null) {
                         showEnlargedQr = true
@@ -140,48 +202,9 @@ fun AdminQuickRegistrationQrTile(
                         onEnsureConfig()
                     }
                 }
-                .padding(8.dp)
+                .testTag("admin_member_reg_quick_qr_card")
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.White,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isEnabled) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                ),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(5.dp)
-                ) {
-                    val bmp = qrBitmap
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = tr(
-                                "Kod QR pendaftaran ahli - ketik untuk besarkan",
-                                "Member registration QR code - tap to enlarge"
-                            ),
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (isEnabled) 1f else 0.4f)
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-            }
+            qrTileInner()
         }
     }
 

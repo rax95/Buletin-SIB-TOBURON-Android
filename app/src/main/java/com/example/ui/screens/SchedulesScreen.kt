@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +31,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -56,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,8 +68,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -78,7 +79,6 @@ import com.example.data.DynamicCategoryItem
 import com.example.data.UiState
 import com.example.data.resolveScheduleCategoryLabel
 import com.example.ui.components.CategoryFilterRow
-import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.IbadahAhadSibttDisplayData
@@ -91,8 +91,6 @@ import com.example.ui.components.parseIbadahAhadSibttDescription
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.HarvestGold
-import com.example.ui.theme.SanctuaryPine
-import com.example.ui.theme.SanctuaryPineDeep
 import com.google.firebase.Timestamp
 import kotlin.math.abs
 
@@ -100,7 +98,6 @@ import kotlin.math.abs
 fun SchedulesScreen(
     schedulesState: UiState<List<ChurchSchedule>>,
     categories: List<DynamicCategoryItem>,
-    searchQuery: String,
     selectedCategory: String?,
     bookmarkedIds: Set<String>,
     isAdmin: Boolean,
@@ -108,7 +105,6 @@ fun SchedulesScreen(
     isExpandedScreen: Boolean,
     focusedScheduleId: String?,
     onConsumeFocusedSchedule: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
     onCopySchedule: (ChurchSchedule) -> Unit = {},
@@ -130,18 +126,11 @@ fun SchedulesScreen(
         }
     }
 
-    val filteredSchedules = remember(allSchedules, searchQuery, selectedCategory) {
+    val filteredSchedules = remember(allSchedules, selectedCategory) {
         allSchedules
             .filter { item ->
-                val matchesCat = selectedCategory == null ||
+                selectedCategory == null ||
                     item.category.equals(selectedCategory, ignoreCase = true)
-                val q = searchQuery.trim()
-                val matchesQuery = q.isEmpty() ||
-                    item.title.contains(q, ignoreCase = true) ||
-                    item.location.contains(q, ignoreCase = true) ||
-                    item.dateLabel.contains(q, ignoreCase = true) ||
-                    item.speaker.contains(q, ignoreCase = true)
-                matchesCat && matchesQuery
             }
             .sortedWith(
                 compareByDescending<ChurchSchedule> { it.pinned }
@@ -185,12 +174,10 @@ fun SchedulesScreen(
                 schedulesState = schedulesState,
                 categories = categories,
                 filteredSchedules = filteredSchedules,
-                searchQuery = searchQuery,
                 selectedCategory = selectedCategory,
                 selectedScheduleId = activeSchedule?.id,
                 bookmarkedIds = bookmarkedIds,
                 isAdmin = isAdmin,
-                onSearchQueryChange = onSearchQueryChange,
                 onSelectCategory = onSelectCategory,
                 onScheduleClick = { selectedScheduleId = it.id },
                 onToggleBookmark = onToggleBookmark,
@@ -245,12 +232,10 @@ fun SchedulesScreen(
             schedulesState = schedulesState,
             categories = categories,
             filteredSchedules = filteredSchedules,
-            searchQuery = searchQuery,
             selectedCategory = selectedCategory,
             selectedScheduleId = null,
             bookmarkedIds = bookmarkedIds,
             isAdmin = isAdmin,
-            onSearchQueryChange = onSearchQueryChange,
             onSelectCategory = onSelectCategory,
             onScheduleClick = { selectedScheduleId = it.id },
             onToggleBookmark = onToggleBookmark,
@@ -267,12 +252,10 @@ private fun ScheduleListPane(
     schedulesState: UiState<List<ChurchSchedule>>,
     categories: List<DynamicCategoryItem>,
     filteredSchedules: List<ChurchSchedule>,
-    searchQuery: String,
     selectedCategory: String?,
     selectedScheduleId: String?,
     bookmarkedIds: Set<String>,
     isAdmin: Boolean,
-    onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onScheduleClick: (ChurchSchedule) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
@@ -281,27 +264,17 @@ private fun ScheduleListPane(
     onAddSchedule: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = if (isAdmin) 160.dp else 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        contentAlignment = Alignment.TopCenter,
         modifier = modifier
     ) {
-        item(key = "schedule_header") {
-            ScheduleSpotlightBanner(
-                totalCount = (schedulesState as? UiState.Success)?.data?.size ?: 0,
-                highlightSchedule = filteredSchedules.firstOrNull()
-            )
-        }
-
-        item(key = "schedule_search") {
-            EditorialSearchBar(
-                query = searchQuery,
-                onQueryChange = onSearchQueryChange,
-                placeholder = tr("Cari ibadah, lokasi, atau pelayan...", "Search service, location, or speaker..."),
-                testTagName = "schedule_search_input",
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
+        LazyColumn(
+            contentPadding = PaddingValues(top = 12.dp, bottom = if (isAdmin) 104.dp else 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+        ) {
 
         item(key = "schedule_chips") {
             val lang = LocalAppLanguage.current
@@ -354,8 +327,8 @@ private fun ScheduleListPane(
                                 )
                             } else {
                                 tr(
-                                    "Cuba ubah penapis kategori atau kata carian.",
-                                    "Try changing the category filter or search keywords."
+                                    "Cuba ubah penapis kategori.",
+                                    "Try changing the category filter."
                                 )
                             },
                             isAdmin = isAdmin && schedulesState.data.isEmpty(),
@@ -382,77 +355,6 @@ private fun ScheduleListPane(
             }
         }
     }
-}
-
-@Composable
-private fun ScheduleSpotlightBanner(
-    totalCount: Int,
-    highlightSchedule: ChurchSchedule?
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(SanctuaryPineDeep, SanctuaryPine)
-                )
-            )
-            .padding(20.dp)
-    ) {
-        SelectionContainer {
-            Column {
-                Text(
-                    text = tr("$totalCount Agenda Aktif", "$totalCount Active Events"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.86f)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = tr("Jadual Kegiatan Gereja", "Church Activity Schedule"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                if (highlightSchedule != null) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = Color.White.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = "${tr("AGENDA UTAMA", "FEATURED EVENT")} • ${highlightSchedule.dateLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFFD8A8)
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = formatScheduleTitleDisplay(highlightSchedule.title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
-                            )
-                            LinkifiedText(
-                                text = "${formatScheduleTimeDisplay(highlightSchedule.timeLabel)} • ${highlightSchedule.location}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f),
-                                linkColor = Color(0xFFFFD8A8)
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = tr(
-                            "Ibadah Raya, Persekutuan Doa, Pemuda, dan Pelayanan SIB Toburon disegerakkan secara automatik.",
-                            "Sunday Worship, Prayer Fellowship, Youth, and SIB Toburon Ministries synced automatically."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.86f)
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -471,7 +373,7 @@ private fun ScheduleTimelineCard(
     modifier: Modifier = Modifier
 ) {
     val accentPalette = listOf(
-        SanctuaryPine,
+        MaterialTheme.colorScheme.primary,
         HarvestGold,
         MaterialTheme.colorScheme.tertiary,
         Color(0xFF2B7A9E),
@@ -479,7 +381,7 @@ private fun ScheduleTimelineCard(
         MaterialTheme.colorScheme.secondary
     )
     val accentColor = when (schedule.category.uppercase()) {
-        "IBADAH" -> SanctuaryPine
+        "IBADAH" -> MaterialTheme.colorScheme.primary
         "DOA" -> HarvestGold
         "PEMUDA" -> MaterialTheme.colorScheme.tertiary
         "SEKOLAH_MINGGU" -> Color(0xFF2B7A9E)
@@ -523,11 +425,11 @@ private fun ScheduleTimelineCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(14.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FlowRow(
@@ -630,7 +532,10 @@ private fun ScheduleTimelineCard(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
                         if (isAdmin) {
                             IconButton(
                                 onClick = onTogglePin,
@@ -645,21 +550,10 @@ private fun ScheduleTimelineCard(
                                     } else {
                                         tr("Sematkan jadual di atas", "Pin schedule to top")
                                     },
-                                    tint = if (schedule.pinned) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (schedule.pinned) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
-                        IconButton(
-                            onClick = onCopy,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("copy_schedule_button_${schedule.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = tr("Salin jadual untuk dikongsi", "Copy schedule for sharing"),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
                         }
                         IconButton(
                             onClick = onToggleBookmark,
@@ -668,7 +562,8 @@ private fun ScheduleTimelineCard(
                             Icon(
                                 imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                 contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
-                                tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -712,6 +607,58 @@ private fun ScheduleTimelineCard(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = tr("Lihat butiran", "View details"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onCopy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .testTag("copy_schedule_button_${schedule.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = tr("Salin jadual untuk dikongsi", "Copy schedule for sharing"),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = tr("Salin", "Copy"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
@@ -719,7 +666,10 @@ private fun ScheduleTimelineCard(
 
 @Composable
 private fun ScheduleMetaLine(icon: ImageVector, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
@@ -732,7 +682,8 @@ private fun ScheduleMetaLine(icon: ImageVector, text: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }

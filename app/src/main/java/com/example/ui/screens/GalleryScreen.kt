@@ -48,8 +48,6 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,7 +71,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,6 +97,7 @@ import com.example.ui.components.GalleryCommentComposerBar
 import com.example.ui.components.GalleryCommentsSection
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.theme.EspressoInk
 import kotlinx.coroutines.launch
 
 private data class PhotoSlide(
@@ -196,9 +195,14 @@ fun GalleryScreen(
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = if (isAdmin) 104.dp else 28.dp
+            ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item(span = { GridItemSpan(columnCount) }, key = "gallery_header") {
@@ -231,7 +235,7 @@ fun GalleryScreen(
                         labelProvider = { it.localizedLabel(lang) },
                         keyProvider = { it.resolvedCode() },
                         onSelect = { item -> onSelectCategory(item?.resolvedCode()) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 0.dp)
                     )
                 }
             }
@@ -307,16 +311,20 @@ private fun GalleryGridCard(
 ) {
     val totalCount = photo.totalImageCount()
 
-    Card(
-        shape = MaterialTheme.shapes.medium,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(0.86f)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("gallery_card_${photo.id}")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.42f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        ) {
             BulletinCoverImage(
                 coverPreset = photo.resolvedCoverPreset(),
                 imageUrl = photo.imageUrl,
@@ -324,129 +332,112 @@ private fun GalleryGridCard(
                 contentDescription = photo.title,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.28f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.80f)
-                            )
-                        )
-                    )
-            )
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.White.copy(alpha = 0.88f),
+                shadowElevation = 1.dp,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.BottomStart)
                     .padding(8.dp)
             ) {
+                Text(
+                    text = resolveGalleryCategoryLabel(photo.category, categories, LocalAppLanguage.current),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = EspressoInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+
+            if (totalCount > 1) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.50f)
+                    color = Color.White.copy(alpha = 0.88f),
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .testTag("gallery_multi_badge_${photo.id}")
                 ) {
-                    Text(
-                        text = resolveGalleryCategoryLabel(photo.category, categories, LocalAppLanguage.current),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-
-                if (totalCount > 1) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xCC1B4332),
-                        modifier = Modifier.testTag("gallery_multi_badge_${photo.id}")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PhotoLibrary,
-                                contentDescription = null,
-                                tint = Color(0xFFF2B86B),
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = tr("$totalCount Foto", "$totalCount Photos"),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.PhotoLibrary,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = totalCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EspressoInk
+                        )
                     }
                 }
             }
+        }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-            ) {
-                IconButton(
-                    onClick = onToggleLike,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = tr("Sukai foto", "Like photo"),
-                        tint = if (isLiked) Color(0xFFFF6B6B) else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, start = 2.dp, end = 0.dp, bottom = 2.dp)
+        ) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(10.dp)
+                    .weight(1f)
+                    .padding(end = 4.dp)
             ) {
                 Text(
                     text = photo.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    maxLines = 2,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = photo.eventDate,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onToggleLike)
+                    .minimumInteractiveComponentSize()
+                    .padding(horizontal = 6.dp)
+                    .testTag("gallery_like_button_${photo.id}")
+            ) {
                 Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = photo.eventDate,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = tr("Sukai foto", "Like photo"),
+                        tint = if (isLiked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(16.dp)
                     )
-                    if (photo.likesCount > 0L) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Favorite,
-                                contentDescription = null,
-                                tint = Color(0xFFFF8787),
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = photo.likesCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White
-                            )
-                        }
-                    }
+                    Text(
+                        text = photo.likesCount.toString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isLiked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -888,7 +879,10 @@ private fun InteractivePhotoDetailPane(
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
@@ -898,6 +892,8 @@ private fun InteractivePhotoDetailPane(
                                             text = resolveGalleryCategoryLabel(photo.category, categories, LocalAppLanguage.current),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFFF2B86B),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }

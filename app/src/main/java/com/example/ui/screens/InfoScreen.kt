@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -47,14 +48,18 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -105,8 +110,6 @@ import com.example.ui.components.rememberReorderableListState
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
-import com.example.ui.theme.HarvestGold
-import com.example.ui.theme.SanctuaryPine
 
 private enum class InfoSubView {
     SECTIONS,
@@ -137,6 +140,7 @@ fun InfoScreen(
     onDeleteChecklistItem: (InfoChecklistItem) -> Unit,
     onReorderSections: (orderedCodes: List<String>) -> Unit = {},
     onReorderEntries: (sectionId: String, orderedEntryIds: List<String>) -> Unit = { _, _ -> },
+    onImportEntries: (sectionId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appLang = LocalAppLanguage.current
@@ -308,7 +312,8 @@ fun InfoScreen(
                             onRequestDeleteEntry = { pendingDeleteEntry = it },
                             onReorderEntries = { orderedIds ->
                                 onReorderEntries(section.resolvedCode(), orderedIds)
-                            }
+                            },
+                            onImportEntries = { onImportEntries(section.resolvedCode()) }
                         )
                     }
                 }
@@ -453,26 +458,31 @@ private fun InfoSectionListView(
         }
     )
 
-    LazyColumn(
-        state = reorderState.lazyListState,
-        userScrollEnabled = reorderState.draggingKey == null,
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 14.dp,
-            bottom = if (isAdmin) 160.dp else 28.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("info_sections_list")
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = Modifier.fillMaxSize()
     ) {
+        LazyColumn(
+            state = reorderState.lazyListState,
+            userScrollEnabled = reorderState.draggingKey == null,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = if (isAdmin) 104.dp else 28.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+                .testTag("info_sections_list")
+        ) {
         item(key = "info_header") {
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp)
+                    .padding(bottom = 10.dp)
             ) {
                 Text(
                     text = tr("Info & Sumber Gereja", "Church Info & Resources"),
@@ -483,7 +493,7 @@ private fun InfoSectionListView(
                 if (canReorder) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.testTag("info_sections_reorder_hint")
                     ) {
                         Icon(
@@ -542,11 +552,10 @@ private fun InfoSectionListView(
                     section.titleEn.contains("lyric", ignoreCase = true)
                 )
 
-            val accentColor = when {
-                isChecklist -> MaterialTheme.colorScheme.tertiary
-                isLyrics -> SanctuaryPine
-                index % 2 == 1 -> HarvestGold
-                else -> MaterialTheme.colorScheme.primary
+            val accentColor = if (isChecklist) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
             }
             val icon: ImageVector = when {
                 isChecklist -> Icons.Filled.Checklist
@@ -597,6 +606,7 @@ private fun InfoSectionListView(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -621,207 +631,239 @@ private fun RectangularInfoRowCard(
     onDelete: () -> Unit
 ) {
     val code = section.resolvedCode()
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = if (isDragging) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp),
         color = if (isDragging) {
             MaterialTheme.colorScheme.surfaceContainerLow
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
+            Color.Transparent
         },
-        tonalElevation = if (isDragging) 6.dp else 1.dp,
-        shadowElevation = if (isDragging) 12.dp else 1.dp,
-        border = BorderStroke(
-            width = if (isDragging) 2.dp else 1.dp,
-            color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
+        shadowElevation = if (isDragging) 8.dp else 0.dp,
         modifier = cardModifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("info_section_card_$code")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-        ) {
-            if (showDragHint) {
-                Icon(
-                    imageVector = Icons.Filled.DragIndicator,
-                    contentDescription = tr(
-                        "Tekan lama dan seret untuk susun semula",
-                        "Long-press and drag to reorder"
-                    ),
-                    tint = if (isDragging) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    },
-                    modifier = Modifier
-                        .size(20.dp)
-                        .testTag("drag_handle_info_section_$code")
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .width(5.dp)
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(accentColor)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = accentColor.copy(alpha = 0.14f),
-                modifier = Modifier.size(48.dp)
+                    .fillMaxWidth()
+                    .padding(start = 0.dp, end = 0.dp, top = 14.dp, bottom = 14.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                if (showDragHint) {
                     Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(24.dp)
+                        imageVector = Icons.Filled.DragIndicator,
+                        contentDescription = tr(
+                            "Tekan lama dan seret untuk susun semula",
+                            "Long-press and drag to reorder"
+                        ),
+                        tint = if (isDragging) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier
+                            .size(20.dp)
+                            .testTag("drag_handle_info_section_$code")
                     )
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor,
+                    modifier = Modifier.size(52.dp)
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (isChecklist) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = accentColor.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = tr("Checklist", "Checklist"),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accentColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = if (isChecklist) "$checkedCount/$entryCount" else "$entryCount",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
-                if (isChecklist && previewItems.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        previewItems.forEach { item ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isChecklist) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accentColor.copy(alpha = 0.14f)
                             ) {
-                                Icon(
-                                    imageVector = if (item.checked) {
-                                        Icons.Filled.CheckBox
-                                    } else {
-                                        Icons.Filled.CheckBoxOutlineBlank
-                                    },
-                                    contentDescription = null,
-                                    tint = if (item.checked) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    } else {
-                                        accentColor
-                                    },
-                                    modifier = Modifier.size(14.dp)
-                                )
                                 Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
-                                    color = if (item.checked) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = tr("Checklist", "Checklist"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
-                        if (entryCount > previewItems.size) {
-                            val remaining = entryCount - previewItems.size
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        ) {
                             Text(
-                                text = tr("+$remaining item lagi", "+$remaining more"),
+                                text = if (isChecklist) "$checkedCount/$entryCount" else "$entryCount",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
+                        }
+                    }
+                    if (isChecklist && previewItems.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            previewItems.forEach { item ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (item.checked) {
+                                            Icons.Filled.CheckBox
+                                        } else {
+                                            Icons.Filled.CheckBoxOutlineBlank
+                                        },
+                                        contentDescription = null,
+                                        tint = if (item.checked) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        } else {
+                                            accentColor
+                                        },
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
+                                        color = if (item.checked) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (entryCount > previewItems.size) {
+                                val remaining = entryCount - previewItems.size
+                                Text(
+                                    text = tr("+$remaining item lagi", "+$remaining more"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = description.ifBlank {
+                                if (isChecklist) {
+                                    tr("Ketik untuk membuka senarai semak", "Tap to open checklist")
+                                } else {
+                                    tr("Ketik untuk membuka senarai kandungan", "Tap to open list content")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isAdmin) {
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("overflow_info_section_$code")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = tr("Tindakan lain untuk $title", "More actions for $title"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            shape = MaterialTheme.shapes.medium,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(tr("Edit", "Edit")) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onEdit()
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("edit_info_section_$code")
+                            )
+                            if (canDelete) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Padam", "Delete"),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onDelete()
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("delete_info_section_$code")
+                                )
+                            }
                         }
                     }
                 } else {
-                    Text(
-                        text = description.ifBlank {
-                            if (isChecklist) {
-                                tr("Ketik untuk membuka senarai semak", "Tap to open checklist")
-                            } else {
-                                tr("Ketik untuk membuka senarai kandungan", "Tap to open list content")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-
-            if (isAdmin) {
-                IconButton(
-                    onClick = onEdit,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("edit_info_section_$code")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = tr("Edit $title", "Edit $title"),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                if (canDelete) {
-                    IconButton(
-                        onClick = onDelete,
-                        enabled = !isBusy,
-                        modifier = Modifier.testTag("delete_info_section_$code")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = tr("Padam $title", "Delete $title"),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+            if (!isDragging) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 )
             }
         }
@@ -1211,7 +1253,7 @@ private fun KeepChecklistItemRow(
                     } else {
                         tr("Belum selesai", "Not yet completed")
                     },
-                    tint = if (item.checked) SanctuaryPine else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (item.checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1292,7 +1334,8 @@ private fun InfoSectionEntriesView(
     onEditEntry: (InfoEntry) -> Unit,
     onTogglePinEntry: (InfoEntry) -> Unit,
     onRequestDeleteEntry: (InfoEntry) -> Unit,
-    onReorderEntries: (orderedEntryIds: List<String>) -> Unit
+    onReorderEntries: (orderedEntryIds: List<String>) -> Unit,
+    onImportEntries: () -> Unit = {}
 ) {
     val appLang = LocalAppLanguage.current
     val sectionTitle = section.localizedTitle(appLang)
@@ -1340,6 +1383,19 @@ private fun InfoSectionEntriesView(
                     )
                 }
                 if (isAdmin) {
+                    IconButton(
+                        onClick = onImportEntries,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("info_import_entries_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.UploadFile,
+                            contentDescription = tr("Import daripada fail .txt atau .docx", "Import from .txt or .docx file"),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     FilledTonalButton(
                         onClick = onAddEntry,
                         enabled = !isBusy,
@@ -1432,9 +1488,9 @@ private fun InfoSectionEntriesView(
                             start = 16.dp,
                             end = 16.dp,
                             top = 2.dp,
-                            bottom = if (isAdmin) 96.dp else 24.dp
+                            bottom = if (isAdmin) 112.dp else 24.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("info_entries_list")
@@ -1528,148 +1584,190 @@ private fun InfoEntryTitleRowCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (isDragging) {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
+        shape = if (isDragging) RoundedCornerShape(12.dp) else RoundedCornerShape(0.dp),
+        color = when {
+            isDragging -> MaterialTheme.colorScheme.surfaceContainerLow
+            entry.pinned -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f)
+            else -> Color.Transparent
         },
-        border = BorderStroke(
-            width = when {
-                isDragging -> 2.dp
-                entry.pinned -> 1.5.dp
-                else -> 1.dp
-            },
-            color = when {
-                isDragging -> MaterialTheme.colorScheme.primary
-                entry.pinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        shadowElevation = if (isDragging) 10.dp else 1.dp,
+        shadowElevation = if (isDragging) 8.dp else 0.dp,
         modifier = cardModifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("info_entry_card_${entry.id}")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
-            if (showDragHint) {
-                Icon(
-                    imageVector = Icons.Filled.DragIndicator,
-                    contentDescription = tr(
-                        "Tekan lama dan seret untuk susun semula",
-                        "Long-press and drag to reorder"
-                    ),
-                    tint = if (isDragging) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    },
-                    modifier = Modifier
-                        .size(18.dp)
-                        .testTag("drag_handle_info_entry_${entry.id}")
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                modifier = Modifier.size(40.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 0.dp, end = 0.dp, top = 12.dp, bottom = 12.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                if (showDragHint) {
                     Icon(
-                        imageVector = if (isLyrics) Icons.Filled.LibraryMusic else Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.Filled.DragIndicator,
+                        contentDescription = tr(
+                            "Tekan lama dan seret untuk susun semula",
+                            "Long-press and drag to reorder"
+                        ),
+                        tint = if (isDragging) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier
+                            .size(18.dp)
+                            .testTag("drag_handle_info_entry_${entry.id}")
                     )
+                    Spacer(modifier = Modifier.width(10.dp))
                 }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(42.dp)
                 ) {
-                    if (entry.pinned) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.PushPin,
-                            contentDescription = tr("Disematkan", "Pinned"),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
+                            imageVector = if (isLyrics) Icons.Filled.LibraryMusic else Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
-                val secondaryText = entry.subtitle?.takeIf { it.isNotBlank() }
-                    ?: entry.content.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-                if (!secondaryText.isNullOrBlank()) {
-                    Text(
-                        text = secondaryText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (entry.pinned) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = tr("Disematkan", "Pinned"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    val secondaryText = entry.subtitle?.takeIf { it.isNotBlank() }
+                        ?: entry.content.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                    if (!secondaryText.isNullOrBlank()) {
+                        Text(
+                            text = secondaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isAdmin) {
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("overflow_info_entry_${entry.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = tr("Tindakan lain", "More actions"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            shape = MaterialTheme.shapes.medium,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (entry.pinned) tr("Nyahsemat", "Unpin") else tr("Semat", "Pin")
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (entry.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onTogglePin()
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("pin_info_entry_${entry.id}")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(tr("Edit", "Edit")) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onEdit()
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("edit_info_entry_${entry.id}")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Padam", "Delete"),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onDelete()
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("delete_info_entry_${entry.id}")
+                            )
+                        }
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-
-            if (isAdmin) {
-                IconButton(
-                    onClick = onTogglePin,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("pin_info_entry_${entry.id}")
-                ) {
-                    Icon(
-                        imageVector = if (entry.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        contentDescription = tr("Semat / Nyahsemat", "Pin / Unpin"),
-                        tint = if (entry.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onEdit,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("edit_info_entry_${entry.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = tr("Edit", "Edit"),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                IconButton(
-                    onClick = onDelete,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("delete_info_entry_${entry.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = tr("Padam", "Delete"),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+            if (!isDragging) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 )
             }
         }
@@ -1810,13 +1908,18 @@ private fun InfoEntryDetailView(
             }
         }
 
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize()
         ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+            ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -1897,6 +2000,7 @@ private fun InfoEntryDetailView(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+        }
         }
     }
 }

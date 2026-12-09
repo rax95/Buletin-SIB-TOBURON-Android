@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,12 +64,78 @@ import com.example.ui.i18n.tr
 fun AppVersionFooterCard(
     versionConfig: AppVersionConfig?,
     onOpenUpdateNotice: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val currentName = BuildConfig.VERSION_NAME
     val currentCode = BuildConfig.VERSION_CODE
     val availableUpdate = versionConfig?.takeIf { it.isUpdateAvailable(currentCode) }
     val hasUpdate = availableUpdate != null
+
+    if (compact) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (hasUpdate) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (hasUpdate) {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                }
+            ),
+            shadowElevation = 1.dp,
+            modifier = modifier
+                .heightIn(min = 52.dp)
+                .then(
+                    if (hasUpdate) {
+                        Modifier.clickable(onClick = onOpenUpdateNotice)
+                    } else {
+                        Modifier
+                    }
+                )
+                .testTag("app_version_footer_card")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = if (hasUpdate) Icons.Filled.SystemUpdate else Icons.Filled.Info,
+                    contentDescription = null,
+                    tint = if (hasUpdate) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("Versi Aplikasi", "App Version"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (availableUpdate != null) {
+                            tr("v$currentName → v${availableUpdate.latestVersionName}", "v$currentName → v${availableUpdate.latestVersionName}")
+                        } else {
+                            tr("v$currentName - Terkini", "v$currentName - Up to date")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (hasUpdate) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        return
+    }
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -453,7 +520,7 @@ fun AdminAppVersionDialog(
                         value = versionName,
                         onValueChange = { versionName = it.take(32); validationError = null },
                         label = { Text(tr("Nama Versi *", "Version Name *")) },
-                        placeholder = { Text("1.3.0") },
+                        placeholder = { Text(BuildConfig.VERSION_NAME) },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1.2f)

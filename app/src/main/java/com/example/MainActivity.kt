@@ -3,14 +3,18 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +33,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
@@ -36,17 +42,24 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -75,6 +88,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -84,15 +98,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.configureAppCheck
 import com.example.data.BulletinRepository
 import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchSchedule
@@ -102,6 +120,7 @@ import com.example.data.InfoEntry
 import com.example.data.InfoSection
 import com.example.data.MemberExportFormat
 import com.example.data.MemberExportUtils
+import com.example.data.MemberOnboardingPrefs
 import com.example.data.NewsArticle
 import com.example.data.UiState
 import com.example.notifications.BulletinNotificationManager
@@ -111,6 +130,7 @@ import com.example.ui.components.AdminAppVersionDialog
 import com.example.ui.components.AdminChecklistItemEditorDialog
 import com.example.ui.components.AdminInfoEntryEditorDialog
 import com.example.ui.components.AdminInfoSectionEditorDialog
+import com.example.ui.components.AdminLyricsFileImportDialog
 import com.example.ui.components.AdminMemberAddDialog
 import com.example.ui.components.AdminMemberEditorDialog
 import com.example.ui.components.AdminMemberExportDialog
@@ -118,16 +138,21 @@ import com.example.ui.components.AdminNewsEditorDialog
 import com.example.ui.components.AdminPhotoEditorDialog
 import com.example.ui.components.AdminScheduleEditorDialog
 import com.example.ui.components.AppUpdateAvailableDialog
+import com.example.ui.components.GeminiAssistantOverlay
 import com.example.ui.components.KeepChecklistComposerScreen
 import com.example.ui.components.MemberQrScannerDialog
+import com.example.ui.components.OwnMemberFullDetailsOverlay
 import com.example.ui.components.PushNotificationOptInDialog
 import com.example.ui.components.ScheduleFormatType
+import com.example.ui.components.SibMemberOnboardingPromptDialog
+import com.example.ui.components.SnowfallOverlay
 import com.example.ui.components.formatScheduleForShareCopy
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.screens.AdminScreen
+import com.example.ui.screens.DiscussionsScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.InfoScreen
 import com.example.ui.screens.NewsScreen
@@ -136,12 +161,16 @@ import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.BuletinSibTheme
 import com.example.viewmodel.BulletinViewModel
+import com.example.viewmodel.GeminiAssistantViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class BulletinTab(
     val route: String,
@@ -162,6 +191,7 @@ private enum class BulletinTab(
         unselectedDrawableRes = R.drawable.ic_tab_cross_outlined
     ),
     GALLERY("gallery", "Galeri", "Gallery", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
+    DISCUSSIONS("discussions", "Perbincangan", "Discussions", Icons.Filled.Forum, Icons.Outlined.Forum),
     ADMIN("admin", "Admin", "Admin", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings),
     ACCOUNT("account", "Akaun", "Account", Icons.Filled.Person, Icons.Outlined.Person);
 
@@ -192,27 +222,64 @@ private fun BulletinTabIcon(
     }
 }
 
+private const val THEME_PREFS_NAME = "bulletin_theme_prefs"
+private const val KEY_CHRISTMAS_MODE = "christmas_mode"
+private const val KEY_SERVER_CHRISTMAS_MODE = "server_christmas_mode"
+
 class MainActivity : ComponentActivity() {
     private var pendingNotificationDeepLink by mutableStateOf<Pair<String, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        configureAppCheck(this, intent)
+        val prefs = getSharedPreferences(THEME_PREFS_NAME, MODE_PRIVATE)
+        val initialChristmasMode = prefs.getBoolean(KEY_CHRISTMAS_MODE, false)
+        applyEdgeToEdgeTheme()
+
         AppLanguageManager.init(this)
-        BulletinNotificationManager.ensureNotificationChannel(this)
-        if (BulletinNotificationManager.isMasterPushEnabled(this)) {
-            BulletinNotificationManager.scheduleBackgroundSync(this)
-        }
         pendingNotificationDeepLink = extractNotificationDeepLink(intent)
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            BulletinNotificationManager.syncBackgroundAndPublicTopicsOnLaunch(
+                context = appCtx,
+                userId = Firebase.auth.currentUser?.uid
+            )
+        }
 
         setContent {
             val currentLanguage by AppLanguageManager.language.collectAsStateWithLifecycle()
+            var isChristmasTheme by remember { mutableStateOf(initialChristmasMode) }
+
             CompositionLocalProvider(LocalAppLanguage provides currentLanguage) {
-                BuletinSibTheme {
-                    AppContent(
-                        pendingDeepLink = pendingNotificationDeepLink,
-                        onConsumeDeepLink = { pendingNotificationDeepLink = null }
-                    )
+                BuletinSibTheme(
+                    darkTheme = isSystemInDarkTheme(),
+                    christmasMode = isChristmasTheme
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AppContent(
+                            pendingDeepLink = pendingNotificationDeepLink,
+                            onConsumeDeepLink = { pendingNotificationDeepLink = null },
+                            onChristmasThemeChange = { serverEnabled ->
+                                val hasLastServer = prefs.contains(KEY_SERVER_CHRISTMAS_MODE)
+                                val lastServer = prefs.getBoolean(KEY_SERVER_CHRISTMAS_MODE, false)
+                                if (!hasLastServer || lastServer != serverEnabled) {
+                                    prefs.edit()
+                                        .putBoolean(KEY_SERVER_CHRISTMAS_MODE, serverEnabled)
+                                        .putBoolean(KEY_CHRISTMAS_MODE, serverEnabled)
+                                        .apply()
+                                    isChristmasTheme = serverEnabled
+                                }
+                            },
+                            onUserToggleChristmasTheme = { enabled ->
+                                isChristmasTheme = enabled
+                                prefs.edit().putBoolean(KEY_CHRISTMAS_MODE, enabled).apply()
+                            }
+                        )
+                        SnowfallOverlay(
+                            enabled = isChristmasTheme,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
@@ -221,9 +288,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
         extractNotificationDeepLink(intent)?.let { deepLink ->
             pendingNotificationDeepLink = deepLink
         }
+    }
+
+    private fun applyEdgeToEdgeTheme() {
+        val barStyle = SystemBarStyle.auto(
+            android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.TRANSPARENT
+        )
+        enableEdgeToEdge(
+            statusBarStyle = barStyle,
+            navigationBarStyle = barStyle
+        )
     }
 
     private fun extractNotificationDeepLink(intent: Intent?): Pair<String, String>? {
@@ -243,7 +324,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppContent(
     pendingDeepLink: Pair<String, String>? = null,
-    onConsumeDeepLink: () -> Unit = {}
+    onConsumeDeepLink: () -> Unit = {},
+    onChristmasThemeChange: (Boolean) -> Unit = {},
+    onUserToggleChristmasTheme: (Boolean) -> Unit = {}
 ) {
     var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
     var isGuestMode by rememberSaveable { mutableStateOf(false) }
@@ -271,6 +354,9 @@ fun AppContent(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
+        // Yield briefly after the first Splash frame so WindowManager completes SurfaceSyncGroup
+        // before Firestore, CredentialManager, and tab screens hydrate.
+        delay(if (pendingDeepLink != null) 80L else 280L)
         isFirstFrameDrawn = true
     }
 
@@ -299,6 +385,8 @@ fun AppContent(
                         isSplashVisible = showSplash,
                         pendingDeepLink = pendingDeepLink,
                         onConsumeDeepLink = onConsumeDeepLink,
+                        onChristmasThemeChange = onChristmasThemeChange,
+                        onUserToggleChristmasTheme = onUserToggleChristmasTheme,
                         onGoogleSignInSuccess = {
                             currentUser = Firebase.auth.currentUser
                             isGuestMode = false
@@ -335,6 +423,8 @@ private fun BuletinMainShell(
     isSplashVisible: Boolean,
     pendingDeepLink: Pair<String, String>?,
     onConsumeDeepLink: () -> Unit,
+    onChristmasThemeChange: (Boolean) -> Unit,
+    onUserToggleChristmasTheme: (Boolean) -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onExitGuestMode: () -> Unit,
     onSignedOut: () -> Unit
@@ -364,12 +454,19 @@ private fun BuletinMainShell(
             }
         }
     )
+    val geminiViewModel: GeminiAssistantViewModel = viewModel(key = "gemini_$sessionKey")
+    val geminiMessages by geminiViewModel.messages.collectAsStateWithLifecycle()
+    val geminiStreamState by geminiViewModel.chatStreamState.collectAsStateWithLifecycle()
+    val articleAiState by geminiViewModel.articleAiState.collectAsStateWithLifecycle()
+    val discussionAiState by geminiViewModel.discussionAiState.collectAsStateWithLifecycle()
 
     val newsState by viewModel.newsState.collectAsStateWithLifecycle()
     val schedulesState by viewModel.schedulesState.collectAsStateWithLifecycle()
     val galleryState by viewModel.galleryState.collectAsStateWithLifecycle()
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
-    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val isRealAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val viewAsNormalUser by viewModel.viewAsNormalUser.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.effectiveIsAdmin.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val likedPhotoIds by viewModel.likedPhotoIds.collectAsStateWithLifecycle()
@@ -382,6 +479,11 @@ private fun BuletinMainShell(
     val scheduleCategories by viewModel.scheduleCategories.collectAsStateWithLifecycle()
     val galleryCategories by viewModel.galleryCategories.collectAsStateWithLifecycle()
     val mainThemeConfig by viewModel.mainThemeConfig.collectAsStateWithLifecycle()
+    LaunchedEffect(mainThemeConfig) {
+        if (mainThemeConfig != null) {
+            onChristmasThemeChange(mainThemeConfig?.christmasMode == true)
+        }
+    }
     val newsCoverPresets by viewModel.newsCoverPresets.collectAsStateWithLifecycle()
     val infoSections by viewModel.infoSections.collectAsStateWithLifecycle()
     val infoEntriesState by viewModel.infoEntriesState.collectAsStateWithLifecycle()
@@ -389,11 +491,11 @@ private fun BuletinMainShell(
 
     val newsSearchQuery by viewModel.newsSearchQuery.collectAsStateWithLifecycle()
     val selectedNewsCategory by viewModel.selectedNewsCategory.collectAsStateWithLifecycle()
-    val scheduleSearchQuery by viewModel.scheduleSearchQuery.collectAsStateWithLifecycle()
     val selectedScheduleCategory by viewModel.selectedScheduleCategory.collectAsStateWithLifecycle()
     val selectedGalleryCategory by viewModel.selectedGalleryCategory.collectAsStateWithLifecycle()
     val memberSearchQuery by viewModel.memberSearchQuery.collectAsStateWithLifecycle()
     val selectedMemberDetail by viewModel.selectedMemberDetail.collectAsStateWithLifecycle()
+    val ownMemberStatus by viewModel.ownMemberStatus.collectAsStateWithLifecycle()
     val ownMemberDetail by viewModel.ownMemberDetail.collectAsStateWithLifecycle()
     val unreadNewMemberCount by viewModel.unreadNewMemberCount.collectAsStateWithLifecycle()
     val isLoadingMemberDetail by viewModel.isLoadingMemberDetail.collectAsStateWithLifecycle()
@@ -401,8 +503,18 @@ private fun BuletinMainShell(
     val isPostingComment by viewModel.isPostingComment.collectAsStateWithLifecycle()
     val activeNewsComments by viewModel.activeNewsComments.collectAsStateWithLifecycle()
     val isPostingNewsComment by viewModel.isPostingNewsComment.collectAsStateWithLifecycle()
+    val discussionsState by viewModel.discussionsState.collectAsStateWithLifecycle()
+    val discussionSearchQuery by viewModel.discussionSearchQuery.collectAsStateWithLifecycle()
+    val discussionReplyCounts by viewModel.discussionReplyCounts.collectAsStateWithLifecycle()
+    val activeDiscussionReplies by viewModel.activeDiscussionReplies.collectAsStateWithLifecycle()
+    val likedDiscussionPostIds by viewModel.likedDiscussionPostIds.collectAsStateWithLifecycle()
+    val likedDiscussionReplyKeys by viewModel.likedDiscussionReplyKeys.collectAsStateWithLifecycle()
+    val isPostingDiscussionReply by viewModel.isPostingDiscussionReply.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(BulletinTab.NEWS) }
+    var isScheduleFabMenuExpanded by remember { mutableStateOf(false) }
+    var isInfoFabMenuExpanded by remember { mutableStateOf(false) }
+    var isInfoEntriesFabMenuExpanded by remember { mutableStateOf(false) }
     var isViewingNewsDetail by remember { mutableStateOf(false) }
     var isViewingGalleryDetail by remember { mutableStateOf(false) }
     var activeInfoSectionCode by remember { mutableStateOf<String?>(null) }
@@ -413,7 +525,16 @@ private fun BuletinMainShell(
         if (isAdmin) BulletinTab.entries
         else BulletinTab.entries.filter { it != BulletinTab.ADMIN }
     }
-    LaunchedEffect(isAdmin, currentTab) {
+    LaunchedEffect(isAdmin, currentTab, activeInfoSectionCode, isActiveInfoSectionChecklist) {
+        if (currentTab != BulletinTab.SCHEDULES) {
+            isScheduleFabMenuExpanded = false
+        }
+        if (currentTab != BulletinTab.INFO || activeInfoSectionCode != null) {
+            isInfoFabMenuExpanded = false
+        }
+        if (currentTab != BulletinTab.INFO || activeInfoSectionCode == null || isActiveInfoSectionChecklist) {
+            isInfoEntriesFabMenuExpanded = false
+        }
         if (!isAdmin && currentTab == BulletinTab.ADMIN) {
             currentTab = BulletinTab.NEWS
         }
@@ -439,12 +560,16 @@ private fun BuletinMainShell(
     var showInfoEntryEditor by remember { mutableStateOf(false) }
     var editingInfoEntry by remember { mutableStateOf<InfoEntry?>(null) }
     var infoEntryTargetSectionId by remember { mutableStateOf(InfoSection.CODE_LYRICS) }
+    var showInfoEntriesImporter by remember { mutableStateOf(false) }
+    var infoImportTargetSectionId by remember { mutableStateOf(InfoSection.CODE_LYRICS) }
     var showChecklistItemEditor by remember { mutableStateOf(false) }
     var editingChecklistItem by remember { mutableStateOf<InfoChecklistItem?>(null) }
     var checklistTargetSectionId by remember { mutableStateOf("") }
     var showMemberEditor by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<ChurchMemberDetail?>(null) }
     var showSelfMemberEditor by remember { mutableStateOf(false) }
+    var showOwnFullMemberDetails by remember { mutableStateOf(false) }
+    var showGeminiAssistant by rememberSaveable { mutableStateOf(false) }
     var showMemberExportDialog by remember { mutableStateOf(false) }
     var isExportingFile by remember { mutableStateOf(false) }
     var pendingExportMembers by remember { mutableStateOf<List<ChurchMemberDetail>>(emptyList()) }
@@ -452,20 +577,62 @@ private fun BuletinMainShell(
     var showAddAdminDialog by remember { mutableStateOf(false) }
     var showMemberQrScanner by remember { mutableStateOf(false) }
     var showVersionManagerDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isAdmin) {
+        if (!isAdmin) {
+            showKeepChecklistComposer = false
+            showNewsEditor = false
+            showScheduleEditor = false
+            showPhotoEditor = false
+            showInfoSectionEditor = false
+            showInfoEntryEditor = false
+            showInfoEntriesImporter = false
+            showChecklistItemEditor = false
+            showMemberEditor = false
+            showMemberExportDialog = false
+            showAddAdminDialog = false
+            showMemberQrScanner = false
+            showVersionManagerDialog = false
+        }
+    }
     var dismissedUpdateVersionCode by rememberSaveable { mutableStateOf(0) }
     var forceShowUpdateDialog by remember { mutableStateOf(false) }
     var dismissedPushOptInThisSession by rememberSaveable { mutableStateOf(false) }
     var shouldPromptPushOptIn by remember { mutableStateOf(false) }
+    var dismissedMemberPromptThisColdLaunch by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    var neverAskMemberPrompt by remember(sessionKey) {
+        mutableStateOf(MemberOnboardingPrefs.isNeverAsk(context, currentUser?.uid))
+    }
+    var memberCooldownElapsed by remember(sessionKey) {
+        mutableStateOf(MemberOnboardingPrefs.isCooldownElapsed(context, currentUser?.uid))
+    }
+
+    LaunchedEffect(currentUser?.uid, ownMemberStatus.detail, ownMemberStatus.isInMembersList) {
+        if (ownMemberStatus.detail != null || ownMemberStatus.isInMembersList) {
+            MemberOnboardingPrefs.clearForMemberCompleted(context, currentUser?.uid)
+            neverAskMemberPrompt = false
+        }
+    }
 
     LaunchedEffect(context) {
         shouldPromptPushOptIn = BulletinNotificationManager.shouldShowOptInPopup(context)
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, context) {
+    DisposableEffect(lifecycleOwner, context, currentUser?.uid) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                shouldPromptPushOptIn = BulletinNotificationManager.shouldShowOptInPopup(context)
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    shouldPromptPushOptIn = BulletinNotificationManager.shouldShowOptInPopup(context)
+                    memberCooldownElapsed = MemberOnboardingPrefs.isCooldownElapsed(context, currentUser?.uid)
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    BulletinNotificationManager.triggerImmediateBackgroundSync(
+                        context = context,
+                        delaySeconds = 90L
+                    )
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -595,7 +762,7 @@ private fun BuletinMainShell(
     }
 
     // Apply deep-link from tapped push notification
-    LaunchedEffect(pendingDeepLink, isAdmin) {
+    LaunchedEffect(pendingDeepLink, isRealAdmin) {
         val deepLink = pendingDeepLink ?: return@LaunchedEffect
         val (type, itemId) = deepLink
         when {
@@ -603,7 +770,8 @@ private fun BuletinMainShell(
                 forceShowUpdateDialog = true
             }
             type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true) -> {
-                if (isAdmin) {
+                if (isRealAdmin) {
+                    viewModel.setViewAsNormalUser(false)
                     currentTab = BulletinTab.ADMIN
                     viewModel.clearUnreadNewMemberCount()
                     if (itemId.isNotBlank()) viewModel.loadMemberDetail(itemId)
@@ -612,6 +780,12 @@ private fun BuletinMainShell(
             type.equals(BulletinNotificationManager.TYPE_SCHEDULE, ignoreCase = true) -> {
                 if (itemId.isNotBlank()) focusedScheduleId = itemId
                 currentTab = BulletinTab.SCHEDULES
+            }
+            type.equals(BulletinNotificationManager.TYPE_GALLERY, ignoreCase = true) -> {
+                currentTab = BulletinTab.GALLERY
+            }
+            type.equals(BulletinNotificationManager.TYPE_INFO, ignoreCase = true) -> {
+                currentTab = BulletinTab.INFO
             }
             else -> {
                 if (itemId.isNotBlank()) focusedNewsId = itemId
@@ -622,24 +796,30 @@ private fun BuletinMainShell(
     }
 
     // Sync FCM topic subscriptions & register token for this session (including Admin topic)
-    LaunchedEffect(sessionKey, isAdmin) {
+    LaunchedEffect(sessionKey, isRealAdmin) {
         val masterEnabled = BulletinNotificationManager.isMasterPushEnabled(context)
         val newsEnabled = BulletinNotificationManager.isNewsNotificationsEnabled(context)
         val schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(context)
-        BulletinNotificationManager.setAdminCached(context, isAdmin)
-        BulletinNotificationManager.syncTopicSubscriptions(
-            context = context,
-            newsEnabled = newsEnabled,
-            schedulesEnabled = schedulesEnabled,
-            isAdmin = isAdmin,
-            masterEnabled = masterEnabled
-        )
+        val galleryEnabled = BulletinNotificationManager.isGalleryNotificationsEnabled(context)
+        val infoEnabled = BulletinNotificationManager.isInfoNotificationsEnabled(context)
+        withContext(Dispatchers.IO) {
+            BulletinNotificationManager.setAdminCached(context, isRealAdmin)
+            BulletinNotificationManager.syncTopicSubscriptions(
+                context = context,
+                newsEnabled = newsEnabled,
+                schedulesEnabled = schedulesEnabled,
+                galleryEnabled = galleryEnabled,
+                infoEnabled = infoEnabled,
+                isAdmin = isRealAdmin,
+                masterEnabled = masterEnabled
+            )
+        }
         BulletinNotificationManager.fetchAndSyncFcmToken(context) { token, news, sched ->
             viewModel.syncFcmToken(token, news, sched)
         }
     }
 
-    // Receive live real-time published news/schedule/member-registration alerts and dispatch Android push notifications + snackbar
+    // Receive live real-time published news/schedule/gallery/info/member-registration alerts and dispatch Android push notifications + snackbar
     LaunchedEffect(viewModel) {
         viewModel.liveAlerts.collect { alert ->
             if (!BulletinNotificationManager.isAlertEnabledForType(context, alert.type)) {
@@ -660,7 +840,8 @@ private fun BuletinMainShell(
             if (result == SnackbarResult.ActionPerformed) {
                 when {
                     alert.type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true) -> {
-                        if (isAdmin) {
+                        if (isRealAdmin) {
+                            viewModel.setViewAsNormalUser(false)
                             currentTab = BulletinTab.ADMIN
                             viewModel.clearUnreadNewMemberCount()
                             if (alert.itemId.isNotBlank()) viewModel.loadMemberDetail(alert.itemId)
@@ -669,6 +850,12 @@ private fun BuletinMainShell(
                     alert.type.equals(BulletinNotificationManager.TYPE_SCHEDULE, ignoreCase = true) -> {
                         if (alert.itemId.isNotBlank()) focusedScheduleId = alert.itemId
                         currentTab = BulletinTab.SCHEDULES
+                    }
+                    alert.type.equals(BulletinNotificationManager.TYPE_GALLERY, ignoreCase = true) -> {
+                        currentTab = BulletinTab.GALLERY
+                    }
+                    alert.type.equals(BulletinNotificationManager.TYPE_INFO, ignoreCase = true) -> {
+                        currentTab = BulletinTab.INFO
                     }
                     else -> {
                         if (alert.itemId.isNotBlank()) focusedNewsId = alert.itemId
@@ -711,6 +898,8 @@ private fun BuletinMainShell(
                                 onClick = {
                                     showMemberEditor = false
                                     showSelfMemberEditor = false
+                                    showOwnFullMemberDetails = false
+                                    showGeminiAssistant = false
                                     showKeepChecklistComposer = false
                                     currentTab = tab
                                 },
@@ -740,9 +929,18 @@ private fun BuletinMainShell(
                                     }
                                 },
                                 label = {
+                                    val labelFontSize = when {
+                                        visibleTabs.size >= 7 -> 9.sp
+                                        visibleTabs.size == 6 -> 10.sp
+                                        else -> 11.sp
+                                    }
+                                    val labelLetterSpacing = if (visibleTabs.size >= 6) (-0.25).sp else 0.sp
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = labelFontSize,
+                                            letterSpacing = labelLetterSpacing
+                                        ),
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -758,64 +956,247 @@ private fun BuletinMainShell(
                 val hideNewsDetailFab = currentTab == BulletinTab.NEWS && isViewingNewsDetail && !isExpandedScreen
                 val hideGalleryDetailFab = currentTab == BulletinTab.GALLERY && isViewingGalleryDetail
                 val hideInfoDetailFab = currentTab == BulletinTab.INFO && (isViewingInfoDetail || showKeepChecklistComposer)
-                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor) {
+                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
                     if (currentTab == BulletinTab.INFO && activeInfoSectionCode == null) {
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ExtendedFloatingActionButton(
-                                onClick = {
-                                    showKeepChecklistComposer = true
-                                },
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                icon = { Icon(Icons.Filled.Checklist, contentDescription = null) },
-                                text = { Text(tr("Tambah Checklist", "Add Checklist")) },
-                                modifier = Modifier.testTag("admin_fab_info_checklist")
-                            )
-                            ExtendedFloatingActionButton(
-                                onClick = {
-                                    editingInfoSection = null
-                                    infoSectionTypeToCreate = InfoSection.TYPE_LIST
-                                    showInfoSectionEditor = true
-                                },
+                        val infoFabRotation by animateFloatAsState(
+                            targetValue = if (isInfoFabMenuExpanded) 45f else 0f,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "infoFabIconRotation"
+                        )
+                        Box {
+                            FloatingActionButton(
+                                onClick = { isInfoFabMenuExpanded = !isInfoFabMenuExpanded },
+                                shape = CircleShape,
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
-                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                                text = { Text(tr("Tambah Senarai", "Add List")) },
                                 modifier = Modifier.testTag("admin_fab_info")
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = if (isInfoFabMenuExpanded) {
+                                        tr("Tutup menu info", "Close info menu")
+                                    } else {
+                                        tr("Menu tambah info", "Add info menu")
+                                    },
+                                    modifier = Modifier.rotate(infoFabRotation)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = isInfoFabMenuExpanded,
+                                onDismissRequest = { isInfoFabMenuExpanded = false },
+                                shape = MaterialTheme.shapes.large,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                modifier = Modifier.testTag("admin_fab_info_menu")
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Tambah Senarai", "Add List"),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        isInfoFabMenuExpanded = false
+                                        editingInfoSection = null
+                                        infoSectionTypeToCreate = InfoSection.TYPE_LIST
+                                        showInfoSectionEditor = true
+                                    },
+                                    modifier = Modifier.testTag("admin_fab_info_list")
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Tambah Checklist", "Add Checklist"),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Checklist,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        isInfoFabMenuExpanded = false
+                                        showKeepChecklistComposer = true
+                                    },
+                                    modifier = Modifier.testTag("admin_fab_info_checklist")
+                                )
+                            }
                         }
                     } else if (currentTab == BulletinTab.SCHEDULES) {
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ExtendedFloatingActionButton(
-                                onClick = {
-                                    editingSchedule = null
-                                    scheduleFormatToCreate = ScheduleFormatType.IBADAH_AHAD_SIBTT
-                                    showScheduleEditor = true
-                                },
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                icon = { Icon(Icons.AutoMirrored.Filled.EventNote, contentDescription = null) },
-                                text = { Text(tr("Tambah Ibadah Ahad", "Add Sunday Worship")) },
-                                modifier = Modifier.testTag("admin_fab_schedule_ibadah_ahad")
-                            )
-                            ExtendedFloatingActionButton(
-                                onClick = {
-                                    editingSchedule = null
-                                    scheduleFormatToCreate = ScheduleFormatType.STANDARD
-                                    showScheduleEditor = true
-                                },
+                        val fabIconRotation by animateFloatAsState(
+                            targetValue = if (isScheduleFabMenuExpanded) 45f else 0f,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "scheduleFabIconRotation"
+                        )
+                        Box {
+                            FloatingActionButton(
+                                onClick = { isScheduleFabMenuExpanded = !isScheduleFabMenuExpanded },
+                                shape = CircleShape,
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
-                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                                text = { Text(tr("Tambah Jadual", "Add Schedule")) },
                                 modifier = Modifier.testTag("admin_fab_schedules")
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = if (isScheduleFabMenuExpanded) {
+                                        tr("Tutup menu jadual", "Close schedule menu")
+                                    } else {
+                                        tr("Menu tambah jadual", "Add schedule menu")
+                                    },
+                                    modifier = Modifier.rotate(fabIconRotation)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = isScheduleFabMenuExpanded,
+                                onDismissRequest = { isScheduleFabMenuExpanded = false },
+                                shape = MaterialTheme.shapes.large,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                modifier = Modifier.testTag("admin_fab_schedules_menu")
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Tambah Jadual", "Add Schedule"),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        isScheduleFabMenuExpanded = false
+                                        editingSchedule = null
+                                        scheduleFormatToCreate = ScheduleFormatType.STANDARD
+                                        showScheduleEditor = true
+                                    },
+                                    modifier = Modifier.testTag("admin_fab_schedule_standard")
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Tambah Ibadah Ahad", "Add Sunday Worship"),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.EventNote,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        isScheduleFabMenuExpanded = false
+                                        editingSchedule = null
+                                        scheduleFormatToCreate = ScheduleFormatType.IBADAH_AHAD_SIBTT
+                                        showScheduleEditor = true
+                                    },
+                                    modifier = Modifier.testTag("admin_fab_schedule_ibadah_ahad")
+                                )
+                            }
+                        }
+                    } else if (currentTab == BulletinTab.INFO && activeInfoSectionCode != null && !isActiveInfoSectionChecklist) {
+                        val sectionCode = activeInfoSectionCode.orEmpty()
+                        val entriesFabRotation by animateFloatAsState(
+                            targetValue = if (isInfoEntriesFabMenuExpanded) 45f else 0f,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "infoEntriesFabIconRotation"
+                        )
+                        Box {
+                            FloatingActionButton(
+                                onClick = { isInfoEntriesFabMenuExpanded = !isInfoEntriesFabMenuExpanded },
+                                shape = CircleShape,
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.testTag("admin_fab_${currentTab.route}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = if (isInfoEntriesFabMenuExpanded) {
+                                        tr("Tutup menu kandungan", "Close entries menu")
+                                    } else {
+                                        tr("Menu tambah kandungan", "Add entries menu")
+                                    },
+                                    modifier = Modifier.rotate(entriesFabRotation)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = isInfoEntriesFabMenuExpanded,
+                                onDismissRequest = { isInfoEntriesFabMenuExpanded = false },
+                                shape = MaterialTheme.shapes.large,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                modifier = Modifier.testTag("admin_fab_info_entries_menu")
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Tambah Tajuk", "Add Title"),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        isInfoEntriesFabMenuExpanded = false
+                                        editingInfoEntry = null
+                                        infoEntryTargetSectionId = sectionCode
+                                        showInfoEntryEditor = true
+                                    },
+                                    modifier = Modifier.testTag("admin_fab_info_add_entry")
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Import Fail", "Import File"),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.UploadFile,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        isInfoEntriesFabMenuExpanded = false
+                                        infoImportTargetSectionId = sectionCode
+                                        showInfoEntriesImporter = true
+                                    },
+                                    modifier = Modifier.testTag("admin_fab_info_import")
+                                )
+                            }
                         }
                     } else {
                         val (fabLabel, onFabClick) = when (currentTab) {
@@ -848,16 +1229,49 @@ private fun BuletinMainShell(
                                 editingPhoto = null
                                 showPhotoEditor = true
                             }
-                            BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
+                            BulletinTab.DISCUSSIONS, BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
                         }
-                        ExtendedFloatingActionButton(
-                            onClick = onFabClick,
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                            text = { Text(fabLabel) },
-                            modifier = Modifier.testTag("admin_fab_${currentTab.route}")
-                        )
+                        if (currentTab == BulletinTab.GALLERY) {
+                            Surface(
+                                onClick = onFabClick,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f),
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.28f)
+                                ),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 56.dp)
+                                    .testTag("admin_fab_${currentTab.route}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = fabLabel,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        } else {
+                            ExtendedFloatingActionButton(
+                                onClick = onFabClick,
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                text = { Text(fabLabel) },
+                                modifier = Modifier.testTag("admin_fab_${currentTab.route}")
+                            )
+                        }
                     }
                 }
             }
@@ -902,6 +1316,8 @@ private fun BuletinMainShell(
                                 onClick = {
                                     showMemberEditor = false
                                     showSelfMemberEditor = false
+                                    showOwnFullMemberDetails = false
+                                    showGeminiAssistant = false
                                     showKeepChecklistComposer = false
                                     currentTab = tab
                                 },
@@ -991,7 +1407,12 @@ private fun BuletinMainShell(
                                 onAddNews = {
                                     editingNews = null
                                     showNewsEditor = true
-                                }
+                                },
+                                articleAiState = articleAiState,
+                                onOpenGeminiAssistant = { showGeminiAssistant = true },
+                                onRunArticleAi = geminiViewModel::runArticleAiHelper,
+                                onClearArticleAi = geminiViewModel::clearArticleAiState,
+                                onShowMessage = viewModel::showSnackbar
                             )
                         }
 
@@ -999,7 +1420,6 @@ private fun BuletinMainShell(
                             SchedulesScreen(
                                 schedulesState = schedulesState,
                                 categories = scheduleCategories,
-                                searchQuery = scheduleSearchQuery,
                                 selectedCategory = selectedScheduleCategory,
                                 bookmarkedIds = bookmarkedScheduleIds,
                                 isAdmin = isAdmin,
@@ -1007,7 +1427,6 @@ private fun BuletinMainShell(
                                 isExpandedScreen = isExpandedScreen,
                                 focusedScheduleId = focusedScheduleId,
                                 onConsumeFocusedSchedule = { focusedScheduleId = null },
-                                onSearchQueryChange = viewModel::setScheduleSearchQuery,
                                 onSelectCategory = viewModel::selectScheduleCategory,
                                 onToggleBookmark = { schedule ->
                                     viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
@@ -1113,7 +1532,11 @@ private fun BuletinMainShell(
                                         viewModel.deleteChecklistItem(item.id)
                                     },
                                     onReorderSections = viewModel::reorderInfoSections,
-                                    onReorderEntries = viewModel::reorderInfoEntries
+                                    onReorderEntries = viewModel::reorderInfoEntries,
+                                    onImportEntries = { sectionId ->
+                                        infoImportTargetSectionId = sectionId
+                                        showInfoEntriesImporter = true
+                                    }
                                 )
                             }
                         }
@@ -1152,6 +1575,43 @@ private fun BuletinMainShell(
                                     editingPhoto = null
                                     showPhotoEditor = true
                                 }
+                            )
+                        }
+
+                        BulletinTab.DISCUSSIONS -> {
+                            DiscussionsScreen(
+                                discussionsState = discussionsState,
+                                searchQuery = discussionSearchQuery,
+                                replyCounts = discussionReplyCounts,
+                                repliesState = activeDiscussionReplies,
+                                likedPostIds = likedDiscussionPostIds,
+                                likedReplyKeys = likedDiscussionReplyKeys,
+                                isBusy = isBusy,
+                                isPostingReply = isPostingDiscussionReply,
+                                currentUserId = currentUser?.uid,
+                                isGuest = isGuest,
+                                isAdmin = isAdmin,
+                                adminIds = remember(adminMembers, isAdmin, currentUser?.uid) {
+                                    buildSet {
+                                        adminMembers.forEach { add(it.id) }
+                                        if (isAdmin && currentUser != null) add(currentUser.uid)
+                                    }
+                                },
+                                isExpandedScreen = isExpandedScreen,
+                                onSearchQueryChange = viewModel::setDiscussionSearchQuery,
+                                onRefreshReplyCounts = viewModel::refreshDiscussionReplyCounts,
+                                onObserveReplies = viewModel::observeRepliesForDiscussion,
+                                onTogglePostLike = viewModel::toggleDiscussionPostLike,
+                                onToggleReplyLike = viewModel::toggleDiscussionReplyLike,
+                                onSaveDiscussion = viewModel::saveDiscussionPost,
+                                onDeleteDiscussion = viewModel::deleteDiscussionPost,
+                                onPostReply = viewModel::postDiscussionReply,
+                                onUpdateReply = viewModel::updateDiscussionReply,
+                                onDeleteReply = viewModel::deleteDiscussionReply,
+                                onShowMessage = viewModel::showSnackbar,
+                                discussionAiState = discussionAiState,
+                                onSummarizeDiscussion = geminiViewModel::summarizeDiscussion,
+                                onClearDiscussionAi = geminiViewModel::clearDiscussionAiState
                             )
                         }
 
@@ -1210,14 +1670,16 @@ private fun BuletinMainShell(
                                     onDeleteScheduleCategory = viewModel::deleteScheduleCategory,
                                     onSaveGalleryCategory = viewModel::saveGalleryCategory,
                                     onDeleteGalleryCategory = viewModel::deleteGalleryCategory,
-                                    onSaveMainTheme = { imageUrl, imageBase64, taglineMs, taglineEn ->
+                                    onSaveMainTheme = { imageUrl, imageBase64, taglineMs, taglineEn, christmasMode ->
                                         viewModel.saveMainThemeConfig(
                                             imageUrl = imageUrl,
                                             imageBase64 = imageBase64,
                                             taglineMs = taglineMs,
-                                            taglineEn = taglineEn
+                                            taglineEn = taglineEn,
+                                            christmasMode = christmasMode
                                         )
                                     },
+                                    onToggleChristmasMode = viewModel::setChristmasThemeMode,
                                     onResetMainTheme = {
                                         viewModel.resetMainThemeConfig()
                                     },
@@ -1258,6 +1720,24 @@ private fun BuletinMainShell(
                                                 "Member registration link copied to clipboard."
                                             )
                                         )
+                                    },
+                                    onSwitchToUserView = {
+                                        viewModel.setViewAsNormalUser(true)
+                                        currentTab = BulletinTab.NEWS
+                                        scope.launch {
+                                            val result = snackbarHostState.showSnackbar(
+                                                message = AppLanguageManager.tr(
+                                                    "Paparan pengguna biasa aktif. Tukar semula di tab Akaun.",
+                                                    "Viewing as normal user. Switch back in the Account tab."
+                                                ),
+                                                actionLabel = AppLanguageManager.tr("Kembali", "Back"),
+                                                duration = SnackbarDuration.Long
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                viewModel.setViewAsNormalUser(false)
+                                                currentTab = BulletinTab.ADMIN
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -1280,6 +1760,7 @@ private fun BuletinMainShell(
                                 isBusy = isBusy,
                                 onSaveProfile = viewModel::saveProfile,
                                 onFillOrEditMemberDetails = { showSelfMemberEditor = true },
+                                onViewFullMemberDetails = { showOwnFullMemberDetails = true },
                                 onUpdateProfilePhoto = viewModel::updateProfilePhoto,
                                 onProfilePhotoError = viewModel::showSnackbar,
                                 onOpenBookmark = { bm ->
@@ -1303,13 +1784,19 @@ private fun BuletinMainShell(
                                         )
                                     )
                                 },
-                                onNotificationPrefsUpdated = { newsEnabled, schedulesEnabled ->
+                                onNotificationPrefsUpdated = { newsEnabled, schedulesEnabled, galleryEnabled, infoEnabled ->
                                     shouldPromptPushOptIn = BulletinNotificationManager.shouldShowOptInPopup(context)
                                     scope.launch {
                                         BulletinNotificationManager.fetchAndSyncFcmToken(context) { token, _, _ ->
                                             viewModel.syncFcmToken(token, newsEnabled, schedulesEnabled)
                                         }
-                                        val message = if (!newsEnabled && !schedulesEnabled) {
+                                        val noneEnabled = !BulletinNotificationManager.anyPublicCategoryEnabled(
+                                            newsEnabled = newsEnabled,
+                                            schedulesEnabled = schedulesEnabled,
+                                            galleryEnabled = galleryEnabled,
+                                            infoEnabled = infoEnabled
+                                        )
+                                        val message = if (noneEnabled) {
                                             AppLanguageManager.tr(
                                                 "Notifikasi tolak telah dimatikan. Anda boleh hidupkannya semula bila-bila masa.",
                                                 "Push notifications disabled. You can re-enable them anytime here."
@@ -1322,6 +1809,40 @@ private fun BuletinMainShell(
                                         }
                                         snackbarHostState.showSnackbar(message)
                                     }
+                                },
+                                onToggleChristmasTheme = { enabled ->
+                                    onUserToggleChristmasTheme(enabled)
+                                    viewModel.showSnackbar(
+                                        if (enabled) {
+                                            AppLanguageManager.tr(
+                                                "Tema Krismas diaktifkan.",
+                                                "Christmas theme turned on."
+                                            )
+                                        } else {
+                                            AppLanguageManager.tr(
+                                                "Tema Krismas dimatikan.",
+                                                "Christmas theme turned off."
+                                            )
+                                        }
+                                    )
+                                },
+                                canSwitchToUserView = isRealAdmin,
+                                isViewingAsNormalUser = viewAsNormalUser,
+                                onToggleViewAsNormalUser = { enabled ->
+                                    viewModel.setViewAsNormalUser(enabled)
+                                    viewModel.showSnackbar(
+                                        if (enabled) {
+                                            AppLanguageManager.tr(
+                                                "Paparan pengguna biasa aktif.",
+                                                "Viewing as normal user."
+                                            )
+                                        } else {
+                                            AppLanguageManager.tr(
+                                                "Kembali ke paparan Admin.",
+                                                "Switched back to Admin view."
+                                            )
+                                        }
+                                    )
                                 },
                                 onGoogleSignInSuccess = onGoogleSignInSuccess,
                                 onExitGuestMode = onExitGuestMode,
@@ -1383,9 +1904,49 @@ private fun BuletinMainShell(
                                     spouseName = spouseName,
                                     sibMembershipNumber = sibMembershipNumber,
                                     passportPhotoBase64 = passportPhotoBase64,
-                                    onComplete = { showSelfMemberEditor = false }
+                                    onComplete = {
+                                        showSelfMemberEditor = false
+                                        MemberOnboardingPrefs.clearForMemberCompleted(context, currentUser.uid)
+                                    }
                                 )
                             }
+                        )
+                    }
+
+                    if (showOwnFullMemberDetails && currentUser != null) {
+                        OwnMemberFullDetailsOverlay(
+                            ownMemberDetail = ownMemberDetail,
+                            userProfile = userProfile,
+                            currentUserDisplayName = currentUser.displayName,
+                            currentUserEmail = currentUser.email,
+                            onDismiss = { showOwnFullMemberDetails = false },
+                            onFillOrEditDetails = {
+                                showOwnFullMemberDetails = false
+                                showSelfMemberEditor = true
+                            }
+                        )
+                    }
+
+                    if (showGeminiAssistant) {
+                        GeminiAssistantOverlay(
+                            messages = geminiMessages,
+                            streamState = geminiStreamState,
+                            news = (newsState as? UiState.Success)?.data.orEmpty(),
+                            schedules = (schedulesState as? UiState.Success)?.data.orEmpty(),
+                            infoEntries = (infoEntriesState as? UiState.Success)?.data.orEmpty(),
+                            onSendMessage = { prompt, attachedBitmap ->
+                                geminiViewModel.sendMessage(
+                                    prompt = prompt,
+                                    attachedImage = attachedBitmap,
+                                    news = (newsState as? UiState.Success)?.data.orEmpty(),
+                                    schedules = (schedulesState as? UiState.Success)?.data.orEmpty(),
+                                    infoEntries = (infoEntriesState as? UiState.Success)?.data.orEmpty()
+                                )
+                            },
+                            onRetryLast = geminiViewModel::retryLastMessage,
+                            onClearChat = geminiViewModel::clearConversation,
+                            onShowMessage = viewModel::showSnackbar,
+                            onDismiss = { showGeminiAssistant = false }
                         )
                     }
                 }
@@ -1456,7 +2017,7 @@ private fun BuletinMainShell(
             defaultPhotographer = userProfile?.displayName ?: currentUser.displayName ?: tr("Pasukan Multimedia SIB Toburon", "SIB Toburon Media Team"),
             isBusy = isBusy,
             onDismiss = { showPhotoEditor = false },
-            onSave = { title, caption, catCode, date, preset, url, b64, extraB64, photographer, published ->
+            onSave = { title, caption, catCode, date, preset, url, b64, extraB64, photographer, published, notifyOnUpdate ->
                 viewModel.saveGalleryPhoto(
                     existingId = editingPhoto?.id,
                     title = title,
@@ -1469,6 +2030,7 @@ private fun BuletinMainShell(
                     extraImagesBase64 = extraB64,
                     photographerName = photographer,
                     published = published,
+                    notifyOnUpdate = notifyOnUpdate,
                     onComplete = { showPhotoEditor = false }
                 )
             }
@@ -1525,6 +2087,35 @@ private fun BuletinMainShell(
         )
     }
 
+    if (showInfoEntriesImporter && currentUser != null) {
+        val targetSection = infoSections.firstOrNull {
+            it.resolvedCode().equals(infoImportTargetSectionId, ignoreCase = true)
+        }
+        val targetTitle = targetSection?.localizedTitle(appLang)
+            ?: tr("Maklumat Info", "Info")
+        val isLyricsSection = infoImportTargetSectionId.equals(InfoSection.CODE_LYRICS, ignoreCase = true) ||
+            targetTitle.contains("lirik", ignoreCase = true) ||
+            targetTitle.contains("lyric", ignoreCase = true)
+        val existingEntries = (infoEntriesState as? UiState.Success)?.data.orEmpty()
+            .filter { it.sectionId.equals(infoImportTargetSectionId, ignoreCase = true) }
+        val nextSortOrder = (existingEntries.maxOfOrNull { it.sortOrder ?: -1 } ?: (existingEntries.size - 1)) + 1
+        AdminLyricsFileImportDialog(
+            sectionTitle = targetTitle,
+            isLyricsSection = isLyricsSection,
+            isBusy = isBusy,
+            onDismiss = { showInfoEntriesImporter = false },
+            onImport = { drafts ->
+                viewModel.importInfoEntries(
+                    sectionId = infoImportTargetSectionId,
+                    entries = drafts,
+                    startingSortOrder = nextSortOrder,
+                    isLyricsSection = isLyricsSection,
+                    onComplete = { showInfoEntriesImporter = false }
+                )
+            }
+        )
+    }
+
     if (showChecklistItemEditor && currentUser != null) {
         val targetSectionId = editingChecklistItem?.sectionId ?: checklistTargetSectionId
         val targetSection = infoSections.firstOrNull {
@@ -1575,7 +2166,7 @@ private fun BuletinMainShell(
         )
     }
 
-    if (showAddAdminDialog && currentUser != null) {
+    if (showAddAdminDialog && isAdmin && currentUser != null) {
         AdminMemberAddDialog(
             isBusy = isBusy,
             onDismiss = { showAddAdminDialog = false },
@@ -1621,6 +2212,20 @@ private fun BuletinMainShell(
         versionNotice.isUpdateAvailable(BuildConfig.VERSION_CODE) &&
         (versionNotice.forceUpdate || forceShowUpdateDialog || dismissedUpdateVersionCode < versionNotice.latestVersionCode)
 
+    val signedInUser = currentUser
+    val shouldShowPushOptInNow = !isSplashVisible && shouldPromptPushOptIn && !dismissedPushOptInThisSession
+    val shouldShowMemberOnboardingPrompt = !isSplashVisible &&
+        signedInUser != null &&
+        !shouldShowUpdatePrompt &&
+        !shouldShowPushOptInNow &&
+        !showSelfMemberEditor &&
+        !showMemberEditor &&
+        ownMemberStatus.isLoaded &&
+        ownMemberStatus.detail == null &&
+        !ownMemberStatus.isInMembersList &&
+        !neverAskMemberPrompt &&
+        (!dismissedMemberPromptThisColdLaunch || memberCooldownElapsed)
+
     if (shouldShowUpdatePrompt) {
         AppUpdateAvailableDialog(
             config = versionNotice,
@@ -1630,10 +2235,10 @@ private fun BuletinMainShell(
             },
             onOpenUrlError = viewModel::showSnackbar
         )
-    } else if (!isSplashVisible && shouldPromptPushOptIn && !dismissedPushOptInThisSession) {
+    } else if (shouldShowPushOptInNow) {
         PushNotificationOptInDialog(
             isAdmin = isAdmin,
-            onEnabled = { newsEnabled, schedulesEnabled ->
+            onEnabled = { newsEnabled, schedulesEnabled, _, _ ->
                 shouldPromptPushOptIn = false
                 dismissedPushOptInThisSession = true
                 scope.launch {
@@ -1665,6 +2270,28 @@ private fun BuletinMainShell(
             },
             onDismissForNow = {
                 dismissedPushOptInThisSession = true
+            }
+        )
+    } else if (shouldShowMemberOnboardingPrompt && signedInUser != null) {
+        SibMemberOnboardingPromptDialog(
+            memberDisplayName = userProfile?.displayName?.takeIf { it.isNotBlank() } ?: signedInUser.displayName,
+            isBusy = isBusy,
+            onMemberFillNow = {
+                dismissedMemberPromptThisColdLaunch = true
+                memberCooldownElapsed = false
+                MemberOnboardingPrefs.recordDismissedForLater(context, signedInUser.uid)
+                showSelfMemberEditor = true
+            },
+            onDismissForLater = {
+                dismissedMemberPromptThisColdLaunch = true
+                memberCooldownElapsed = false
+                MemberOnboardingPrefs.recordDismissedForLater(context, signedInUser.uid)
+            },
+            onNotMemberDontAskAgain = {
+                neverAskMemberPrompt = true
+                dismissedMemberPromptThisColdLaunch = true
+                memberCooldownElapsed = false
+                MemberOnboardingPrefs.markNeverAsk(context, signedInUser.uid)
             }
         )
     }

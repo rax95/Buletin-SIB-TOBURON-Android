@@ -18,9 +18,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.BuildConfig
@@ -42,6 +46,8 @@ object BulletinNotificationManager {
     private const val KEY_PERMISSION_REQUESTED_ONCE = "permission_requested_once"
     private const val KEY_NEWS_ENABLED = "news_enabled"
     private const val KEY_SCHEDULES_ENABLED = "schedules_enabled"
+    private const val KEY_GALLERY_ENABLED = "gallery_enabled"
+    private const val KEY_INFO_ENABLED = "info_enabled"
     private const val KEY_FCM_TOKEN = "fcm_token"
     private const val KEY_NOTIFIED_VERSION_CODE = "last_notified_update_version_code"
     private const val KEY_IS_ADMIN_CACHED = "is_admin_cached"
@@ -51,15 +57,20 @@ object BulletinNotificationManager {
     private const val KEY_LAST_ADMIN_BASELINE_MS = "notif_last_admin_baseline_ms"
     private const val KEY_LAST_AUTH_UID = "notif_last_auth_uid"
     private const val KEY_SEEN_EVENT_IDS = "notif_seen_event_ids"
-    private const val MAX_SEEN_EVENT_IDS = 200
+    private const val KEY_ADMIN_SEEN_EVENT_IDS = "notif_admin_seen_event_ids"
+    private const val MAX_SEEN_EVENT_IDS = 500
     private const val GUEST_SESSION_KEY = "__guest__"
     private const val BACKGROUND_SYNC_WORK_NAME = "sib_toburon_bulletin_bg_sync"
+    private const val IMMEDIATE_SYNC_WORK_NAME = "sib_toburon_bulletin_immediate_sync"
+    private const val POST_CLOSE_SYNC_WORK_NAME = "sib_toburon_bulletin_post_close_sync"
 
     private val eventDedupLock = Any()
 
     const val CHANNEL_ID = "bulletin_updates_channel"
     const val TOPIC_NEWS = "sib_toburon_news"
     const val TOPIC_SCHEDULES = "sib_toburon_schedules"
+    const val TOPIC_GALLERY = "sib_toburon_gallery"
+    const val TOPIC_INFO = "sib_toburon_info"
     const val TOPIC_ADMIN_MEMBERS = "sib_toburon_admin_members"
 
     const val EXTRA_NAV_TYPE = "extra_nav_type"
@@ -67,6 +78,8 @@ object BulletinNotificationManager {
 
     const val TYPE_NEWS = "NEWS"
     const val TYPE_SCHEDULE = "SCHEDULE"
+    const val TYPE_GALLERY = "GALLERY"
+    const val TYPE_INFO = "INFO"
     const val TYPE_MEMBER_REGISTERED = "MEMBER_REGISTERED"
     const val TYPE_APP_UPDATE = "APP_UPDATE"
 
@@ -84,6 +97,19 @@ object BulletinNotificationManager {
 
     fun isScheduleNotificationsEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SCHEDULES_ENABLED, true)
+
+    fun isGalleryNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_GALLERY_ENABLED, true)
+
+    fun isInfoNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_INFO_ENABLED, true)
+
+    fun anyPublicCategoryEnabled(
+        newsEnabled: Boolean,
+        schedulesEnabled: Boolean,
+        galleryEnabled: Boolean,
+        infoEnabled: Boolean
+    ): Boolean = newsEnabled || schedulesEnabled || galleryEnabled || infoEnabled
 
     fun wasPermissionRequestedBefore(context: Context): Boolean =
         prefs(context).getBoolean(KEY_PERMISSION_REQUESTED_ONCE, false)
@@ -111,13 +137,14 @@ object BulletinNotificationManager {
         val sp = prefs(context)
         val previousKey = sp.getString(KEY_LAST_AUTH_UID, null)
         if (previousKey != sessionKey) {
+            // Preserve public bulletin baseline & seen IDs so Guest, signed-out, and signed-in
+            // users still receive closed/background notifications for new Admin updates without
+            // re-seeding away events published while logged out or switching modes.
             sp.edit(commit = true) {
                 putString(KEY_LAST_AUTH_UID, sessionKey)
-                putBoolean(KEY_BASELINE_INITIALIZED, false)
-                putLong(KEY_LAST_BASELINE_MS, 0L)
                 putBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false)
                 putLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
-                putString(KEY_SEEN_EVENT_IDS, "")
+                putString(KEY_ADMIN_SEEN_EVENT_IDS, "")
                 if (sessionKey == GUEST_SESSION_KEY) {
                     putBoolean(KEY_IS_ADMIN_CACHED, false)
                 }
@@ -128,12 +155,10 @@ object BulletinNotificationManager {
     fun clearSessionOnSignOut(context: Context) {
         synchronized(eventDedupLock) {
             prefs(context).edit(commit = true) {
-                remove(KEY_LAST_AUTH_UID)
-                putBoolean(KEY_BASELINE_INITIALIZED, false)
-                putLong(KEY_LAST_BASELINE_MS, 0L)
+                putString(KEY_LAST_AUTH_UID, GUEST_SESSION_KEY)
                 putBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false)
                 putLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
-                putString(KEY_SEEN_EVENT_IDS, "")
+                putString(KEY_ADMIN_SEEN_EVENT_IDS, "")
                 putBoolean(KEY_IS_ADMIN_CACHED, false)
             }
         }
@@ -159,8 +184,14 @@ object BulletinNotificationManager {
                 sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L) > 0L
         }
 
-    private fun readSeenIdsLocked(context: Context): MutableList<String> {
-        val raw = prefs(context).getString(KEY_SEEN_EVENT_IDS, "").orEmpty()
+    private fun seenKeyFor(isMemberRegistration: Boolean): String =
+        if (isMemberRegistration) KEY_ADMIN_SEEN_EVENT_IDS else KEY_SEEN_EVENT_IDS
+
+    private fun readSeenIdsLocked(
+        context: Context,
+        key: String = KEY_SEEN_EVENT_IDS
+    ): MutableList<String> {
+        val raw = prefs(context).getString(key, "").orEmpty()
         if (raw.isBlank()) return mutableListOf()
         return raw.split('\n')
             .map { it.trim() }
@@ -171,11 +202,12 @@ object BulletinNotificationManager {
     private fun writeSeenIdsLocked(
         context: Context,
         seenIds: List<String>,
+        key: String = KEY_SEEN_EVENT_IDS,
         extra: android.content.SharedPreferences.Editor.() -> Unit = {}
     ) {
         val bounded = seenIds.distinct().takeLast(MAX_SEEN_EVENT_IDS)
         prefs(context).edit(commit = true) {
-            putString(KEY_SEEN_EVENT_IDS, bounded.joinToString("\n"))
+            putString(key, bounded.joinToString("\n"))
             extra()
         }
     }
@@ -189,7 +221,7 @@ object BulletinNotificationManager {
         val alreadyInit = sp.getBoolean(KEY_BASELINE_INITIALIZED, false) &&
             sp.getLong(KEY_LAST_BASELINE_MS, 0L) > 0L
         if (alreadyInit) return false
-        val seenIds = readSeenIdsLocked(context)
+        val seenIds = readSeenIdsLocked(context, KEY_SEEN_EVENT_IDS)
         var maxTs = sp.getLong(KEY_LAST_BASELINE_MS, 0L)
         events.forEach { (rawId, ts) ->
             val id = rawId.replace("\n", "").trim()
@@ -199,7 +231,7 @@ object BulletinNotificationManager {
             if (ts > maxTs) maxTs = ts
         }
         val effectiveBaseline = if (maxTs > 0L) maxTs else fallbackBaselineMs.coerceAtLeast(1L)
-        writeSeenIdsLocked(context, seenIds) {
+        writeSeenIdsLocked(context, seenIds, KEY_SEEN_EVENT_IDS) {
             putBoolean(KEY_BASELINE_INITIALIZED, true)
             putLong(KEY_LAST_BASELINE_MS, effectiveBaseline)
         }
@@ -215,7 +247,7 @@ object BulletinNotificationManager {
         val alreadyInit = sp.getBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false) &&
             sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L) > 0L
         if (alreadyInit) return false
-        val seenIds = readSeenIdsLocked(context)
+        val seenIds = readSeenIdsLocked(context, KEY_ADMIN_SEEN_EVENT_IDS)
         var maxTs = sp.getLong(KEY_LAST_ADMIN_BASELINE_MS, 0L)
         memberEvents.forEach { (rawId, ts) ->
             val id = rawId.replace("\n", "").trim()
@@ -225,11 +257,21 @@ object BulletinNotificationManager {
             if (ts > maxTs) maxTs = ts
         }
         val effectiveBaseline = if (maxTs > 0L) maxTs else fallbackBaselineMs.coerceAtLeast(1L)
-        writeSeenIdsLocked(context, seenIds) {
+        writeSeenIdsLocked(context, seenIds, KEY_ADMIN_SEEN_EVENT_IDS) {
             putBoolean(KEY_ADMIN_BASELINE_INITIALIZED, true)
             putLong(KEY_LAST_ADMIN_BASELINE_MS, effectiveBaseline)
         }
         true
+    }
+
+    fun isEventAlreadySeen(
+        context: Context,
+        eventId: String,
+        isMemberRegistration: Boolean = false
+    ): Boolean = synchronized(eventDedupLock) {
+        val cleanId = eventId.replace("\n", "").trim()
+        if (cleanId.isEmpty()) return@synchronized false
+        cleanId in readSeenIdsLocked(context, seenKeyFor(isMemberRegistration))
     }
 
     fun shouldCheckNewEvent(
@@ -242,7 +284,8 @@ object BulletinNotificationManager {
         if (cleanId.isEmpty()) return@synchronized false
 
         val sp = prefs(context)
-        val seenIds = readSeenIdsLocked(context)
+        val key = seenKeyFor(isMemberRegistration)
+        val seenIds = readSeenIdsLocked(context, key)
         if (cleanId in seenIds) return@synchronized false
 
         val baselineMs = if (isMemberRegistration) {
@@ -258,14 +301,16 @@ object BulletinNotificationManager {
 
     fun markEventSeen(
         context: Context,
-        eventId: String
+        eventId: String,
+        isMemberRegistration: Boolean = false
     ) = synchronized(eventDedupLock) {
         val cleanId = eventId.replace("\n", "").trim()
         if (cleanId.isEmpty()) return@synchronized
-        val seenIds = readSeenIdsLocked(context)
+        val key = seenKeyFor(isMemberRegistration)
+        val seenIds = readSeenIdsLocked(context, key)
         if (cleanId !in seenIds) {
             seenIds.add(cleanId)
-            writeSeenIdsLocked(context, seenIds)
+            writeSeenIdsLocked(context, seenIds, key)
         }
     }
 
@@ -279,7 +324,8 @@ object BulletinNotificationManager {
         if (cleanId.isEmpty()) return@synchronized false
 
         val sp = prefs(context)
-        val seenIds = readSeenIdsLocked(context)
+        val key = seenKeyFor(isMemberRegistration)
+        val seenIds = readSeenIdsLocked(context, key)
         if (cleanId in seenIds) return@synchronized false
 
         val baselineMs = if (isMemberRegistration) {
@@ -289,13 +335,36 @@ object BulletinNotificationManager {
         }
         if (baselineMs <= 0L || createdAtMs in 1L..baselineMs) {
             seenIds.add(cleanId)
-            writeSeenIdsLocked(context, seenIds)
+            writeSeenIdsLocked(context, seenIds, key)
             return@synchronized false
         }
 
         seenIds.add(cleanId)
-        writeSeenIdsLocked(context, seenIds)
+        writeSeenIdsLocked(context, seenIds, key)
         true
+    }
+
+    fun syncBackgroundAndPublicTopicsOnLaunch(context: Context, userId: String?) {
+        val appContext = context.applicationContext
+        ensureNotificationChannel(appContext)
+        prepareSessionForUser(appContext, userId)
+        val masterEnabled = isMasterPushEnabled(appContext)
+        val optedOut = hasUserOptedOut(appContext)
+        if (masterEnabled && !optedOut) {
+            syncTopicSubscriptions(
+                context = appContext,
+                newsEnabled = isNewsNotificationsEnabled(appContext),
+                schedulesEnabled = isScheduleNotificationsEnabled(appContext),
+                galleryEnabled = isGalleryNotificationsEnabled(appContext),
+                infoEnabled = isInfoNotificationsEnabled(appContext),
+                isAdmin = !userId.isNullOrBlank() && isAdminCached(appContext),
+                masterEnabled = true,
+                optedOut = false
+            )
+            if (!isBaselineInitialized(appContext) && hasNotificationPermission(appContext)) {
+                triggerImmediateBackgroundSync(appContext, delaySeconds = 0L)
+            }
+        }
     }
 
     fun scheduleBackgroundSync(context: Context) {
@@ -312,10 +381,11 @@ object BulletinNotificationManager {
                 15, TimeUnit.MINUTES
             )
                 .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
                 BACKGROUND_SYNC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request
             )
         }.onFailure { err ->
@@ -323,10 +393,44 @@ object BulletinNotificationManager {
         }
     }
 
+    fun triggerImmediateBackgroundSync(
+        context: Context,
+        delaySeconds: Long = 0L
+    ) {
+        val appContext = context.applicationContext
+        if (!isMasterPushEnabled(appContext) || !hasNotificationPermission(appContext)) {
+            return
+        }
+        runCatching {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val builder = OneTimeWorkRequestBuilder<BulletinBackgroundSyncWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+            val workName = if (delaySeconds > 0L) {
+                builder.setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+                POST_CLOSE_SYNC_WORK_NAME
+            } else {
+                builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                IMMEDIATE_SYNC_WORK_NAME
+            }
+            WorkManager.getInstance(appContext).enqueueUniqueWork(
+                workName,
+                ExistingWorkPolicy.REPLACE,
+                builder.build()
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Gagal menjalankan penyegerakan segera WorkManager: ${err.message}")
+        }
+    }
+
     fun cancelBackgroundSync(context: Context) {
         runCatching {
-            WorkManager.getInstance(context.applicationContext)
-                .cancelUniqueWork(BACKGROUND_SYNC_WORK_NAME)
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(BACKGROUND_SYNC_WORK_NAME)
+            wm.cancelUniqueWork(IMMEDIATE_SYNC_WORK_NAME)
+            wm.cancelUniqueWork(POST_CLOSE_SYNC_WORK_NAME)
         }.onFailure { err ->
             Log.w(TAG, "Gagal membatalkan penyegerakan latar WorkManager: ${err.message}")
         }
@@ -336,6 +440,8 @@ object BulletinNotificationManager {
         context: Context,
         newsEnabled: Boolean,
         schedulesEnabled: Boolean,
+        galleryEnabled: Boolean = isGalleryNotificationsEnabled(context),
+        infoEnabled: Boolean = isInfoNotificationsEnabled(context),
         masterEnabled: Boolean = isMasterPushEnabled(context),
         optedOut: Boolean = hasUserOptedOut(context)
     ) {
@@ -344,6 +450,8 @@ object BulletinNotificationManager {
             putBoolean(KEY_USER_OPTED_OUT, optedOut)
             putBoolean(KEY_NEWS_ENABLED, newsEnabled)
             putBoolean(KEY_SCHEDULES_ENABLED, schedulesEnabled)
+            putBoolean(KEY_GALLERY_ENABLED, galleryEnabled)
+            putBoolean(KEY_INFO_ENABLED, infoEnabled)
         }
     }
 
@@ -352,6 +460,8 @@ object BulletinNotificationManager {
             context = context,
             newsEnabled = false,
             schedulesEnabled = false,
+            galleryEnabled = false,
+            infoEnabled = false,
             masterEnabled = false,
             optedOut = true
         )
@@ -360,6 +470,8 @@ object BulletinNotificationManager {
             context = context,
             newsEnabled = false,
             schedulesEnabled = false,
+            galleryEnabled = false,
+            infoEnabled = false,
             isAdmin = false,
             masterEnabled = false,
             optedOut = true
@@ -370,20 +482,28 @@ object BulletinNotificationManager {
         context: Context,
         newsEnabled: Boolean = true,
         schedulesEnabled: Boolean = true,
+        galleryEnabled: Boolean = true,
+        infoEnabled: Boolean = true,
         isAdmin: Boolean = false
     ) {
-        val resolvedNews = if (!newsEnabled && !schedulesEnabled) true else newsEnabled
-        val resolvedSchedules = if (!newsEnabled && !schedulesEnabled) true else schedulesEnabled
+        val noneSelected = !anyPublicCategoryEnabled(newsEnabled, schedulesEnabled, galleryEnabled, infoEnabled)
+        val resolvedNews = if (noneSelected) true else newsEnabled
+        val resolvedSchedules = if (noneSelected) true else schedulesEnabled
+        val resolvedGallery = if (noneSelected) true else galleryEnabled
+        val resolvedInfo = if (noneSelected) true else infoEnabled
         ensureNotificationChannel(context)
         syncTopicSubscriptions(
             context = context,
             newsEnabled = resolvedNews,
             schedulesEnabled = resolvedSchedules,
+            galleryEnabled = resolvedGallery,
+            infoEnabled = resolvedInfo,
             isAdmin = isAdmin,
             masterEnabled = true,
             optedOut = false
         )
         scheduleBackgroundSync(context)
+        triggerImmediateBackgroundSync(context, delaySeconds = 0L)
     }
 
     fun buildTokenDocId(token: String): String {
@@ -464,6 +584,8 @@ object BulletinNotificationManager {
             type.equals(TYPE_MEMBER_REGISTERED, ignoreCase = true) -> true
             type.equals(TYPE_APP_UPDATE, ignoreCase = true) -> true
             type.equals(TYPE_SCHEDULE, ignoreCase = true) -> isScheduleNotificationsEnabled(context)
+            type.equals(TYPE_GALLERY, ignoreCase = true) -> isGalleryNotificationsEnabled(context)
+            type.equals(TYPE_INFO, ignoreCase = true) -> isInfoNotificationsEnabled(context)
             else -> isNewsNotificationsEnabled(context)
         }
     }
@@ -492,6 +614,8 @@ object BulletinNotificationManager {
         context: Context,
         newsEnabled: Boolean,
         schedulesEnabled: Boolean,
+        galleryEnabled: Boolean = isGalleryNotificationsEnabled(context),
+        infoEnabled: Boolean = isInfoNotificationsEnabled(context),
         isAdmin: Boolean = false,
         masterEnabled: Boolean = isMasterPushEnabled(context),
         optedOut: Boolean = hasUserOptedOut(context)
@@ -500,6 +624,8 @@ object BulletinNotificationManager {
             context = context,
             newsEnabled = newsEnabled,
             schedulesEnabled = schedulesEnabled,
+            galleryEnabled = galleryEnabled,
+            infoEnabled = infoEnabled,
             masterEnabled = masterEnabled,
             optedOut = optedOut
         )
@@ -513,6 +639,8 @@ object BulletinNotificationManager {
         }
         val effectiveNews = masterEnabled && newsEnabled
         val effectiveSchedules = masterEnabled && schedulesEnabled
+        val effectiveGallery = masterEnabled && galleryEnabled
+        val effectiveInfo = masterEnabled && infoEnabled
         val effectiveAdmin = masterEnabled && isAdmin
 
         try {
@@ -531,6 +659,22 @@ object BulletinNotificationManager {
             } else {
                 messaging.unsubscribeFromTopic(TOPIC_SCHEDULES)
                     .addOnFailureListener { Log.w(TAG, "Gagal berhenti melanggan $TOPIC_SCHEDULES", it) }
+            }
+
+            if (effectiveGallery) {
+                messaging.subscribeToTopic(TOPIC_GALLERY)
+                    .addOnFailureListener { Log.w(TAG, "Gagal melanggan topik $TOPIC_GALLERY", it) }
+            } else {
+                messaging.unsubscribeFromTopic(TOPIC_GALLERY)
+                    .addOnFailureListener { Log.w(TAG, "Gagal berhenti melanggan $TOPIC_GALLERY", it) }
+            }
+
+            if (effectiveInfo) {
+                messaging.subscribeToTopic(TOPIC_INFO)
+                    .addOnFailureListener { Log.w(TAG, "Gagal melanggan topik $TOPIC_INFO", it) }
+            } else {
+                messaging.unsubscribeFromTopic(TOPIC_INFO)
+                    .addOnFailureListener { Log.w(TAG, "Gagal berhenti melanggan $TOPIC_INFO", it) }
             }
 
             if (effectiveAdmin) {
@@ -586,8 +730,8 @@ object BulletinNotificationManager {
                 "SIB Toburon Notifications Active"
             ),
             body = AppLanguageManager.tr(
-                "Anda akan menerima makluman masa nyata apabila berita atau jadual baharu diterbitkan.",
-                "You will receive real-time alerts whenever a new news post or church event is published."
+                "Anda akan menerima makluman apabila berita, jadual, galeri, atau info baharu diterbitkan.",
+                "You will receive alerts whenever new news, schedules, gallery photos, or info entries are published."
             ),
             forceBypassCategoryCheck = true
         )
@@ -645,12 +789,16 @@ object BulletinNotificationManager {
             type.equals(TYPE_MEMBER_REGISTERED, ignoreCase = true) -> TYPE_MEMBER_REGISTERED
             type.equals(TYPE_APP_UPDATE, ignoreCase = true) -> TYPE_APP_UPDATE
             type.equals(TYPE_SCHEDULE, ignoreCase = true) -> TYPE_SCHEDULE
+            type.equals(TYPE_GALLERY, ignoreCase = true) -> TYPE_GALLERY
+            type.equals(TYPE_INFO, ignoreCase = true) -> TYPE_INFO
             else -> TYPE_NEWS
         }
 
         if (!forceBypassCategoryCheck) {
             if (normalizedType == TYPE_NEWS && !isNewsNotificationsEnabled(appContext)) return
             if (normalizedType == TYPE_SCHEDULE && !isScheduleNotificationsEnabled(appContext)) return
+            if (normalizedType == TYPE_GALLERY && !isGalleryNotificationsEnabled(appContext)) return
+            if (normalizedType == TYPE_INFO && !isInfoNotificationsEnabled(appContext)) return
         }
         if (!hasNotificationPermission(appContext)) return
 

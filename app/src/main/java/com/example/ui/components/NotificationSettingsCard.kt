@@ -4,37 +4,31 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -50,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -60,7 +55,12 @@ import com.example.ui.i18n.tr
 @Composable
 fun NotificationSettingsCard(
     isAdmin: Boolean,
-    onPreferencesUpdated: (newsEnabled: Boolean, schedulesEnabled: Boolean) -> Unit,
+    onPreferencesUpdated: (
+        newsEnabled: Boolean,
+        schedulesEnabled: Boolean,
+        galleryEnabled: Boolean,
+        infoEnabled: Boolean
+    ) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -72,39 +72,26 @@ fun NotificationSettingsCard(
     var masterEnabled by remember {
         mutableStateOf(BulletinNotificationManager.isMasterPushEnabled(context))
     }
-    var newsEnabled by remember {
-        mutableStateOf(BulletinNotificationManager.isNewsNotificationsEnabled(context))
-    }
-    var schedulesEnabled by remember {
-        mutableStateOf(BulletinNotificationManager.isScheduleNotificationsEnabled(context))
-    }
-    var shouldOpenSettings by remember {
-        mutableStateOf(BulletinNotificationManager.shouldOpenSystemSettingsForPermission(context))
-    }
-    var testSentFeedback by remember { mutableStateOf(false) }
 
     fun refreshLocalState(syncIfPermitted: Boolean = false) {
         val prevPerm = hasPermission
         hasPermission = BulletinNotificationManager.hasNotificationPermission(context)
         masterEnabled = BulletinNotificationManager.isMasterPushEnabled(context)
-        newsEnabled = BulletinNotificationManager.isNewsNotificationsEnabled(context)
-        schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(context)
-        shouldOpenSettings = BulletinNotificationManager.shouldOpenSystemSettingsForPermission(context)
         if (syncIfPermitted && !prevPerm && hasPermission && masterEnabled) {
             BulletinNotificationManager.ensureNotificationChannel(context)
-            BulletinNotificationManager.syncTopicSubscriptions(
+            BulletinNotificationManager.optInPushNotifications(
                 context = context,
-                newsEnabled = newsEnabled,
-                schedulesEnabled = schedulesEnabled,
-                isAdmin = isAdmin,
-                masterEnabled = true,
-                optedOut = false
+                newsEnabled = true,
+                schedulesEnabled = true,
+                galleryEnabled = true,
+                infoEnabled = true,
+                isAdmin = isAdmin
             )
-            onPreferencesUpdated(newsEnabled, schedulesEnabled)
+            onPreferencesUpdated(true, true, true, true)
         }
     }
 
-    // Refresh permission & saved preferences whenever user returns from Android system settings
+    // Refresh permission & saved preference whenever user returns from Android system settings
     DisposableEffect(lifecycleOwner, context, isAdmin) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -120,20 +107,17 @@ fun NotificationSettingsCard(
     ) { granted ->
         BulletinNotificationManager.markPermissionRequested(context)
         hasPermission = granted && BulletinNotificationManager.hasNotificationPermission(context)
-        shouldOpenSettings = BulletinNotificationManager.shouldOpenSystemSettingsForPermission(context)
         if (hasPermission) {
             masterEnabled = true
-            if (!newsEnabled && !schedulesEnabled) {
-                newsEnabled = true
-                schedulesEnabled = true
-            }
             BulletinNotificationManager.optInPushNotifications(
                 context = context,
-                newsEnabled = newsEnabled,
-                schedulesEnabled = schedulesEnabled,
+                newsEnabled = true,
+                schedulesEnabled = true,
+                galleryEnabled = true,
+                infoEnabled = true,
                 isAdmin = isAdmin
             )
-            onPreferencesUpdated(newsEnabled, schedulesEnabled)
+            onPreferencesUpdated(true, true, true, true)
         }
     }
 
@@ -148,406 +132,105 @@ fun NotificationSettingsCard(
         }
     }
 
-    val anyCategoryEnabled = newsEnabled || schedulesEnabled
-    val isPushActive = hasPermission && masterEnabled && anyCategoryEnabled
-
-    val statusBadgeText = when {
-        !masterEnabled -> tr("Dimatikan", "Opted Out")
-        !hasPermission -> tr("Belum Aktif", "Inactive")
-        !anyCategoryEnabled -> tr("Tiada Kategori", "Muted")
-        else -> tr("Aktif", "Active")
-    }
-    val statusBadgeBg = when {
-        isPushActive -> MaterialTheme.colorScheme.primaryContainer
-        !masterEnabled -> MaterialTheme.colorScheme.surfaceVariant
-        !hasPermission -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val statusBadgeFg = when {
-        isPushActive -> MaterialTheme.colorScheme.onPrimaryContainer
-        !masterEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-        !hasPermission -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val statusDescription = when {
-        !masterEnabled -> tr(
-            "Anda telah memilih keluar daripada notifikasi tolak. Hidupkan suis di bawah bila-bila masa untuk menerima berita dan jadual baharu SIB Toburon.",
-            "You have opted out of push notifications. Turn on the switch below anytime to receive new SIB Toburon bulletins and events."
-        )
-        !hasPermission -> tr(
-            "Aktifkan kebenaran notifikasi peranti agar tidak terlepas warta jemaat dan jadual ibadah terbaharu SIB Toburon.",
-            "Enable device notification permission so you never miss the latest SIB Toburon bulletins and worship events."
-        )
-        !anyCategoryEnabled -> tr(
-            "Notifikasi utama aktif tetapi tiada kategori dipilih. Hidupkan sekurang-kurangnya satu kategori di bawah.",
-            "Push notifications are on, but no categories are selected. Turn on at least one category below."
-        )
-        newsEnabled && schedulesEnabled -> tr(
-            "Notifikasi masa nyata aktif untuk Berita & Jadual Kegiatan.",
-            "Real-time push alerts are active for News & Event Schedules."
-        )
-        newsEnabled -> tr(
-            "Notifikasi masa nyata aktif untuk Berita & Warta sahaja.",
-            "Real-time push alerts are active for News & Bulletins only."
-        )
-        else -> tr(
-            "Notifikasi masa nyata aktif untuk Jadual Kegiatan sahaja.",
-            "Real-time push alerts are active for Event Schedules only."
-        )
-    }
+    val isPushActive = masterEnabled && hasPermission
 
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("notification_settings_card")
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(20.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (isPushActive) Icons.Filled.NotificationsActive
-                        else Icons.Filled.NotificationsOff,
-                        contentDescription = null,
-                        tint = if (isPushActive) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = tr("Notifikasi Tolak (FCM)", "Push Notifications (FCM)"),
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = statusBadgeBg,
-                    modifier = Modifier.testTag("notif_status_badge")
-                ) {
-                    Text(
-                        text = statusBadgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusBadgeFg,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = statusDescription,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Prominent Master Opt-In / Opt-Out Switch Panel
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 color = if (isPushActive) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    MaterialTheme.colorScheme.primaryContainer
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    MaterialTheme.colorScheme.surfaceVariant
                 },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isPushActive) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.size(36.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Terima Notifikasi Tolak", "Receive Push Notifications"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (masterEnabled && hasPermission) {
-                                tr("Hidup • Matikan di sini untuk berhenti menerima", "On • Turn off here to opt out anytime")
-                            } else if (!masterEnabled) {
-                                tr("Dimatikan (Keluar) • Hidupkan untuk kekal terkini", "Disabled (Opted out) • Turn on to stay updated")
-                            } else {
-                                tr("Hidupkan kebenaran peranti untuk mengaktifkan", "Allow device permission to activate")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(
-                        checked = masterEnabled && hasPermission,
-                        onCheckedChange = { enable ->
-                            testSentFeedback = false
-                            if (!enable) {
-                                // Explicit opt-out
-                                masterEnabled = false
-                                newsEnabled = false
-                                schedulesEnabled = false
-                                BulletinNotificationManager.optOutPushNotifications(context)
-                                onPreferencesUpdated(false, false)
-                            } else {
-                                masterEnabled = true
-                                if (!newsEnabled && !schedulesEnabled) {
-                                    newsEnabled = true
-                                    schedulesEnabled = true
-                                }
-                                if (hasPermission) {
-                                    BulletinNotificationManager.optInPushNotifications(
-                                        context = context,
-                                        newsEnabled = newsEnabled,
-                                        schedulesEnabled = schedulesEnabled,
-                                        isAdmin = isAdmin
-                                    )
-                                    onPreferencesUpdated(newsEnabled, schedulesEnabled)
-                                } else {
-                                    BulletinNotificationManager.savePreferences(
-                                        context = context,
-                                        newsEnabled = newsEnabled,
-                                        schedulesEnabled = schedulesEnabled,
-                                        masterEnabled = true,
-                                        optedOut = false
-                                    )
-                                    requestOrOpenNotificationSettings()
-                                }
-                            }
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPushActive) {
+                            Icons.Filled.NotificationsActive
+                        } else {
+                            Icons.Filled.NotificationsOff
                         },
-                        modifier = Modifier.testTag("master_push_switch")
+                        contentDescription = null,
+                        tint = if (isPushActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
 
-            // Action button whenever OS notification permission is missing
-            if (!hasPermission) {
-                Button(
-                    onClick = {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("Notifikasi Tolak", "Push Notification"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = tr("Terima Notifikasi Tolak", "Receive Push Notification"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Switch(
+                checked = isPushActive,
+                onCheckedChange = { enable ->
+                    if (!enable) {
+                        masterEnabled = false
+                        BulletinNotificationManager.optOutPushNotifications(context)
+                        onPreferencesUpdated(false, false, false, false)
+                    } else {
                         masterEnabled = true
-                        if (!newsEnabled && !schedulesEnabled) {
-                            newsEnabled = true
-                            schedulesEnabled = true
-                        }
-                        BulletinNotificationManager.savePreferences(
-                            context = context,
-                            newsEnabled = newsEnabled,
-                            schedulesEnabled = schedulesEnabled,
-                            masterEnabled = true,
-                            optedOut = false
-                        )
-                        requestOrOpenNotificationSettings()
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("enable_notif_permission_button")
-                ) {
-                    Icon(
-                        imageVector = if (shouldOpenSettings) Icons.Filled.Settings else Icons.Filled.NotificationsActive,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (shouldOpenSettings) {
-                            tr("Buka Tetapan Notifikasi Peranti", "Open Device Notification Settings")
-                        } else {
-                            tr("Aktifkan Notifikasi Tolak", "Enable Push Notifications")
-                        },
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            // Category switches (shown when user has not opted out)
-            AnimatedVisibility(visible = masterEnabled) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    // News push toggle
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Newspaper,
-                                contentDescription = null,
-                                tint = if (newsEnabled && hasPermission) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(20.dp)
+                        if (hasPermission) {
+                            BulletinNotificationManager.optInPushNotifications(
+                                context = context,
+                                newsEnabled = true,
+                                schedulesEnabled = true,
+                                galleryEnabled = true,
+                                infoEnabled = true,
+                                isAdmin = isAdmin
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = tr("Berita & Warta Terkini", "Latest Church News & Bulletins"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (newsEnabled) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = if (newsEnabled && hasPermission) {
-                                        tr("Aktif • ", "Active • ") + BulletinNotificationManager.TOPIC_NEWS
-                                    } else {
-                                        tr("Dinyahaktifkan • ", "Disabled • ") + BulletinNotificationManager.TOPIC_NEWS
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = newsEnabled,
-                            onCheckedChange = { checked ->
-                                newsEnabled = checked
-                                val stillEnabled = newsEnabled || schedulesEnabled
-                                masterEnabled = stillEnabled
-                                BulletinNotificationManager.syncTopicSubscriptions(
-                                    context = context,
-                                    newsEnabled = newsEnabled,
-                                    schedulesEnabled = schedulesEnabled,
-                                    isAdmin = isAdmin,
-                                    masterEnabled = stillEnabled,
-                                    optedOut = !stillEnabled
-                                )
-                                onPreferencesUpdated(newsEnabled, schedulesEnabled)
-                            },
-                            modifier = Modifier.testTag("notif_news_switch")
-                        )
-                    }
-
-                    // Schedules push toggle
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarMonth,
-                                contentDescription = null,
-                                tint = if (schedulesEnabled && hasPermission) MaterialTheme.colorScheme.secondary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = tr("Jadual Kegiatan Gereja", "Church Event Schedules"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (schedulesEnabled) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = if (schedulesEnabled && hasPermission) {
-                                        tr("Aktif • ", "Active • ") + BulletinNotificationManager.TOPIC_SCHEDULES
-                                    } else {
-                                        tr("Dinyahaktifkan • ", "Disabled • ") + BulletinNotificationManager.TOPIC_SCHEDULES
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = schedulesEnabled,
-                            onCheckedChange = { checked ->
-                                schedulesEnabled = checked
-                                val stillEnabled = newsEnabled || schedulesEnabled
-                                masterEnabled = stillEnabled
-                                BulletinNotificationManager.syncTopicSubscriptions(
-                                    context = context,
-                                    newsEnabled = newsEnabled,
-                                    schedulesEnabled = schedulesEnabled,
-                                    isAdmin = isAdmin,
-                                    masterEnabled = stillEnabled,
-                                    optedOut = !stillEnabled
-                                )
-                                onPreferencesUpdated(newsEnabled, schedulesEnabled)
-                            },
-                            modifier = Modifier.testTag("notif_schedules_switch")
-                        )
-                    }
-                }
-            }
-
-            if (isPushActive) {
-                OutlinedButton(
-                    onClick = {
-                        testSentFeedback = BulletinNotificationManager.showTestNotification(context)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("test_push_notification_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (testSentFeedback) {
-                            tr("Notifikasi Ujian Dihantar!", "Test Notification Sent!")
+                            onPreferencesUpdated(true, true, true, true)
                         } else {
-                            tr("Hantar Notifikasi Ujian", "Send Test Notification")
+                            BulletinNotificationManager.savePreferences(
+                                context = context,
+                                newsEnabled = true,
+                                schedulesEnabled = true,
+                                galleryEnabled = true,
+                                infoEnabled = true,
+                                masterEnabled = true,
+                                optedOut = false
+                            )
+                            requestOrOpenNotificationSettings()
                         }
-                    )
-                }
-            }
-
-            if (isAdmin) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = tr(
-                            "Info Admin: Setiap Berita atau Jadual yang diterbitkan akan mencetuskan notifikasi masa nyata secara automatik kepada jemaat. Anda juga dilanggan kepada makluman pendaftaran ahli baharu.",
-                            "Admin Info: Every published Bulletin or Event automatically triggers real-time push notifications to the congregation. You are also subscribed to new member registration alerts."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
+                    }
+                },
+                modifier = Modifier.testTag("master_push_switch")
+            )
         }
     }
 }
@@ -555,7 +238,12 @@ fun NotificationSettingsCard(
 @Composable
 fun PushNotificationOptInDialog(
     isAdmin: Boolean,
-    onEnabled: (newsEnabled: Boolean, schedulesEnabled: Boolean) -> Unit,
+    onEnabled: (
+        newsEnabled: Boolean,
+        schedulesEnabled: Boolean,
+        galleryEnabled: Boolean,
+        infoEnabled: Boolean
+    ) -> Unit,
     onOptOut: () -> Unit,
     onDismissForNow: () -> Unit
 ) {
@@ -565,6 +253,12 @@ fun PushNotificationOptInDialog(
     }
     var schedulesSelected by remember {
         mutableStateOf(BulletinNotificationManager.isScheduleNotificationsEnabled(context))
+    }
+    var gallerySelected by remember {
+        mutableStateOf(BulletinNotificationManager.isGalleryNotificationsEnabled(context))
+    }
+    var infoSelected by remember {
+        mutableStateOf(BulletinNotificationManager.isInfoNotificationsEnabled(context))
     }
     val needsSystemSettings = remember(context) {
         BulletinNotificationManager.shouldOpenSystemSettingsForPermission(context)
@@ -579,9 +273,11 @@ fun PushNotificationOptInDialog(
                 context = context,
                 newsEnabled = newsSelected,
                 schedulesEnabled = schedulesSelected,
+                galleryEnabled = gallerySelected,
+                infoEnabled = infoSelected,
                 isAdmin = isAdmin
             )
-            onEnabled(newsSelected, schedulesSelected)
+            onEnabled(newsSelected, schedulesSelected, gallerySelected, infoSelected)
         } else {
             onDismissForNow()
         }
@@ -616,8 +312,8 @@ fun PushNotificationOptInDialog(
             ) {
                 Text(
                     text = tr(
-                        "Terima makluman masa nyata setiap kali warta gereja atau jadual kegiatan baharu diterbitkan agar anda sentiasa terkini.",
-                        "Receive real-time push alerts whenever a new church bulletin or event schedule is published so you stay up to date."
+                        "Terima makluman masa nyata setiap kali warta, jadual kegiatan, foto galeri, atau info baharu diterbitkan walaupun aplikasi ditutup.",
+                        "Receive real-time push alerts whenever new news, event schedules, gallery photos, or info entries are published, even when closed."
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
@@ -674,6 +370,52 @@ fun PushNotificationOptInDialog(
                                 )
                             }
                         }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = gallerySelected,
+                                onCheckedChange = { gallerySelected = it },
+                                modifier = Modifier.testTag("opt_in_gallery_checkbox")
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Column {
+                                Text(
+                                    text = tr("Galeri Foto Gereja", "Church Photo Gallery"),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = tr("Album dan gambar aktiviti terbaharu", "Latest event albums & photos"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = infoSelected,
+                                onCheckedChange = { infoSelected = it },
+                                modifier = Modifier.testTag("opt_in_info_checkbox")
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Column {
+                                Text(
+                                    text = tr("Info & Lirik Lagu", "Info & Song Lyrics"),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = tr("Lirik lagu, panduan, dan checklist baharu", "New lyrics, guides, and checklists"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -704,12 +446,16 @@ fun PushNotificationOptInDialog(
         },
         confirmButton = {
             Button(
-                enabled = newsSelected || schedulesSelected,
+                enabled = BulletinNotificationManager.anyPublicCategoryEnabled(
+                    newsSelected, schedulesSelected, gallerySelected, infoSelected
+                ),
                 onClick = {
                     BulletinNotificationManager.savePreferences(
                         context = context,
                         newsEnabled = newsSelected,
                         schedulesEnabled = schedulesSelected,
+                        galleryEnabled = gallerySelected,
+                        infoEnabled = infoSelected,
                         masterEnabled = true,
                         optedOut = false
                     )

@@ -677,6 +677,32 @@ test("FCM notification_events enforces admin creation & filtered reads; fcm_toke
   });
   await assertSucceeds(publishBatch.commit());
 
+  // Admin can also publish GALLERY & INFO notification_events readable by Guest and Jemaat
+  await assertSucceeds(
+    adminDb.collection("notification_events").doc("notif_gallery_01").set({
+      title: "Foto Galeri Baharu: Kebaktian Belia",
+      body: "Album foto baharu dimuat naik ke Galeri SIB Toburon.",
+      eventType: "GALLERY",
+      targetId: "photo_001",
+      topic: "sib_toburon_gallery",
+      published: true,
+      authorId: ADMIN_UID,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("notification_events").doc("notif_info_01").set({
+      title: "Info / Lirik Baharu: Kuduslah Tuhan",
+      body: "Lirik lagu baharu ditambah di tab Info.",
+      eventType: "INFO",
+      targetId: "LIRIK_LAGU",
+      topic: "sib_toburon_info",
+      published: true,
+      authorId: ADMIN_UID,
+      createdAt: ts,
+    })
+  );
+
   // Guest and Jemaat can read published notification_events via filtered query
   await assertSucceeds(
     guestDb.collection("notification_events").where("published", "==", true).get()
@@ -707,6 +733,8 @@ test("FCM notification_events enforces admin creation & filtered reads; fcm_toke
 
   // Admin CAN delete notification_events
   await assertSucceeds(adminDb.collection("notification_events").doc("notif_01").delete());
+  await assertSucceeds(adminDb.collection("notification_events").doc("notif_gallery_01").delete());
+  await assertSucceeds(adminDb.collection("notification_events").doc("notif_info_01").delete());
 
   // Owner (Alice) can save, update, list, and delete her own FCM token record
   const aliceTokenRef = aliceDb
@@ -2104,13 +2132,38 @@ test("Main tab theme config allows public read and admin-only updates/resets wit
     })
   );
 
-  // Admin CAN reset theme back to default (null imageUrl, imageBase64, taglineMs, taglineEn)
+  // Admin CAN enable/disable christmasMode boolean and invalid types are rejected
   await assertSucceeds(
     adminDb.collection("app_config").doc("main_theme").set({
       imageUrl: null,
       imageBase64: null,
       taglineMs: null,
       taglineEn: null,
+      christmasMode: true,
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(350),
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: null,
+      taglineMs: null,
+      taglineEn: null,
+      christmasMode: "yes",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(320),
+    })
+  );
+
+  // Admin CAN reset theme back to default (null imageUrl, imageBase64, taglineMs, taglineEn, christmasMode=false)
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("main_theme").set({
+      imageUrl: null,
+      imageBase64: null,
+      taglineMs: null,
+      taglineEn: null,
+      christmasMode: false,
       updatedBy: ADMIN_UID,
       updatedAt: pastDate(300),
     })
@@ -2413,12 +2466,570 @@ test("Info checklist sections and items allow public read and admin-only CRUD wi
   await assertSucceeds(adminDb.collection("info_sections").doc("PERSIAPAN_IBADAH").delete());
 });
 
+// 19. Reddit-style Community Discussions & Multi-layer Replies (/discussions/{discussionId}, /discussions/{discussionId}/replies/{replyId})
+test("Discussions allow all signed-in users to create, multi-layer reply, edit/delete own chats, attach small compressed images, and share links", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(JEMAAT_BOB).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(3000);
 
+  // Guest CANNOT create a discussion post
+  await assertFails(
+    guestDb.collection("discussions").doc("disc_guest").set({
+      title: "Perbincangan Tetamu",
+      content: "Tidak sepatutnya dibenarkan.",
+      authorId: "guest",
+      authorName: "Guest",
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Regular signed-in user (Alice) CAN create a discussion post with a clickable link and compressed image
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_001").set({
+      title: "Cadangan Aktiviti Belia Bulan Ini",
+      content: "Shalom! Jom bincang aktiviti kita: https://sibtoburon.example/plan",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      imageBase64: "dGVzdF9jb21wcmVzc2VkX2ltYWdl",
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Bob CAN create an image-only discussion post (with title + compressed image, empty content)
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_002").set({
+      title: "Poster Gotong-Royong Gereja",
+      content: "",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      imageBase64: "dGVzdF9wb3N0ZXI=",
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Reject oversized imageBase64 (> 120000 chars) on discussion post
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_too_big").set({
+      title: "Gambar Terlalu Besar",
+      content: "Ujian had saiz storan.",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      imageBase64: "x".repeat(120001),
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Guest & signed-in users CAN read published discussions via filtered query; unfiltered query fails for non-bootstrapped
+  await assertSucceeds(guestDb.collection("discussions").where("published", "==", true).get());
+  await assertSucceeds(bobDb.collection("discussions").where("published", "==", true).get());
+  await assertFails(bobDb.collection("discussions").get());
 
+  // Author (Alice) CAN edit her own discussion post (setting edited: true); Bob CANNOT edit Alice's post
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_001").update({
+      title: "Cadangan Aktiviti Belia Bulan Ini (Dikemas Kini)",
+      content: "Lihat jadual terkini di https://sibtoburon.example/plan-v2",
+      imageBase64: null,
+      edited: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_001").update({
+      title: "Hijack Perbincangan",
+      content: "Diubah oleh Bob",
+      edited: true,
+      updatedAt: pastDate(1500),
+    })
+  );
 
+  // Multi-layer reply chain: Layer 0 (Bob) -> Layer 1 (Alice) -> Layer 2 (Bob with compressed image)
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l0").set({
+      discussionId: "disc_001",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "Setuju! Saya cadangkan gotong-royong Sabtu pagi.",
+      edited: false,
+      createdAt: pastDate(1800),
+      updatedAt: pastDate(1800),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l1").set({
+      discussionId: "disc_001",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      text: "Idea bagus Bob! Rujuk peta lokasi: https://maps.example/toburon",
+      parentReplyId: "rep_l0",
+      replyToAuthorName: "Bob Toburon",
+      edited: false,
+      createdAt: pastDate(1600),
+      updatedAt: pastDate(1600),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l2").set({
+      discussionId: "disc_001",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "Berikut gambar contoh lokasi:",
+      imageBase64: "cmVwbHlfaW1hZ2VfY29tcHJlc3NlZA==",
+      parentReplyId: "rep_l1",
+      replyToAuthorName: "Alice Toburon",
+      edited: false,
+      createdAt: pastDate(1400),
+      updatedAt: pastDate(1400),
+    })
+  );
 
+  // Reject reply pointing to missing parentReplyId, oversized reply image (> 100000), or Guest reply
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_bad_parent").set({
+      discussionId: "disc_001",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      text: "Balasan yatim",
+      parentReplyId: "non_existent_reply",
+      edited: false,
+      createdAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_big_img").set({
+      discussionId: "disc_001",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      text: "",
+      imageBase64: "y".repeat(100001),
+      edited: false,
+      createdAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    guestDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_guest").set({
+      discussionId: "disc_001",
+      authorId: "guest",
+      authorName: "Guest",
+      text: "Tetamu tidak boleh membalas",
+      edited: false,
+      createdAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
 
+  // Bob CAN edit his own nested reply (rep_l2), Alice CANNOT edit Bob's reply
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l2").update({
+      text: "Lokasi dikemas kini (Sabtu jam 8 pagi).",
+      imageBase64: "cmVwbHlfaW1hZ2VfY29tcHJlc3NlZA==",
+      edited: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l2").update({
+      text: "Hijack balasan Bob",
+      edited: true,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Bob CANNOT delete Alice's reply while discussion exists; Alice CAN delete her own reply
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l1").delete()
+  );
+
+  // Bob can still edit rep_l2 even after its parentReplyId (rep_l1) was deleted
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l2").update({
+      text: "Balasan masih boleh diedit.",
+      edited: true,
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // Owner (Alice) CANNOT delete Bob's individual reply directly while discussion exists,
+  // but CAN atomically delete her own discussion along with all remaining replies in a batch!
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l2").delete()
+  );
+  const cleanupBatch = aliceDb.batch();
+  cleanupBatch.delete(aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l0"));
+  cleanupBatch.delete(aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_l2"));
+  cleanupBatch.delete(aliceDb.collection("discussions").doc("disc_001"));
+  await assertSucceeds(cleanupBatch.commit());
+
+  // Bob CANNOT delete Admin or someone else's post, but Admin CAN delete Bob's post
+  await assertFails(aliceDb.collection("discussions").doc("disc_002").delete());
+  await assertSucceeds(adminDb.collection("discussions").doc("disc_002").delete());
+
+  // Document attachment (PDF, DOCX, TXT) creation, reply attachment, clear-on-edit, and validation rejections
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_doc_pdf").set({
+      title: "Minit Mesyuarat PDF",
+      content: "",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      fileName: "Minit_Mesyuarat.pdf",
+      fileMimeType: "application/pdf",
+      fileSizeBytes: 20480,
+      fileBase64: "gz:H4sIAAAAAAAA/ytJLS4BAA==",
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice can attach DOCX / TXT replies (even with empty text)
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_docx").set({
+      discussionId: "disc_doc_pdf",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "",
+      fileName: "Jadual_Tugasan.docx",
+      fileMimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      fileSizeBytes: 15360,
+      fileBase64: "dGVzdF9kb2N4",
+      edited: false,
+      createdAt: pastDate(1800),
+      updatedAt: pastDate(1800),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_txt").set({
+      discussionId: "disc_doc_pdf",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      text: "Nota ringkas dalam fail teks.",
+      fileName: "Nota_Ibadah.txt",
+      fileMimeType: "text/plain",
+      fileSizeBytes: 512,
+      fileBase64: "Tm90YSBJa2xhcyBTaUIgVG9idXJvbg==",
+      parentReplyId: "rep_docx",
+      replyToAuthorName: "Bob Toburon",
+      edited: false,
+      createdAt: pastDate(1600),
+      updatedAt: pastDate(1600),
+    })
+  );
+
+  // Author can update text & clear file attachment (setting file fields to null)
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_doc_pdf").update({
+      title: "Minit Mesyuarat PDF (Dikemas Kini)",
+      content: "Fail dikeluarkan dan diganti mesej ringkas.",
+      fileName: null,
+      fileMimeType: null,
+      fileSizeBytes: null,
+      fileBase64: null,
+      edited: true,
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // Reject unsupported MIME type (e.g. application/zip)
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_bad_mime").set({
+      title: "Fail ZIP Tidak Dibenarkan",
+      content: "Ujian MIME",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      fileName: "arkib.zip",
+      fileMimeType: "application/zip",
+      fileSizeBytes: 1024,
+      fileBase64: "UEsDBBQ=",
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Reject oversized fileBase64 on post (> 450000) and reply (> 350000)
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_big_file").set({
+      title: "Fail Terlalu Besar",
+      content: "",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      fileName: "terlalu_besar.pdf",
+      fileMimeType: "application/pdf",
+      fileSizeBytes: 500000,
+      fileBase64: "A".repeat(450001),
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file").set({
+      discussionId: "disc_doc_pdf",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "",
+      fileName: "terlalu_besar.txt",
+      fileMimeType: "text/plain",
+      fileSizeBytes: 400000,
+      fileBase64: "B".repeat(350001),
+      edited: false,
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Clean up remaining doc test records
+  const docCleanup = aliceDb.batch();
+  docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_docx"));
+  docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_txt"));
+  docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf"));
+  await assertSucceeds(docCleanup.commit());
+});
+
+// 20. Discussions & Replies Atomic Love/Unlove (/users/{uid}/liked_discussions, /users/{uid}/liked_discussion_replies)
+test("Discussions and replies enforce atomic likesCount updates, legacy compatibility, and anti-abuse Love rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(JEMAAT_BOB).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(8000);
+
+  // Cannot create discussion post with spoofed non-zero likesCount
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_spoof_like").set({
+      title: "Topik Spoof Like",
+      content: "Cuba tipu jumlah like.",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      likesCount: 5,
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Create new discussion post with likesCount: 0 AND a legacy post without likesCount
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_love_01").set({
+      title: "Perbincangan Dengan Love",
+      content: "Sila tekan ikon Love jika setuju.",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      likesCount: 0,
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_love_legacy").set({
+      title: "Perbincangan Lama Tanpa Medan likesCount",
+      content: "Rekod lama sebelum ciri Love.",
+      authorId: JEMAAT_ALICE,
+      authorName: "Alice Toburon",
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Create reply with likesCount: 0 AND legacy reply without likesCount
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_love_01").collection("replies").doc("rep_love_01").set({
+      discussionId: "disc_love_01",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "Setuju sekali!",
+      likesCount: 0,
+      edited: false,
+      createdAt: pastDate(7000),
+      updatedAt: pastDate(7000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_love_01").collection("replies").doc("rep_love_legacy").set({
+      discussionId: "disc_love_01",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "Balasan lama tanpa likesCount.",
+      edited: false,
+      createdAt: pastDate(6500),
+      updatedAt: pastDate(6500),
+    })
+  );
+
+  // Standalone likesCount increment without creating user's like record fails
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_love_01").update({
+      likesCount: 1,
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Unearned unlike fails when Bob hasn't liked disc_love_01
+  await assertFails(
+    bobDb.collection("discussions").doc("disc_love_01").update({
+      likesCount: 0,
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Guest cannot like discussion or write liked_discussions
+  await assertFails(
+    guestDb.collection("users").doc(JEMAAT_BOB).collection("liked_discussions").doc("disc_love_01").set({
+      discussionId: "disc_love_01",
+      createdAt: pastDate(5000),
+    })
+  );
+
+  // Bob CANNOT write into Alice's liked_discussions
+  await assertFails(
+    bobDb.collection("users").doc(JEMAAT_ALICE).collection("liked_discussions").doc("disc_love_01").set({
+      discussionId: "disc_love_01",
+      createdAt: pastDate(5000),
+    })
+  );
+
+  // Atomic batch Love (+1) by Bob on disc_love_01 succeeds
+  const bobLikePost = bobDb.batch();
+  const t1 = pastDate(4500);
+  bobLikePost.set(
+    bobDb.collection("users").doc(JEMAAT_BOB).collection("liked_discussions").doc("disc_love_01"),
+    { discussionId: "disc_love_01", createdAt: t1 }
+  );
+  bobLikePost.update(bobDb.collection("discussions").doc("disc_love_01"), {
+    likesCount: 1,
+    updatedAt: t1,
+  });
+  await assertSucceeds(bobLikePost.commit());
+
+  // Double-like by Bob fails (liked_discussions/disc_love_01 already exists)
+  const bobDoubleLike = bobDb.batch();
+  bobDoubleLike.set(
+    bobDb.collection("users").doc(JEMAAT_BOB).collection("liked_discussions").doc("disc_love_01"),
+    { discussionId: "disc_love_01", createdAt: pastDate(4000) }
+  );
+  bobDoubleLike.update(bobDb.collection("discussions").doc("disc_love_01"), {
+    likesCount: 2,
+    updatedAt: pastDate(4000),
+  });
+  await assertFails(bobDoubleLike.commit());
+
+  // Alice CAN Love legacy discussion (missing likesCount treated as 0 -> 1)
+  const aliceLikeLegacy = aliceDb.batch();
+  const t2 = pastDate(3800);
+  aliceLikeLegacy.set(
+    aliceDb.collection("users").doc(JEMAAT_ALICE).collection("liked_discussions").doc("disc_love_legacy"),
+    { discussionId: "disc_love_legacy", createdAt: t2 }
+  );
+  aliceLikeLegacy.update(aliceDb.collection("discussions").doc("disc_love_legacy"), {
+    likesCount: 1,
+    updatedAt: t2,
+  });
+  await assertSucceeds(aliceLikeLegacy.commit());
+
+  // Author Alice CANNOT tamper with likesCount during a normal post edit
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_love_01").update({
+      title: "Perbincangan Dengan Love (Diedit)",
+      content: "Cuba ubah likesCount masa edit.",
+      likesCount: 99,
+      edited: true,
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Alice CAN Unlove disc_love_01 ONLY after she liked it; cannot decrement Bob's like without her own
+  const aliceFakeUnlike = aliceDb.batch();
+  aliceFakeUnlike.delete(
+    aliceDb.collection("users").doc(JEMAAT_ALICE).collection("liked_discussions").doc("disc_love_01")
+  );
+  aliceFakeUnlike.update(aliceDb.collection("discussions").doc("disc_love_01"), {
+    likesCount: 0,
+    updatedAt: pastDate(3400),
+  });
+  await assertFails(aliceFakeUnlike.commit());
+
+  // Bob CAN atomically Unlove disc_love_01 (1 -> 0)
+  const bobUnlikePost = bobDb.batch();
+  bobUnlikePost.delete(
+    bobDb.collection("users").doc(JEMAAT_BOB).collection("liked_discussions").doc("disc_love_01")
+  );
+  bobUnlikePost.update(bobDb.collection("discussions").doc("disc_love_01"), {
+    likesCount: 0,
+    updatedAt: pastDate(3200),
+  });
+  await assertSucceeds(bobUnlikePost.commit());
+
+  // Atomic Love (+1) & Unlove (-1) on DiscussionReply (both normal and legacy)
+  const compositeKey = "disc_love_01__rep_love_01";
+  const aliceLikeReply = aliceDb.batch();
+  const t3 = pastDate(2800);
+  aliceLikeReply.set(
+    aliceDb.collection("users").doc(JEMAAT_ALICE).collection("liked_discussion_replies").doc(compositeKey),
+    { discussionId: "disc_love_01", replyId: "rep_love_01", createdAt: t3 }
+  );
+  aliceLikeReply.update(
+    aliceDb.collection("discussions").doc("disc_love_01").collection("replies").doc("rep_love_01"),
+    { likesCount: 1, updatedAt: t3 }
+  );
+  await assertSucceeds(aliceLikeReply.commit());
+
+  // Mismatched composite key in liked_discussion_replies fails
+  await assertFails(
+    bobDb.collection("users").doc(JEMAAT_BOB).collection("liked_discussion_replies").doc("wrong_key_01").set({
+      discussionId: "disc_love_01",
+      replyId: "rep_love_01",
+      createdAt: pastDate(2600),
+    })
+  );
+
+  // Alice CAN Love legacy reply (missing likesCount -> 1)
+  const legacyReplyKey = "disc_love_01__rep_love_legacy";
+  const aliceLikeLegacyReply = aliceDb.batch();
+  const t4 = pastDate(2400);
+  aliceLikeLegacyReply.set(
+    aliceDb.collection("users").doc(JEMAAT_ALICE).collection("liked_discussion_replies").doc(legacyReplyKey),
+    { discussionId: "disc_love_01", replyId: "rep_love_legacy", createdAt: t4 }
+  );
+  aliceLikeLegacyReply.update(
+    aliceDb.collection("discussions").doc("disc_love_01").collection("replies").doc("rep_love_legacy"),
+    { likesCount: 1, updatedAt: t4 }
+  );
+  await assertSucceeds(aliceLikeLegacyReply.commit());
+
+  // Alice CAN atomically Unlove rep_love_01 (1 -> 0)
+  const aliceUnlikeReply = aliceDb.batch();
+  aliceUnlikeReply.delete(
+    aliceDb.collection("users").doc(JEMAAT_ALICE).collection("liked_discussion_replies").doc(compositeKey)
+  );
+  aliceUnlikeReply.update(
+    aliceDb.collection("discussions").doc("disc_love_01").collection("replies").doc("rep_love_01"),
+    { likesCount: 0, updatedAt: pastDate(2000) }
+  );
+  await assertSucceeds(aliceUnlikeReply.commit());
+});

@@ -16,6 +16,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidCompositeId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 258 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function existingLikesCount(data) {
+      return ('likesCount' in data && data.likesCount is int) ? data.likesCount : 0;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -64,6 +72,91 @@ service cloud.firestore {
         (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDiscussionAttachment(data, maxBase64Len) {
+      return (!('fileBase64' in data) || data.fileBase64 == null || (
+          data.fileBase64 is string &&
+          data.fileBase64.size() >= 1 &&
+          data.fileBase64.size() <= maxBase64Len &&
+          'fileName' in data && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+          'fileMimeType' in data && data.fileMimeType in [
+            'application/pdf',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'text/plain'
+          ] &&
+          (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 10485760))
+        )) &&
+        (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 180)) &&
+        (!('fileMimeType' in data) || data.fileMimeType == null || data.fileMimeType in [
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'text/plain'
+        ]) &&
+        (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 10485760));
+    }
+
+    function isValidDiscussionPost(data) {
+      return data.title is string &&
+        data.title.size() >= 3 &&
+        data.title.size() <= 160 &&
+        data.content is string &&
+        data.content.size() <= 4000 &&
+        isValidId(data.authorId) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 80 &&
+        (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 120000)) &&
+        isValidDiscussionAttachment(data, 450000) &&
+        (
+          data.content.size() >= 1 ||
+          ('imageBase64' in data && data.imageBase64 != null && data.imageBase64.size() >= 1) ||
+          ('fileBase64' in data && data.fileBase64 != null && data.fileBase64.size() >= 1)
+        ) &&
+        (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000)) &&
+        data.edited is bool &&
+        data.published is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDiscussionReply(data, expectedDiscussionId) {
+      return isValidId(data.discussionId) &&
+        data.discussionId == expectedDiscussionId &&
+        isValidId(data.authorId) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 80 &&
+        data.text is string &&
+        data.text.size() <= 2000 &&
+        (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 100000)) &&
+        isValidDiscussionAttachment(data, 350000) &&
+        (
+          data.text.size() >= 1 ||
+          ('imageBase64' in data && data.imageBase64 != null && data.imageBase64.size() >= 1) ||
+          ('fileBase64' in data && data.fileBase64 != null && data.fileBase64.size() >= 1)
+        ) &&
+        (!('parentReplyId' in data) || data.parentReplyId == null || isValidId(data.parentReplyId)) &&
+        (!('replyToAuthorName' in data) || data.replyToAuthorName == null || (
+          data.replyToAuthorName is string &&
+          data.replyToAuthorName.size() >= 1 &&
+          data.replyToAuthorName.size() <= 80
+        )) &&
+        (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000)) &&
+        data.edited is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function canReadDiscussion(discussionId) {
+      return isValidId(discussionId) &&
+        exists(/databases/$(database)/documents/discussions/$(discussionId)) && (
+          get(/databases/$(database)/documents/discussions/$(discussionId)).data.published == true ||
+          (isSignedIn() && (
+            get(/databases/$(database)/documents/discussions/$(discussionId)).data.authorId == request.auth.uid ||
+            isAdmin()
+          ))
+        );
     }
 
     function isValidNewsComment(data, expectedNewsId) {
@@ -185,12 +278,31 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidDiscussionPostLike(data, expectedDiscussionId) {
+      return isValidId(data.discussionId) &&
+        data.discussionId == expectedDiscussionId &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDiscussionReplyLike(data, expectedCompositeId) {
+      return isValidId(data.discussionId) &&
+        isValidId(data.replyId) &&
+        (data.discussionId + '__' + data.replyId) == expectedCompositeId &&
+        isValidTimestamp(data.createdAt);
+    }
+
     function isValidNotificationEvent(data) {
       return data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
         data.body is string && data.body.size() >= 2 && data.body.size() <= 320 &&
-        data.eventType in ['NEWS', 'SCHEDULE', 'MEMBER_REGISTERED'] &&
+        data.eventType in ['NEWS', 'SCHEDULE', 'GALLERY', 'INFO', 'MEMBER_REGISTERED'] &&
         isValidId(data.targetId) &&
-        data.topic in ['sib_toburon_news', 'sib_toburon_schedules', 'sib_toburon_admin_members'] &&
+        data.topic in [
+          'sib_toburon_news',
+          'sib_toburon_schedules',
+          'sib_toburon_gallery',
+          'sib_toburon_info',
+          'sib_toburon_admin_members'
+        ] &&
         data.published is bool &&
         isValidId(data.authorId) &&
         isValidTimestamp(data.createdAt);
@@ -316,6 +428,7 @@ service cloud.firestore {
         (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 260000)) &&
         (!('taglineMs' in data) || data.taglineMs == null || (data.taglineMs is string && data.taglineMs.size() <= 120)) &&
         (!('taglineEn' in data) || data.taglineEn == null || (data.taglineEn is string && data.taglineEn.size() <= 120)) &&
+        (!('christmasMode' in data) || data.christmasMode is bool) &&
         isValidId(data.updatedBy) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -656,6 +769,32 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/gallery_photos/$(photoId));
       }
 
+      // 7b. Status Suka Perbincangan (/users/{userId}/liked_discussions/{discussionId})
+      match /liked_discussions/{discussionId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(discussionId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(discussionId) &&
+          isValidDiscussionPostLike(incoming(), discussionId) &&
+          incoming().keys().hasAll(['discussionId', 'createdAt']) &&
+          incoming().keys().hasOnly(['discussionId', 'createdAt']) &&
+          exists(/databases/$(database)/documents/discussions/$(discussionId));
+      }
+
+      // 7c. Status Suka Balasan Perbincangan (/users/{userId}/liked_discussion_replies/{replyLikeId})
+      match /liked_discussion_replies/{replyLikeId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidCompositeId(replyLikeId);
+
+        allow create: if isOwner(userId) &&
+          isValidCompositeId(replyLikeId) &&
+          isValidDiscussionReplyLike(incoming(), replyLikeId) &&
+          incoming().keys().hasAll(['discussionId', 'replyId', 'createdAt']) &&
+          incoming().keys().hasOnly(['discussionId', 'replyId', 'createdAt']) &&
+          exists(/databases/$(database)/documents/discussions/$(incoming().discussionId)/replies/$(incoming().replyId));
+      }
+
       // 8. Token FCM & Preferensi Notifikasi (/users/{userId}/fcm_tokens/{tokenId})
       match /fcm_tokens/{tokenId} {
         allow list: if isOwner(userId);
@@ -697,8 +836,13 @@ service cloud.firestore {
             incoming().authorId == request.auth.uid && (
               (isAdmin() &&
                 incoming().published == true &&
-                incoming().eventType in ['NEWS', 'SCHEDULE'] &&
-                incoming().topic in ['sib_toburon_news', 'sib_toburon_schedules']) ||
+                incoming().eventType in ['NEWS', 'SCHEDULE', 'GALLERY', 'INFO'] &&
+                incoming().topic in [
+                  'sib_toburon_news',
+                  'sib_toburon_schedules',
+                  'sib_toburon_gallery',
+                  'sib_toburon_info'
+                ]) ||
               (hasVerifiedEmail() &&
                 incoming().published == false &&
                 incoming().eventType == 'MEMBER_REGISTERED' &&
@@ -859,7 +1003,7 @@ service cloud.firestore {
           isValidMainThemeConfig(incoming()) &&
           incoming().updatedBy == request.auth.uid &&
           incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
-          incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'taglineMs', 'taglineEn', 'updatedBy', 'updatedAt']))
+          incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'taglineMs', 'taglineEn', 'christmasMode', 'updatedBy', 'updatedAt']))
       );
 
       allow delete: if false;
@@ -1083,6 +1227,133 @@ service cloud.firestore {
         ]);
 
       allow delete: if isSignedIn() && isAdmin() && isValidId(itemId);
+    }
+
+    // 20. Perbincangan Komuniti Ala Reddit (/discussions/{discussionId}) - Semua pengguna log masuk boleh cipta, edit & padam milik sendiri
+    match /discussions/{discussionId} {
+      allow get: if isValidId(discussionId) && (
+        existing().published == true ||
+        (isSignedIn() && (existing().authorId == request.auth.uid || isAdmin()))
+      );
+
+      allow list: if resource.data.published == true || (
+        isSignedIn() && (
+          resource.data.authorId == request.auth.uid ||
+          isBootstrappedAdmin()
+        )
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(discussionId) &&
+        isValidDiscussionPost(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().edited == false &&
+        incoming().published == true &&
+        (!('likesCount' in incoming()) || incoming().likesCount == 0) &&
+        incoming().keys().hasAll([
+          'title', 'content', 'authorId', 'authorName', 'edited', 'published', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'title', 'content', 'authorId', 'authorName', 'imageBase64',
+          'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+          'likesCount', 'edited', 'published', 'createdAt', 'updatedAt'
+        ]);
+
+      // Action-Based Update: Owner content edit OR signed-in member atomic Love/Unlove
+      allow update: if isSignedIn() &&
+        isValidId(discussionId) &&
+        isValidDiscussionPost(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().published == existing().published && (
+          (existing().authorId == request.auth.uid &&
+            incoming().edited == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'content', 'imageBase64',
+              'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+              'edited', 'updatedAt'
+            ])) ||
+          ((existing().published == true || existing().authorId == request.auth.uid || isAdmin()) &&
+            incoming().edited == existing().edited &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+            incoming().likesCount == existingLikesCount(existing()) + 1 &&
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussions/$(discussionId)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussions/$(discussionId))) ||
+          ((existing().published == true || existing().authorId == request.auth.uid || isAdmin()) &&
+            incoming().edited == existing().edited &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+            existingLikesCount(existing()) >= 1 &&
+            incoming().likesCount == existingLikesCount(existing()) - 1 &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussions/$(discussionId)) &&
+            !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussions/$(discussionId)))
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(discussionId) && (
+          existing().authorId == request.auth.uid || isAdmin()
+        );
+
+      // 20b. Balasan Berbilang Lapisan (/discussions/{discussionId}/replies/{replyId})
+      match /replies/{replyId} {
+        allow get: if isValidId(replyId) && canReadDiscussion(discussionId);
+        allow list: if canReadDiscussion(discussionId);
+
+        allow create: if isSignedIn() &&
+          isValidId(discussionId) &&
+          isValidId(replyId) &&
+          canReadDiscussion(discussionId) &&
+          isValidDiscussionReply(incoming(), discussionId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().edited == false &&
+          (!('likesCount' in incoming()) || incoming().likesCount == 0) &&
+          (!('parentReplyId' in incoming()) || incoming().parentReplyId == null ||
+            exists(/databases/$(database)/documents/discussions/$(discussionId)/replies/$(incoming().parentReplyId))) &&
+          incoming().keys().hasAll([
+            'discussionId', 'authorId', 'authorName', 'text', 'edited', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'discussionId', 'authorId', 'authorName', 'text', 'imageBase64',
+            'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+            'parentReplyId', 'replyToAuthorName', 'likesCount', 'edited', 'createdAt', 'updatedAt'
+          ]);
+
+        // Action-Based Update: Owner reply edit OR signed-in member atomic Love/Unlove
+        allow update: if isSignedIn() &&
+          isValidId(discussionId) &&
+          isValidId(replyId) &&
+          canReadDiscussion(discussionId) &&
+          isValidDiscussionReply(incoming(), discussionId) &&
+          incoming().discussionId == existing().discussionId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt && (
+            (existing().authorId == request.auth.uid &&
+              incoming().edited == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'text', 'imageBase64',
+                'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+                'edited', 'updatedAt'
+              ])) ||
+            (incoming().edited == existing().edited &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+              incoming().likesCount == existingLikesCount(existing()) + 1 &&
+              !exists(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussion_replies/$(discussionId + '__' + replyId)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussion_replies/$(discussionId + '__' + replyId))) ||
+            (incoming().edited == existing().edited &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+              existingLikesCount(existing()) >= 1 &&
+              incoming().likesCount == existingLikesCount(existing()) - 1 &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussion_replies/$(discussionId + '__' + replyId)) &&
+              !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/liked_discussion_replies/$(discussionId + '__' + replyId)))
+          );
+
+        allow delete: if isSignedIn() &&
+          isValidId(discussionId) &&
+          isValidId(replyId) && (
+            existing().authorId == request.auth.uid ||
+            isAdmin() ||
+            !existsAfter(/databases/$(database)/documents/discussions/$(discussionId))
+          );
+      }
     }
   }
 }

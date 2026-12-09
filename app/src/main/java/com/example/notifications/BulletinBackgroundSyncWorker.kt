@@ -134,7 +134,11 @@ class BulletinBackgroundSyncWorker(
                         val memberExists = doesMemberExistOnServer(db, event.targetId)
                         when (memberExists) {
                             false -> {
-                                BulletinNotificationManager.markEventSeen(appContext, event.id)
+                                BulletinNotificationManager.markEventSeen(
+                                    appContext,
+                                    event.id,
+                                    isMemberRegistration = true
+                                )
                                 runCatching {
                                     db.collection("notification_events").document(event.id).delete().await()
                                 }

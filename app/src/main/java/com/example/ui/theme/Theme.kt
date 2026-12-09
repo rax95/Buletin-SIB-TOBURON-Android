@@ -7,8 +7,13 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+val LocalIsChristmasTheme = compositionLocalOf { false }
+val LocalIsDarkTheme = compositionLocalOf { false }
 
 private val LightColorScheme = lightColorScheme(
     primary = SanctuaryPine,
@@ -68,6 +73,64 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF601410)
 )
 
+private val ChristmasLightColorScheme = lightColorScheme(
+    primary = ArtCoralDeep,
+    onPrimary = Color.White,
+    primaryContainer = ArtPeachGold,
+    onPrimaryContainer = Color(0xFF2E1406),
+    secondary = ArtSeafoamDeep,
+    onSecondary = Color.White,
+    secondaryContainer = ArtSeafoamMid,
+    onSecondaryContainer = OnChristmasHollyContainer,
+    tertiary = ChristmasGold,
+    onTertiary = Color.White,
+    tertiaryContainer = ArtChampagneSoft,
+    onTertiaryContainer = OnChristmasGoldContainer,
+    background = ArtSageBg,
+    onBackground = ChristmasInk,
+    surface = ArtSageBg,
+    onSurface = ChristmasInk,
+    surfaceVariant = ArtMintSoft,
+    onSurfaceVariant = ChristmasMuted,
+    surfaceContainerLowest = ArtChampagne,
+    surfaceContainerLow = ArtMintSoft,
+    surfaceContainer = ArtSageBg,
+    surfaceContainerHigh = ArtSeafoamMid,
+    outline = ArtSeafoamDeep,
+    outlineVariant = ArtSeafoamMid,
+    error = DangerCrimson,
+    onError = Color.White
+)
+
+private val ChristmasDarkColorScheme = darkColorScheme(
+    primary = ChristmasDarkRedPrimary,
+    onPrimary = ChristmasDarkRedOnPrimary,
+    primaryContainer = ChristmasDarkRedContainer,
+    onPrimaryContainer = ChristmasDarkRedOnContainer,
+    secondary = ChristmasHollyGreenLight,
+    onSecondary = OnChristmasHollyContainer,
+    secondaryContainer = Color(0xFF144E33),
+    onSecondaryContainer = Color(0xFFB8F1D0),
+    tertiary = ChristmasGoldLight,
+    onTertiary = OnChristmasGoldContainer,
+    tertiaryContainer = Color(0xFF593B07),
+    onTertiaryContainer = Color(0xFFFFE0A3),
+    background = ChristmasDarkBg,
+    onBackground = SnowInkDark,
+    surface = ChristmasDarkBg,
+    onSurface = SnowInkDark,
+    surfaceVariant = ChristmasDarkSurface,
+    onSurfaceVariant = ChristmasMutedDark,
+    surfaceContainerLowest = Color(0xFF100708),
+    surfaceContainerLow = ChristmasDarkSurface,
+    surfaceContainer = ChristmasDarkCard,
+    surfaceContainerHigh = ChristmasDarkHigh,
+    outline = ChristmasOutlineDark,
+    outlineVariant = Color(0xFF42282B),
+    error = DangerCrimsonDark,
+    onError = Color(0xFF601410)
+)
+
 val BulletinShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -78,14 +141,25 @@ val BulletinShapes = Shapes(
 @Composable
 fun BuletinSibTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    christmasMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = when {
+        christmasMode && darkTheme -> ChristmasDarkColorScheme
+        christmasMode -> ChristmasLightColorScheme
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = BulletinShapes,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalIsChristmasTheme provides christmasMode,
+        LocalIsDarkTheme provides darkTheme
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = BulletinShapes,
+            content = content
+        )
+    }
 }

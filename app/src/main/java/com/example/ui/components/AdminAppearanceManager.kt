@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Collections
@@ -52,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,6 +80,9 @@ import com.example.data.NewsCoverPresetItem
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.theme.ChristmasRed
+import com.example.ui.theme.ChristmasRedContainer
+import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.launch
 
 @Composable
@@ -89,8 +94,10 @@ fun AdminMainThemeView(
         imageUrl: String?,
         imageBase64: String?,
         taglineMs: String?,
-        taglineEn: String?
+        taglineEn: String?,
+        christmasMode: Boolean
     ) -> Unit,
+    onToggleChristmasMode: (Boolean) -> Unit,
     onResetTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -109,6 +116,9 @@ fun AdminMainThemeView(
     }
     var taglineEn by remember(mainThemeConfig?.updatedAt, mainThemeConfig?.taglineEn) {
         mutableStateOf(mainThemeConfig?.taglineEn.orEmpty())
+    }
+    var christmasMode by remember(mainThemeConfig?.updatedAt, mainThemeConfig?.christmasMode) {
+        mutableStateOf(mainThemeConfig?.christmasMode ?: false)
     }
     var isEncodingPhoto by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
@@ -158,10 +168,11 @@ fun AdminMainThemeView(
     val effectiveUrl = imageUrl.trim().takeIf { it.isNotBlank() }
     val hasDraftCustomImage = !imageBase64.isNullOrBlank() || effectiveUrl != null
     val hasDraftCustomTagline = taglineMs.isNotBlank() || taglineEn.isNotBlank()
-    val hasDraftCustomTheme = hasDraftCustomImage || hasDraftCustomTagline
+    val hasDraftCustomTheme = hasDraftCustomImage || hasDraftCustomTagline || christmasMode
     val draftPreviewTagline = MainThemeConfig(
         taglineMs = taglineMs.trim().takeIf { it.isNotBlank() },
-        taglineEn = taglineEn.trim().takeIf { it.isNotBlank() }
+        taglineEn = taglineEn.trim().takeIf { it.isNotBlank() },
+        christmasMode = christmasMode
     ).resolvedTagline(appLang)
 
     Box(
@@ -178,18 +189,89 @@ fun AdminMainThemeView(
                 .testTag("admin_main_theme_page")
         ) {
             AdminSubPageHeader(
-                title = tr("Tema Tab Utama", "Main Tab Theme"),
+                title = tr("Tema", "Theme"),
                 subtitle = tr(
-                    "Edit teks tema & gambar latar kad SIB Toburon di tab Utama",
-                    "Edit the theme text & header background on the Main tab"
+                    "Mod tema Krismas bersalji, teks tema & gambar latar kad utama",
+                    "Christmas snowy theme mode, theme text & main card background"
                 ),
-                badgeText = if (mainThemeConfig?.hasCustomTheme() == true) {
-                    tr("Tersuai", "Custom")
-                } else {
-                    tr("Asal", "Default")
+                badgeText = when {
+                    christmasMode -> tr("Krismas", "Christmas")
+                    mainThemeConfig?.hasCustomTheme() == true -> tr("Tersuai", "Custom")
+                    else -> tr("Asal", "Default")
                 },
                 onBack = onBack
             )
+
+            // Christmas Theme Mode Card
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(
+                    containerColor = if (christmasMode) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    }
+                ),
+                border = if (christmasMode) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                } else {
+                    null
+                },
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("christmas_theme_mode_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ChristmasRedContainer,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.AcUnit,
+                                contentDescription = null,
+                                tint = ChristmasRed,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = tr("Mod Tema Krismas", "Christmas Theme Mode"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = tr(
+                                "Tukar warna aplikasi kepada tema Krismas bersalji (Merah Krismas apabila Mod Gelap aktif).",
+                                "Switch the app to snowy Christmas colors (Christmas Red when device Dark Mode is enabled)."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = christmasMode,
+                        onCheckedChange = { enabled ->
+                            christmasMode = enabled
+                            onToggleChristmasMode(enabled)
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("christmas_theme_mode_switch")
+                    )
+                }
+            }
 
             // Live Expanded + Retracted Card Preview
             Card(
@@ -253,14 +335,23 @@ fun AdminMainThemeView(
                             contentDescription = tr("Pratonton tema utama penuh", "Expanded main theme preview"),
                             modifier = Modifier.fillMaxSize()
                         )
+                        val isDark = LocalIsDarkTheme.current
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        colors = listOf(Color(0x550E4139), Color(0xDD0B2D27))
+                                        colors = when {
+                                            christmasMode && isDark -> listOf(Color(0x669E1B1B), Color(0xDD4A080C))
+                                            christmasMode -> listOf(Color(0x66C44924), Color(0xDD2E5B49))
+                                            else -> listOf(Color(0x550E4139), Color(0xDD0B2D27))
+                                        }
                                     )
                                 )
+                        )
+                        SnowfallOverlay(
+                            enabled = christmasMode,
+                            modifier = Modifier.fillMaxSize()
                         )
                         Column(
                             verticalArrangement = Arrangement.SpaceBetween,
@@ -323,12 +414,17 @@ fun AdminMainThemeView(
                             contentDescription = tr("Pratonton tema kecil", "Retracted main theme preview"),
                             modifier = Modifier.fillMaxSize()
                         )
+                        val isDarkRetracted = LocalIsDarkTheme.current
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        colors = listOf(Color(0x770E4139), Color(0xE00B2D27))
+                                        colors = when {
+                                            christmasMode && isDarkRetracted -> listOf(Color(0x779E1B1B), Color(0xE04A080C))
+                                            christmasMode -> listOf(Color(0x77C44924), Color(0xE02E5B49))
+                                            else -> listOf(Color(0x770E4139), Color(0xE00B2D27))
+                                        }
                                     )
                                 )
                         )
@@ -396,7 +492,7 @@ fun AdminMainThemeView(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = tr("Teks Tema Tab Utama", "Main Tab Theme Text"),
+                        text = tr("Teks Tema", "Theme Text"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -544,6 +640,7 @@ fun AdminMainThemeView(
                                 imageUrl = ""
                                 taglineMs = ""
                                 taglineEn = ""
+                                christmasMode = false
                                 statusNote = null
                                 validationError = null
                                 onResetTheme()
@@ -588,7 +685,8 @@ fun AdminMainThemeView(
                                         trimmedUrl.takeIf { it.isNotEmpty() },
                                         imageBase64,
                                         trimmedTaglineMs,
-                                        trimmedTaglineEn
+                                        trimmedTaglineEn,
+                                        christmasMode
                                     )
                                 }
                             },

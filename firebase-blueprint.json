@@ -422,6 +422,44 @@
       },
       "required": ["photoId", "createdAt"]
     },
+    "DiscussionPostLike": {
+      "title": "DiscussionPostLike",
+      "description": "Catatan suka jemaat terhadap topik perbincangan untuk sinkronisasi atomik.",
+      "type": "object",
+      "properties": {
+        "discussionId": {
+          "type": "string",
+          "description": "ID perbincangan"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu menyukai perbincangan (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["discussionId", "createdAt"]
+    },
+    "DiscussionReplyLike": {
+      "title": "DiscussionReplyLike",
+      "description": "Catatan suka jemaat terhadap balasan perbincangan untuk sinkronisasi atomik.",
+      "type": "object",
+      "properties": {
+        "discussionId": {
+          "type": "string",
+          "description": "ID perbincangan induk"
+        },
+        "replyId": {
+          "type": "string",
+          "description": "ID balasan yang disukai"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu menyukai balasan (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["discussionId", "replyId", "createdAt"]
+    },
     "NotificationEvent": {
       "title": "NotificationEvent",
       "description": "Antrean/catatan notifikasi push real-time untuk berita, jadwal baru, dan pendaftaran ahli jemaat baharu (notifikasi ahli baharu khusus untuk Admin).",
@@ -437,21 +475,27 @@
         },
         "eventType": {
           "type": "string",
-          "enum": ["NEWS", "SCHEDULE", "MEMBER_REGISTERED"],
-          "description": "Jenis acara notifikasi (NEWS/SCHEDULE untuk jemaat, MEMBER_REGISTERED khusus Admin)"
+          "enum": ["NEWS", "SCHEDULE", "GALLERY", "INFO", "MEMBER_REGISTERED"],
+          "description": "Jenis acara notifikasi (NEWS/SCHEDULE/GALLERY/INFO untuk jemaat, MEMBER_REGISTERED khusus Admin)"
         },
         "targetId": {
           "type": "string",
-          "description": "ID dokumen berita, jadwal, atau ahli baharu tujuan deep-link"
+          "description": "ID dokumen berita, jadwal, galeri, info, atau ahli baharu tujuan deep-link"
         },
         "topic": {
           "type": "string",
-          "enum": ["sib_toburon_news", "sib_toburon_schedules", "sib_toburon_admin_members"],
+          "enum": [
+            "sib_toburon_news",
+            "sib_toburon_schedules",
+            "sib_toburon_gallery",
+            "sib_toburon_info",
+            "sib_toburon_admin_members"
+          ],
           "description": "Topik FCM tujuan siaran"
         },
         "published": {
           "type": "boolean",
-          "description": "True untuk siaran jemaat (NEWS/SCHEDULE); false untuk notifikasi khusus Admin (MEMBER_REGISTERED)"
+          "description": "True untuk siaran jemaat (NEWS/SCHEDULE/GALLERY/INFO); false untuk notifikasi khusus Admin (MEMBER_REGISTERED)"
         },
         "authorId": {
           "type": "string",
@@ -735,6 +779,10 @@
           "type": "string",
           "description": "Teks tema tab Utama dalam Bahasa Inggeris (maks 120 aksara; pilihan)"
         },
+        "christmasMode": {
+          "type": "boolean",
+          "description": "Aktifkan mod tema Krismas (warna merah Krismas & kesan salji)"
+        },
         "updatedBy": {
           "type": "string",
           "description": "UID admin yang mengemas kini tema"
@@ -926,6 +974,142 @@
         }
       },
       "required": ["sectionId", "title", "checked", "authorId", "createdAt", "updatedAt"]
+    },
+    "DiscussionPost": {
+      "title": "DiscussionPost",
+      "description": "Perbincangan komuniti ala Reddit yang boleh dicipta, diedit dan dipadam oleh pengguna log masuk.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Tajuk perbincangan (3-160 aksara)"
+        },
+        "content": {
+          "type": "string",
+          "description": "Isi perbincangan termasuk pautan boleh klik (0-4000 aksara; wajib >= 1 jika tiada gambar)"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID pengguna yang mencipta perbincangan (immutable)"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Nama paparan penulis perbincangan (1-80 aksara)"
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Gambar lampiran dimampatkan ke Base64 kecil untuk jimat storan (pilihan, maks 120000 aksara)"
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Nama fail dokumen lampiran PDF/DOCX/TXT (pilihan, 1-180 aksara)"
+        },
+        "fileMimeType": {
+          "type": "string",
+          "description": "Jenis MIME fail dokumen (application/pdf, docx, text/plain)"
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Saiz asal fail dokumen dalam bait (pilihan)"
+        },
+        "fileBase64": {
+          "type": "string",
+          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP kecil (pilihan, maks 450000 aksara)"
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Jumlah tanda suka (Love) daripada jemaat"
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "Penanda sama ada perbincangan telah disunting"
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Status terbitan perbincangan"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penciptaan (FieldValue.serverTimestamp(), immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["title", "content", "authorId", "authorName", "edited", "published", "createdAt", "updatedAt"]
+    },
+    "DiscussionReply": {
+      "title": "DiscussionReply",
+      "description": "Balasan berbilang lapisan (multi-layer reply) dalam satu utas perbincangan.",
+      "type": "object",
+      "properties": {
+        "discussionId": {
+          "type": "string",
+          "description": "ID perbincangan induk (immutable)"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID penulis balasan (immutable)"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Nama paparan penulis balasan (1-80 aksara)"
+        },
+        "text": {
+          "type": "string",
+          "description": "Teks balasan termasuk pautan boleh klik (0-2000 aksara; wajib >= 1 jika tiada gambar/fail)"
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Gambar lampiran dimampatkan ke Base64 kecil (pilihan, maks 100000 aksara)"
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Nama fail dokumen lampiran PDF/DOCX/TXT (pilihan, 1-180 aksara)"
+        },
+        "fileMimeType": {
+          "type": "string",
+          "description": "Jenis MIME fail dokumen (application/pdf, docx, text/plain)"
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Saiz asal fail dokumen dalam bait (pilihan)"
+        },
+        "fileBase64": {
+          "type": "string",
+          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP kecil (pilihan, maks 350000 aksara)"
+        },
+        "parentReplyId": {
+          "type": "string",
+          "description": "ID balasan induk bagi balasan bertingkat (immutable, pilihan)"
+        },
+        "replyToAuthorName": {
+          "type": "string",
+          "description": "Nama pengguna yang dibalas untuk konteks rujukan (immutable, pilihan)"
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Jumlah tanda suka (Love) daripada jemaat"
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "Penanda sama ada balasan telah disunting"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penciptaan (FieldValue.serverTimestamp(), immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["discussionId", "authorId", "authorName", "text", "edited", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -949,6 +1133,14 @@
       "schema": { "$ref": "#/entities/GalleryComment" },
       "description": "Komen dan balasan berutas pada setiap siaran galeri foto"
     },
+    "/discussions/{discussionId}": {
+      "schema": { "$ref": "#/entities/DiscussionPost" },
+      "description": "Utas perbincangan komuniti ala Reddit yang boleh dicipta oleh semua pengguna log masuk"
+    },
+    "/discussions/{discussionId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/DiscussionReply" },
+      "description": "Balasan berbilang lapisan (multi-layer reply) pada setiap utas perbincangan"
+    },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Daftar pengurus admin yang diizinkan mengelola buletin"
@@ -964,6 +1156,14 @@
     "/users/{userId}/liked_photos/{photoId}": {
       "schema": { "$ref": "#/entities/PhotoLike" },
       "description": "Status apresiasi foto galeri milik jemaat"
+    },
+    "/users/{userId}/liked_discussions/{discussionId}": {
+      "schema": { "$ref": "#/entities/DiscussionPostLike" },
+      "description": "Status suka topik perbincangan milik jemaat"
+    },
+    "/users/{userId}/liked_discussion_replies/{replyLikeId}": {
+      "schema": { "$ref": "#/entities/DiscussionReplyLike" },
+      "description": "Status suka balasan perbincangan milik jemaat"
     },
     "/users/{userId}/fcm_tokens/{tokenId}": {
       "schema": { "$ref": "#/entities/FcmTokenRecord" },

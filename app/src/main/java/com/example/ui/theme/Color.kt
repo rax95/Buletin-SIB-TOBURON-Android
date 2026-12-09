@@ -41,3 +41,55 @@ val LiveSyncEmerald = Color(0xFF1F9D68)
 val LiveSyncEmeraldDark = Color(0xFF5CE0A4)
 val DangerCrimson = Color(0xFFB3261E)
 val DangerCrimsonDark = Color(0xFFF2B8B5)
+
+// Seasonal Coral, Champagne & Seafoam Snowy Palette (from uploaded artwork)
+val ArtCoralDeep = Color(0xFFC44924)
+val ArtCoralWarm = Color(0xFFF1844F)
+val ArtPeachGold = Color(0xFFEEBF8A)
+val ArtChampagne = Color(0xFFE9E1B9)
+val ArtChampagneSoft = Color(0xFFE1DAB3)
+val ArtMintSoft = Color(0xFFC7DBB9)
+val ArtSageBg = Color(0xFFAFCBAE)
+val ArtSeafoamMid = Color(0xFF7CB28F)
+val ArtSeafoamDeep = Color(0xFF437C65)
+
+val ChristmasRed = ArtCoralDeep
+val ChristmasRedDeep = ArtSeafoamDeep
+val ChristmasRedLight = Color(0xFFFFA580)
+val ChristmasRedContainer = Color(0xFFFFDFD1)
+val OnChristmasRedContainer = Color(0xFF3E1305)
+
+val ChristmasHollyGreen = ArtSeafoamDeep
+val ChristmasHollyGreenLight = Color(0xFF7CD6A8)
+val ChristmasHollyContainer = ArtSeafoamMid
+val OnChristmasHollyContainer = Color(0xFF0E2619)
+
+val ChristmasGold = Color(0xFF8C5320)
+val ChristmasGoldLight = Color(0xFFF5C56B)
+val ChristmasGoldContainer = ArtChampagneSoft
+val OnChristmasGoldContainer = Color(0xFF281909)
+
+val SnowyIvory = ArtSageBg
+val SnowySurface = ArtSeafoamMid
+val SnowyCardLight = ArtChampagne
+val SnowySurfaceHighLight = ArtSeafoamMid
+val ChristmasInk = Color(0xFF17261C)
+val ChristmasMuted = Color(0xFF364D3E)
+val ChristmasOutlineLight = ArtSeafoamDeep
+
+val ChristmasDarkBg = Color(0xFF160B0C)
+val ChristmasDarkSurface = Color(0xFF211113)
+val ChristmasDarkCard = Color(0xFF2A1618)
+val ChristmasDarkHigh = Color(0xFF361D20)
+val SnowInkDark = Color(0xFFFBEFEF)
+val ChristmasMutedDark = Color(0xFFCBB1B1)
+val ChristmasOutlineDark = Color(0xFF5E3F42)
+
+// Christmas Red Dark Mode Accent Palette (used only when device dark mode is enabled)
+val ChristmasDarkRedPrimary = Color(0xFFFF8A8A)
+val ChristmasDarkRedOnPrimary = Color(0xFF5A080C)
+val ChristmasDarkRedContainer = Color(0xFF8E161C)
+val ChristmasDarkRedOnContainer = Color(0xFFFFDAD9)
+val ChristmasDarkRedDeep = Color(0xFF6B0F14)
+val ChristmasDarkRedRich = Color(0xFFB71C1C)
+

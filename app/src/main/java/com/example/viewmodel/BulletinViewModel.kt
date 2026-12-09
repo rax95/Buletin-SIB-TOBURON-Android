@@ -13,6 +13,8 @@ import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchMemberPublic
 import com.example.data.ChurchSchedule
 import com.example.data.CoverPreset
+import com.example.data.DiscussionPost
+import com.example.data.DiscussionReply
 import com.example.data.DynamicCategoryItem
 import com.example.data.FellowshipGroup
 import com.example.data.GalleryCategory
@@ -31,6 +33,8 @@ import com.example.data.NewsArticle
 import com.example.data.NewsCategory
 import com.example.data.NewsComment
 import com.example.data.NewsCoverPresetItem
+import com.example.data.OwnMemberStatus
+import com.example.data.ParsedLyricDraft
 import com.example.data.ScheduleCategory
 import com.example.data.UiState
 import com.example.data.UserBookmark
@@ -39,6 +43,7 @@ import com.example.notifications.BulletinNotificationManager
 import com.example.ui.i18n.AppLanguageManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,12 +53,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BulletinViewModel(
@@ -93,10 +100,22 @@ class BulletinViewModel(
             initialValue = isBootstrappedAdmin
         )
 
+    private val _viewAsNormalUser = MutableStateFlow(false)
+    val viewAsNormalUser: StateFlow<Boolean> = _viewAsNormalUser.asStateFlow()
+
+    val effectiveIsAdmin: StateFlow<Boolean> = combine(isAdmin, _viewAsNormalUser) { admin, previewUser ->
+        admin && !previewUser
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = isBootstrappedAdmin
+    )
+
+    fun setViewAsNormalUser(enabled: Boolean) {
+        _viewAsNormalUser.value = isAdmin.value && enabled
+    }
+
     init {
-        appContext?.let { ctx ->
-            BulletinNotificationManager.prepareSessionForUser(ctx, currentUserId)
-        }
         if (!isGuest && !currentUserId.isNullOrBlank()) {
             viewModelScope.launch {
                 repository.recordSignedInUser(userDisplayName, userEmail)
@@ -106,6 +125,11 @@ class BulletinViewModel(
             }
         }
         viewModelScope.launch {
+            appContext?.let { ctx ->
+                withContext(Dispatchers.IO) {
+                    BulletinNotificationManager.prepareSessionForUser(ctx, currentUserId)
+                }
+            }
             isAdmin.flatMapLatest { admin ->
                 var hydratedForStream = false
                 repository.observeNotificationEventsWithMetadata(currentUserId, admin)
@@ -175,7 +199,11 @@ class BulletinViewModel(
                                         when (memberExists) {
                                             false -> {
                                                 // Member was already deleted; suppress notification and clean up orphan
-                                                BulletinNotificationManager.markEventSeen(ctx, event.id)
+                                                BulletinNotificationManager.markEventSeen(
+                                                    ctx,
+                                                    event.id,
+                                                    isMemberRegistration = true
+                                                )
                                                 seenNotificationEventIds.add(event.id)
                                                 viewModelScope.launch {
                                                     repository.deleteNotificationEventQuietly(event.id)
@@ -282,8 +310,18 @@ class BulletinViewModel(
     private val _isPostingNewsComment = MutableStateFlow(false)
     val isPostingNewsComment: StateFlow<Boolean> = _isPostingNewsComment.asStateFlow()
 
+    private val _discussionSearchQuery = MutableStateFlow("")
+    val discussionSearchQuery: StateFlow<String> = _discussionSearchQuery.asStateFlow()
+
+    private val _activeDiscussionId = MutableStateFlow<String?>(null)
+    private val _isPostingDiscussionReply = MutableStateFlow(false)
+    val isPostingDiscussionReply: StateFlow<Boolean> = _isPostingDiscussionReply.asStateFlow()
+
+    private val _discussionReplyCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val discussionReplyCounts: StateFlow<Map<String, Int>> = _discussionReplyCounts.asStateFlow()
+
     // Real-time News stream with two-tier Flow error unwrapping
-    val newsState: StateFlow<UiState<List<NewsArticle>>> = isAdmin
+    val newsState: StateFlow<UiState<List<NewsArticle>>> = effectiveIsAdmin
         .flatMapLatest { admin ->
             repository.observeNews(currentUserId, admin, isBootstrappedAdmin)
                 .map<List<NewsArticle>, UiState<List<NewsArticle>>> { UiState.Success(it) }
@@ -298,7 +336,7 @@ class BulletinViewModel(
         )
 
     // Real-time Schedules stream
-    val schedulesState: StateFlow<UiState<List<ChurchSchedule>>> = isAdmin
+    val schedulesState: StateFlow<UiState<List<ChurchSchedule>>> = effectiveIsAdmin
         .flatMapLatest { admin ->
             repository.observeSchedules(currentUserId, admin, isBootstrappedAdmin)
                 .map<List<ChurchSchedule>, UiState<List<ChurchSchedule>>> { UiState.Success(it) }
@@ -313,7 +351,7 @@ class BulletinViewModel(
         )
 
     // Real-time Gallery stream
-    val galleryState: StateFlow<UiState<List<GalleryPhoto>>> = isAdmin
+    val galleryState: StateFlow<UiState<List<GalleryPhoto>>> = effectiveIsAdmin
         .flatMapLatest { admin ->
             repository.observeGallery(currentUserId, admin, isBootstrappedAdmin)
                 .map<List<GalleryPhoto>, UiState<List<GalleryPhoto>>> { UiState.Success(it) }
@@ -512,6 +550,60 @@ class BulletinViewModel(
             initialValue = UiState.Success(emptyList())
         )
 
+    // Real-time Community Discussions stream (/discussions)
+    val discussionsState: StateFlow<UiState<List<DiscussionPost>>> = effectiveIsAdmin
+        .flatMapLatest { admin ->
+            repository.observeDiscussions(currentUserId, admin, isBootstrappedAdmin)
+                .map<List<DiscussionPost>, UiState<List<DiscussionPost>>> { UiState.Success(it) }
+                .catch { error ->
+                    emit(
+                        toErrorState(
+                            AppLanguageManager.tr(
+                                "Gagal memuat senarai perbincangan",
+                                "Failed to load discussions"
+                            ),
+                            error
+                        )
+                    )
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    // Real-time Multi-layer Replies stream for the currently opened discussion thread
+    val activeDiscussionReplies: StateFlow<UiState<List<DiscussionReply>>> = _activeDiscussionId
+        .flatMapLatest { discussionId ->
+            if (discussionId.isNullOrBlank()) {
+                flowOf<UiState<List<DiscussionReply>>>(UiState.Success(emptyList()))
+            } else {
+                repository.observeDiscussionReplies(discussionId, currentUserId)
+                    .map<List<DiscussionReply>, UiState<List<DiscussionReply>>> { replies ->
+                        _discussionReplyCounts.value =
+                            _discussionReplyCounts.value + (discussionId to replies.size)
+                        UiState.Success(replies)
+                    }
+                    .catch { error ->
+                        emit(
+                            toErrorState(
+                                AppLanguageManager.tr(
+                                    "Gagal memuat balasan perbincangan",
+                                    "Failed to load discussion replies"
+                                ),
+                                error
+                            )
+                        )
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Success(emptyList())
+        )
+
     // Real-time Church Members directory stream (Admin-only tab)
     val membersState: StateFlow<UiState<List<ChurchMemberPublic>>> = isAdmin
         .flatMapLatest { admin ->
@@ -528,13 +620,41 @@ class BulletinViewModel(
             initialValue = UiState.Loading
         )
 
-    // Signed-in Jemaat's own linked full member record (matched by verified Google email)
-    val ownMemberDetail: StateFlow<ChurchMemberDetail?> = repository
-        .observeOwnChurchMemberDetail(currentUserId, userEmail)
+    // User private profile stream
+    val userProfile: StateFlow<UserProfile?> = repository
+        .observeUserProfile(currentUserId)
         .catch { error ->
-            unwrapOrRethrow("own_member_detail", error)
+            unwrapOrRethrow("user_profile", error)
             emit(null)
         }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    // Signed-in user's own member card + members-list membership status
+    val ownMemberStatus: StateFlow<OwnMemberStatus> = repository
+        .observeOwnMemberStatus(
+            uid = currentUserId,
+            email = userEmail,
+            candidateNamesFlow = userProfile.map { profile ->
+                listOfNotNull(profile?.displayName, userDisplayName)
+            }
+        )
+        .catch { error ->
+            unwrapOrRethrow("own_member_status", error)
+            emit(OwnMemberStatus(detail = null, isInMembersList = false, isLoaded = true))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = OwnMemberStatus()
+        )
+
+    // Signed-in Jemaat's own linked full member record (matched by verified Google email)
+    val ownMemberDetail: StateFlow<ChurchMemberDetail?> = ownMemberStatus
+        .map { it.detail }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -567,17 +687,30 @@ class BulletinViewModel(
             initialValue = emptySet()
         )
 
-    // User private profile stream
-    val userProfile: StateFlow<UserProfile?> = repository
-        .observeUserProfile(currentUserId)
+    // User liked discussion post IDs stream
+    val likedDiscussionPostIds: StateFlow<Set<String>> = repository
+        .observeLikedDiscussionPostIds(currentUserId)
         .catch { error ->
-            unwrapOrRethrow("user_profile", error)
-            emit(null)
+            unwrapOrRethrow("liked_discussions", error)
+            emit(emptySet())
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = null
+            initialValue = emptySet()
+        )
+
+    // User liked discussion reply composite keys ("${discussionId}__${replyId}") stream
+    val likedDiscussionReplyKeys: StateFlow<Set<String>> = repository
+        .observeLikedDiscussionReplyKeys(currentUserId)
+        .catch { error ->
+            unwrapOrRethrow("liked_discussion_replies", error)
+            emit(emptySet())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptySet()
         )
 
     // Delegated admins stream (only queried when user is admin)
@@ -1050,28 +1183,40 @@ class BulletinViewModel(
         extraImagesBase64: List<String> = emptyList(),
         photographerName: String,
         published: Boolean,
+        notifyOnUpdate: Boolean = false,
         onComplete: () -> Unit = {}
     ) {
+        val existingPhoto = existingId?.let { id ->
+            (galleryState.value as? UiState.Success)?.data?.firstOrNull { it.id == id }
+        }
+        val previouslyDraft = existingPhoto?.published == false
+        val isUpdateAlert = existingId != null && !previouslyDraft && published && notifyOnUpdate
+        val willNotify = published && (existingId == null || previouslyDraft || notifyOnUpdate)
         val totalCount = (if (!imageBase64.isNullOrBlank()) 1 else 0) + extraImagesBase64.count { it.isNotBlank() }
+        val message = when {
+            isUpdateAlert -> AppLanguageManager.tr(
+                "Album galeri dikemas kini & notifikasi dihantar kepada jemaat.",
+                "Gallery album updated & notification sent to the congregation."
+            )
+            willNotify && existingId == null && totalCount > 1 -> AppLanguageManager.tr(
+                "$totalCount foto dimuat naik & notifikasi dihantar kepada jemaat.",
+                "$totalCount photos uploaded & notification sent to the congregation."
+            )
+            willNotify -> AppLanguageManager.tr(
+                "Foto galeri diterbitkan & notifikasi dihantar kepada jemaat.",
+                "Gallery album published & notification sent to the congregation."
+            )
+            existingId == null -> AppLanguageManager.tr(
+                "Draf foto galeri berjaya disimpan.",
+                "Gallery draft saved."
+            )
+            else -> AppLanguageManager.tr(
+                "Maklumat foto berjaya dikemas kini.",
+                "Photo details updated successfully."
+            )
+        }
         runMutation(
-            successMessage = if (existingId == null) {
-                if (totalCount > 1) {
-                    AppLanguageManager.tr(
-                        "$totalCount foto berjaya dimuat naik ke galeri masa nyata.",
-                        "$totalCount photos uploaded to the live gallery."
-                    )
-                } else {
-                    AppLanguageManager.tr(
-                        "Foto berjaya ditambah ke galeri masa nyata.",
-                        "Photo added to the live gallery."
-                    )
-                }
-            } else {
-                AppLanguageManager.tr(
-                    "Maklumat foto berjaya dikemas kini.",
-                    "Photo details updated successfully."
-                )
-            },
+            successMessage = message,
             onComplete = onComplete
         ) {
             if (existingId == null) {
@@ -1082,7 +1227,9 @@ class BulletinViewModel(
             } else {
                 repository.updateGalleryPhoto(
                     existingId, title, caption, categoryCode, eventDate, coverPreset,
-                    imageUrl, imageBase64, extraImagesBase64, photographerName, published
+                    imageUrl, imageBase64, extraImagesBase64, photographerName, published,
+                    notifyOnPublish = published && (previouslyDraft || notifyOnUpdate),
+                    isUpdateAlert = isUpdateAlert
                 )
             }
         }
@@ -1694,13 +1841,14 @@ class BulletinViewModel(
         imageBase64: String?,
         taglineMs: String?,
         taglineEn: String?,
+        christmasMode: Boolean = false,
         onComplete: () -> Unit = {}
     ) {
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr(
-                "Tema tab Utama berjaya dikemas kini.",
-                "Main tab theme updated successfully."
+                "Tema berjaya dikemas kini.",
+                "Theme updated successfully."
             ),
             onComplete = onComplete
         ) {
@@ -1708,7 +1856,34 @@ class BulletinViewModel(
                 imageUrl = imageUrl,
                 imageBase64 = imageBase64,
                 taglineMs = taglineMs,
-                taglineEn = taglineEn
+                taglineEn = taglineEn,
+                christmasMode = christmasMode
+            )
+        }
+    }
+
+    fun setChristmasThemeMode(enabled: Boolean) {
+        if (!isAdmin.value) return
+        val current = mainThemeConfig.value
+        runMutation(
+            successMessage = if (enabled) {
+                AppLanguageManager.tr(
+                    "Tema Krismas diaktifkan di seluruh aplikasi.",
+                    "Christmas theme activated across the app."
+                )
+            } else {
+                AppLanguageManager.tr(
+                    "Tema Krismas dimatikan.",
+                    "Christmas theme turned off."
+                )
+            }
+        ) {
+            repository.saveMainThemeConfig(
+                imageUrl = current?.imageUrl,
+                imageBase64 = current?.imageBase64,
+                taglineMs = current?.taglineMs,
+                taglineEn = current?.taglineEn,
+                christmasMode = enabled
             )
         }
     }
@@ -1717,8 +1892,8 @@ class BulletinViewModel(
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr(
-                "Tema tab Utama dikembalikan kepada asal.",
-                "Main tab theme reset to default."
+                "Tema dikembalikan kepada asal.",
+                "Theme reset to default."
             ),
             onComplete = onComplete
         ) {
@@ -1856,6 +2031,35 @@ class BulletinViewModel(
         }
     }
 
+    fun importInfoEntries(
+        sectionId: String,
+        entries: List<ParsedLyricDraft>,
+        startingSortOrder: Int,
+        isLyricsSection: Boolean,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isAdmin.value || entries.isEmpty()) return
+        val count = entries.size
+        val message = if (isLyricsSection) {
+            AppLanguageManager.tr(
+                "$count lirik berjaya diimport daripada fail.",
+                "$count lyrics imported from file."
+            )
+        } else {
+            AppLanguageManager.tr(
+                "$count kandungan berjaya diimport daripada fail.",
+                "$count entries imported from file."
+            )
+        }
+        runMutation(successMessage = message, onComplete = onComplete) {
+            repository.saveInfoEntriesBatch(
+                sectionId = sectionId,
+                entries = entries,
+                startingSortOrder = startingSortOrder
+            ).map { }
+        }
+    }
+
     fun toggleInfoEntryPinned(entry: InfoEntry) {
         if (!isAdmin.value) return
         val nextPinned = !entry.pinned
@@ -1988,6 +2192,314 @@ class BulletinViewModel(
             onComplete = onComplete
         ) {
             repository.deleteChecklistItem(itemId)
+        }
+    }
+
+    // --- PERBINCANGAN (DISCUSSIONS) ACTIONS ---
+
+    private fun resolveDiscussionAuthorName(): String =
+        userProfile.value?.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: userDisplayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: userEmail?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "Jemaat SIB Toburon"
+
+    fun setDiscussionSearchQuery(query: String) {
+        _discussionSearchQuery.value = query
+    }
+
+    fun observeRepliesForDiscussion(discussionId: String?) {
+        _activeDiscussionId.value = discussionId
+    }
+
+    fun refreshDiscussionReplyCounts(discussionIds: List<String>) {
+        if (discussionIds.isEmpty()) return
+        viewModelScope.launch {
+            val updates = mutableMapOf<String, Int>()
+            discussionIds.take(40).forEach { id ->
+                val count = repository.getDiscussionReplyCount(id)
+                if (count != null) {
+                    updates[id] = count
+                }
+            }
+            if (updates.isNotEmpty()) {
+                _discussionReplyCounts.value = _discussionReplyCounts.value + updates
+            }
+        }
+    }
+
+    fun saveDiscussionPost(
+        existingId: String?,
+        title: String,
+        content: String,
+        imageBase64: String?,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null,
+        onComplete: (String?) -> Unit = {}
+    ) {
+        if (isGuest) {
+            _snackbarMessage.tryEmit(
+                AppLanguageManager.tr(
+                    "Log masuk dengan akaun Google di tab Akaun untuk mencipta atau mengedit perbincangan.",
+                    "Sign in with Google in the Account tab to create or edit discussions."
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                if (existingId.isNullOrBlank()) {
+                    val result = repository.createDiscussionPost(
+                        title = title,
+                        content = content,
+                        authorName = resolveDiscussionAuthorName(),
+                        imageBase64 = imageBase64,
+                        fileName = fileName,
+                        fileMimeType = fileMimeType,
+                        fileSizeBytes = fileSizeBytes,
+                        fileBase64 = fileBase64
+                    )
+                    result.onSuccess { newId ->
+                        _discussionReplyCounts.value = _discussionReplyCounts.value + (newId to 0)
+                        _snackbarMessage.tryEmit(
+                            AppLanguageManager.tr(
+                                "Perbincangan baharu diterbitkan.",
+                                "New discussion posted."
+                            )
+                        )
+                        onComplete(newId)
+                    }.onFailure { err ->
+                        _snackbarMessage.tryEmit(
+                            err.localizedMessage ?: AppLanguageManager.tr(
+                                "Gagal menerbitkan perbincangan.",
+                                "Failed to post discussion."
+                            )
+                        )
+                    }
+                } else {
+                    val result = repository.updateDiscussionPost(
+                        discussionId = existingId,
+                        title = title,
+                        content = content,
+                        imageBase64 = imageBase64,
+                        fileName = fileName,
+                        fileMimeType = fileMimeType,
+                        fileSizeBytes = fileSizeBytes,
+                        fileBase64 = fileBase64
+                    )
+                    result.onSuccess {
+                        _snackbarMessage.tryEmit(
+                            AppLanguageManager.tr(
+                                "Perbincangan berjaya dikemas kini.",
+                                "Discussion updated successfully."
+                            )
+                        )
+                        onComplete(existingId)
+                    }.onFailure { err ->
+                        _snackbarMessage.tryEmit(
+                            err.localizedMessage ?: AppLanguageManager.tr(
+                                "Gagal mengemas kini perbincangan.",
+                                "Failed to update discussion."
+                            )
+                        )
+                    }
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteDiscussionPost(discussionId: String, onComplete: () -> Unit = {}) {
+        if (isGuest) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Perbincangan telah dipadam.",
+                "Discussion deleted."
+            ),
+            onComplete = {
+                _discussionReplyCounts.value = _discussionReplyCounts.value - discussionId
+                if (_activeDiscussionId.value == discussionId) {
+                    _activeDiscussionId.value = null
+                }
+                onComplete()
+            }
+        ) {
+            repository.deleteDiscussionPost(discussionId)
+        }
+    }
+
+    fun postDiscussionReply(
+        discussionId: String,
+        text: String,
+        imageBase64: String? = null,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null,
+        parentReplyId: String? = null,
+        replyToAuthorName: String? = null,
+        onComplete: () -> Unit = {}
+    ) {
+        if (isGuest) {
+            _snackbarMessage.tryEmit(
+                AppLanguageManager.tr(
+                    "Log masuk dengan akaun Google di tab Akaun untuk membalas perbincangan.",
+                    "Sign in with Google in the Account tab to reply to discussions."
+                )
+            )
+            return
+        }
+        val cleanText = text.trim()
+        val cleanImage = imageBase64?.takeIf { it.isNotBlank() }
+        val cleanFile = fileBase64?.takeIf { it.isNotBlank() }
+        if (cleanText.isEmpty() && cleanImage == null && cleanFile == null) return
+
+        viewModelScope.launch {
+            _isPostingDiscussionReply.value = true
+            try {
+                val result = repository.createDiscussionReply(
+                    discussionId = discussionId,
+                    authorName = resolveDiscussionAuthorName(),
+                    text = cleanText,
+                    imageBase64 = cleanImage,
+                    fileName = fileName,
+                    fileMimeType = fileMimeType,
+                    fileSizeBytes = fileSizeBytes,
+                    fileBase64 = cleanFile,
+                    parentReplyId = parentReplyId,
+                    replyToAuthorName = replyToAuthorName
+                )
+                result.onSuccess {
+                    onComplete()
+                }.onFailure { err ->
+                    _snackbarMessage.tryEmit(
+                        err.localizedMessage ?: AppLanguageManager.tr(
+                            "Gagal menghantar balasan.",
+                            "Failed to post reply."
+                        )
+                    )
+                }
+            } finally {
+                _isPostingDiscussionReply.value = false
+            }
+        }
+    }
+
+    fun updateDiscussionReply(
+        discussionId: String,
+        replyId: String,
+        text: String,
+        imageBase64: String?,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null,
+        onComplete: () -> Unit = {}
+    ) {
+        if (isGuest) return
+        viewModelScope.launch {
+            _isPostingDiscussionReply.value = true
+            try {
+                val result = repository.updateDiscussionReply(
+                    discussionId = discussionId,
+                    replyId = replyId,
+                    text = text,
+                    imageBase64 = imageBase64,
+                    fileName = fileName,
+                    fileMimeType = fileMimeType,
+                    fileSizeBytes = fileSizeBytes,
+                    fileBase64 = fileBase64
+                )
+                result.onSuccess {
+                    _snackbarMessage.tryEmit(
+                        AppLanguageManager.tr(
+                            "Balasan berjaya dikemas kini.",
+                            "Reply updated successfully."
+                        )
+                    )
+                    onComplete()
+                }.onFailure { err ->
+                    _snackbarMessage.tryEmit(
+                        err.localizedMessage ?: AppLanguageManager.tr(
+                            "Gagal mengemas kini balasan.",
+                            "Failed to update reply."
+                        )
+                    )
+                }
+            } finally {
+                _isPostingDiscussionReply.value = false
+            }
+        }
+    }
+
+    fun deleteDiscussionReply(discussionId: String, replyId: String) {
+        if (isGuest) return
+        viewModelScope.launch {
+            val result = repository.deleteDiscussionReply(discussionId, replyId)
+            result.onSuccess {
+                _snackbarMessage.tryEmit(
+                    AppLanguageManager.tr("Balasan telah dipadam.", "Reply deleted.")
+                )
+            }.onFailure { err ->
+                _snackbarMessage.tryEmit(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal memadam balasan.",
+                        "Failed to delete reply."
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleDiscussionPostLike(discussionId: String) {
+        if (isGuest) {
+            _snackbarMessage.tryEmit(
+                AppLanguageManager.tr(
+                    "Log masuk dengan akaun Google di tab Akaun untuk memberi tanda suka pada perbincangan.",
+                    "Sign in with Google in the Account tab to like discussions."
+                )
+            )
+            return
+        }
+        val alreadyLiked = likedDiscussionPostIds.value.contains(discussionId)
+        viewModelScope.launch {
+            val result = repository.toggleDiscussionPostLike(discussionId, alreadyLiked)
+            result.onFailure { err ->
+                _snackbarMessage.tryEmit(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal mengemas kini tanda suka perbincangan.",
+                        "Failed to update discussion like."
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleDiscussionReplyLike(discussionId: String, replyId: String) {
+        if (isGuest) {
+            _snackbarMessage.tryEmit(
+                AppLanguageManager.tr(
+                    "Log masuk dengan akaun Google di tab Akaun untuk memberi tanda suka pada balasan.",
+                    "Sign in with Google in the Account tab to like replies."
+                )
+            )
+            return
+        }
+        val compositeKey = "${discussionId}__${replyId}"
+        val alreadyLiked = likedDiscussionReplyKeys.value.contains(compositeKey)
+        viewModelScope.launch {
+            val result = repository.toggleDiscussionReplyLike(discussionId, replyId, alreadyLiked)
+            result.onFailure { err ->
+                _snackbarMessage.tryEmit(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal mengemas kini tanda suka balasan.",
+                        "Failed to update reply like."
+                    )
+                )
+            }
         }
     }
 

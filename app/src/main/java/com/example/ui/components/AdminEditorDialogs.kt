@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -824,7 +825,10 @@ fun AdminScheduleEditorDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -833,10 +837,10 @@ fun AdminScheduleEditorDialog(
             shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 20.dp)
+                .safeDrawingPadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp)
                 .widthIn(max = 640.dp)
                 .heightIn(max = 820.dp)
-                .imePadding()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -1404,7 +1408,8 @@ fun AdminPhotoEditorDialog(
         imageBase64: String?,
         extraImagesBase64: List<String>,
         photographerName: String,
-        published: Boolean
+        published: Boolean,
+        notifyOnUpdate: Boolean
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -1452,6 +1457,7 @@ fun AdminPhotoEditorDialog(
         )
     }
     var published by remember { mutableStateOf(initial?.published ?: true) }
+    var notifyOnUpdate by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var isEncodingPhoto by remember { mutableStateOf(false) }
     var encodingProgressText by remember { mutableStateOf<String?>(null) }
@@ -1966,6 +1972,21 @@ fun AdminPhotoEditorDialog(
                     Switch(checked = published, onCheckedChange = { published = it })
                 }
 
+                if (initial != null && initial.published && published) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            tr("Hantar notifikasi kemas kini kepada Jemaat", "Send update notification to Congregation"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Switch(checked = notifyOnUpdate, onCheckedChange = { notifyOnUpdate = it })
+                    }
+                }
+
                 if (validationError != null) {
                     Text(
                         text = validationError ?: "",
@@ -2003,7 +2024,8 @@ fun AdminPhotoEditorDialog(
                             cleanUrl,
                             primaryBase64,
                             extraBase64,
-                            photographerName, published
+                            photographerName, published,
+                            initial != null && initial.published && published && notifyOnUpdate
                         )
                     }
                 },

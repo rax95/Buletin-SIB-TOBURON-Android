@@ -32,11 +32,15 @@ class BulletinMessagingService : FirebaseMessagingService() {
         val masterEnabled = BulletinNotificationManager.isMasterPushEnabled(appContext)
         val newsEnabled = BulletinNotificationManager.isNewsNotificationsEnabled(appContext)
         val schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(appContext)
+        val galleryEnabled = BulletinNotificationManager.isGalleryNotificationsEnabled(appContext)
+        val infoEnabled = BulletinNotificationManager.isInfoNotificationsEnabled(appContext)
         val isAdmin = BulletinNotificationManager.isAdminCached(appContext)
         BulletinNotificationManager.syncTopicSubscriptions(
             context = appContext,
             newsEnabled = newsEnabled,
             schedulesEnabled = schedulesEnabled,
+            galleryEnabled = galleryEnabled,
+            infoEnabled = infoEnabled,
             isAdmin = isAdmin,
             masterEnabled = masterEnabled
         )
@@ -67,8 +71,19 @@ class BulletinMessagingService : FirebaseMessagingService() {
             ?: data["type"]
             ?: BulletinNotificationManager.TYPE_NEWS
         val itemId = data["targetId"] ?: data["itemId"] ?: ""
+        val isMemberRegistration = type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true)
 
-        if (type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true)) {
+        if (eventId.isNotBlank() &&
+            BulletinNotificationManager.isEventAlreadySeen(
+                applicationContext,
+                eventId,
+                isMemberRegistration = isMemberRegistration
+            )
+        ) {
+            return
+        }
+
+        if (isMemberRegistration) {
             if (Firebase.auth.currentUser == null || !BulletinNotificationManager.isAdminCached(applicationContext)) {
                 return
             }
@@ -88,7 +103,11 @@ class BulletinMessagingService : FirebaseMessagingService() {
                 }
                 if (stillExists == false) {
                     if (eventId.isNotBlank()) {
-                        BulletinNotificationManager.markEventSeen(applicationContext, eventId)
+                        BulletinNotificationManager.markEventSeen(
+                            applicationContext,
+                            eventId,
+                            isMemberRegistration = true
+                        )
                     }
                     return
                 }
@@ -96,7 +115,11 @@ class BulletinMessagingService : FirebaseMessagingService() {
         }
 
         if (eventId.isNotBlank()) {
-            BulletinNotificationManager.markEventSeen(applicationContext, eventId)
+            BulletinNotificationManager.markEventSeen(
+                applicationContext,
+                eventId,
+                isMemberRegistration = isMemberRegistration
+            )
         }
         val title = data["title"]
             ?: message.notification?.title

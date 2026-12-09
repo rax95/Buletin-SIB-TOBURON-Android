@@ -50,6 +50,25 @@ object ImageUtils {
     fun getCameraTempImageUri(context: Context, file: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
+    suspend fun decodeBitmapForAi(
+        context: Context,
+        uri: Uri,
+        maxDimensionPx: Int = 1024
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            val decoded = decodeBitmapSafely(context, uri, maxDimensionPx) ?: return@withContext null
+            val scaled = scaleBitmapDown(decoded, maxDimensionPx)
+            if (scaled != decoded) {
+                decoded.recycle()
+            }
+            scaled
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Decodes, auto-orients (EXIF), downscales, and compresses a device photo selected via
      * Android Photo Picker (PickVisualMedia / PickMultipleVisualMedia) or Document Picker

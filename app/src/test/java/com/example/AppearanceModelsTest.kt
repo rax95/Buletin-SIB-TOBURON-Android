@@ -20,6 +20,17 @@ class AppearanceModelsTest {
     }
 
     @Test
+    fun mainThemeConfig_christmasMode_reflectsInHasCustomTheme() {
+        val defaultTheme = MainThemeConfig(id = "main_theme")
+        assertFalse(defaultTheme.christmasMode)
+        assertFalse(defaultTheme.hasCustomTheme())
+
+        val christmasTheme = MainThemeConfig(id = "main_theme", christmasMode = true)
+        assertTrue(christmasTheme.christmasMode)
+        assertTrue(christmasTheme.hasCustomTheme())
+    }
+
+    @Test
     fun mainThemeConfig_resolvedTagline_supportsCustomCrossLanguageAndDefaultFallbacks() {
         val defaultConfig = MainThemeConfig(id = "main_theme")
         assertFalse(defaultConfig.hasCustomTagline())

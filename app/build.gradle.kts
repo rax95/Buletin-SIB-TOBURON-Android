@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.buletinsib.kxmrtv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.3.0"
+    versionCode = 10
+    versionName = "1.6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -108,7 +108,7 @@ dependencies {
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
+  implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.firebase.messaging)
@@ -117,8 +117,8 @@ dependencies {
   implementation(libs.googleid)
   implementation(libs.zxing.core)
   implementation(libs.mlkit.barcode.scanning)
-  // implementation(libs.firebase.appcheck.recaptcha)
-  // implementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)

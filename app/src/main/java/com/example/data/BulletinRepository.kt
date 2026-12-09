@@ -8,6 +8,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -220,6 +221,44 @@ class BulletinRepository(
         val path = "users/$uid/liked_photos"
         emitAll(
             db.collection("users").document(uid).collection("liked_photos")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.map { it.id }.toSet()
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeLikedDiscussionPostIds(uid: String?): Flow<Set<String>> = flow {
+        if (uid.isNullOrBlank()) {
+            emit(emptySet())
+            return@flow
+        }
+        val path = "users/$uid/liked_discussions"
+        emitAll(
+            db.collection("users").document(uid).collection("liked_discussions")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.map { it.id }.toSet()
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeLikedDiscussionReplyKeys(uid: String?): Flow<Set<String>> = flow {
+        if (uid.isNullOrBlank()) {
+            emit(emptySet())
+            return@flow
+        }
+        val path = "users/$uid/liked_discussion_replies"
+        emitAll(
+            db.collection("users").document(uid).collection("liked_discussion_replies")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.map { it.id }.toSet()
@@ -1080,7 +1119,25 @@ class BulletinRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            docRef.set(payload).await()
+            if (published) {
+                val batch = db.batch()
+                val notifRef = db.collection("notification_events").document()
+                batch.set(docRef, payload)
+                batch.set(
+                    notifRef,
+                    buildNotificationEventPayload(
+                        title = AppLanguageManager.tr("Foto Galeri Baharu: $cleanTitle", "New Gallery Album: $cleanTitle"),
+                        body = cleanCaption.ifBlank { "$cleanDate • $cleanPhotoBy" },
+                        eventType = BulletinNotificationManager.TYPE_GALLERY,
+                        targetId = docRef.id,
+                        topic = BulletinNotificationManager.TOPIC_GALLERY,
+                        authorId = uid
+                    )
+                )
+                batch.commit().await()
+            } else {
+                docRef.set(payload).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1101,11 +1158,13 @@ class BulletinRepository(
         imageBase64: String?,
         extraImagesBase64: List<String> = emptyList(),
         photographerName: String,
-        published: Boolean
+        published: Boolean,
+        notifyOnPublish: Boolean = false,
+        isUpdateAlert: Boolean = false
     ): Result<Unit> {
         val docPath = "gallery_photos/$photoId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(photoId.isNotBlank()) { AppLanguageManager.tr("ID foto tidak sah.", "Invalid photo ID.") }
             val cleanTitle = title.trim()
             val cleanCaption = caption.trim()
@@ -1166,7 +1225,31 @@ class BulletinRepository(
                 "published" to published,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("gallery_photos").document(photoId).update(updates).await()
+            val docRef = db.collection("gallery_photos").document(photoId)
+            if (published && notifyOnPublish) {
+                val batch = db.batch()
+                val notifRef = db.collection("notification_events").document()
+                val notifTitle = if (isUpdateAlert) {
+                    AppLanguageManager.tr("Kemas Kini Galeri: $cleanTitle", "Gallery Update: $cleanTitle")
+                } else {
+                    AppLanguageManager.tr("Foto Galeri Baharu: $cleanTitle", "New Gallery Album: $cleanTitle")
+                }
+                batch.update(docRef, updates)
+                batch.set(
+                    notifRef,
+                    buildNotificationEventPayload(
+                        title = notifTitle,
+                        body = cleanCaption.ifBlank { "$cleanDate • $cleanPhotoBy" },
+                        eventType = BulletinNotificationManager.TYPE_GALLERY,
+                        targetId = photoId,
+                        topic = BulletinNotificationManager.TOPIC_GALLERY,
+                        authorId = uid
+                    )
+                )
+                batch.commit().await()
+            } else {
+                docRef.update(updates).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1630,6 +1713,85 @@ class BulletinRepository(
                     emit(null)
                 }
         )
+    }
+
+    private fun normalizeMemberName(name: String): String =
+        name.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    fun observeOwnMemberStatus(
+        uid: String?,
+        email: String?,
+        candidateNamesFlow: Flow<List<String>>
+    ): Flow<OwnMemberStatus> {
+        if (uid.isNullOrBlank()) {
+            return flowOf(OwnMemberStatus(detail = null, isInMembersList = false, isLoaded = false))
+        }
+        val cleanEmail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+        val detailFlow: Flow<Pair<ChurchMemberDetail?, Boolean>> = if (cleanEmail == null) {
+            flowOf(null to false)
+        } else {
+            db.collection("church_member_details")
+                .whereEqualTo("memberEmail", cleanEmail)
+                .limit(5)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    val detail = snapshot.documents
+                        .mapNotNull { doc ->
+                            doc.toObject(
+                                ChurchMemberDetail::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                        .maxWithOrNull(
+                            compareBy<ChurchMemberDetail> { (it.updatedAt ?: Timestamp(0, 0)).seconds }
+                                .thenBy { (it.updatedAt ?: Timestamp(0, 0)).nanoseconds }
+                        )
+                    detail to snapshot.metadata.isFromCache
+                }
+                .catch { error ->
+                    val firestoreErr = unwrapFirestoreException(error)
+                    if (firestoreErr == null && error is CancellationException) throw error
+                    emit(null to false)
+                }
+        }
+
+        val membersListFlow: Flow<Pair<List<Pair<String, String>>, Boolean>> =
+            db.collection("church_members")
+                .whereEqualTo("published", true)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    val docs = snapshot.documents.map { doc ->
+                        doc.id to doc.getString("fullName").orEmpty()
+                    }
+                    docs to snapshot.metadata.isFromCache
+                }
+                .catch { error ->
+                    val firestoreErr = unwrapFirestoreException(error)
+                    if (firestoreErr == null && error is CancellationException) throw error
+                    emit(emptyList<Pair<String, String>>() to false)
+                }
+
+        return combine(detailFlow, membersListFlow, candidateNamesFlow) { detailPair, membersPair, candidateNames ->
+            val (detail, detailFromCache) = detailPair
+            val (membersDocs, membersFromCache) = membersPair
+            val expectedDocId = "member_$uid"
+            val normalizedCandidates = candidateNames
+                .map { normalizeMemberName(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+            val isInMembersList = membersDocs.any { (docId, fullName) ->
+                docId == expectedDocId ||
+                    (normalizedCandidates.isNotEmpty() && normalizeMemberName(fullName) in normalizedCandidates)
+            }
+            val isLoaded = (!detailFromCache && !membersFromCache) || detail != null || isInMembersList
+            OwnMemberStatus(
+                detail = detail,
+                isInMembersList = isInMembersList,
+                isLoaded = isLoaded
+            )
+        }
     }
 
     suspend fun getChurchMemberDetail(memberId: String): Result<ChurchMemberDetail?> {
@@ -2555,7 +2717,8 @@ class BulletinRepository(
         imageUrl: String?,
         imageBase64: String?,
         taglineMs: String?,
-        taglineEn: String?
+        taglineEn: String?,
+        christmasMode: Boolean = false
     ): Result<Unit> {
         val docPath = "app_config/main_theme"
         return try {
@@ -2602,6 +2765,7 @@ class BulletinRepository(
                         "imageBase64" to cleanBase64,
                         "taglineMs" to cleanTaglineMs,
                         "taglineEn" to cleanTaglineEn,
+                        "christmasMode" to christmasMode,
                         "updatedBy" to uid,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -2621,7 +2785,8 @@ class BulletinRepository(
             imageUrl = null,
             imageBase64 = null,
             taglineMs = null,
-            taglineEn = null
+            taglineEn = null,
+            christmasMode = false
         )
 
     // --- DYNAMIC NEWS COVER PRESETS (/news_cover_presets/{presetId}) ---
@@ -3234,7 +3399,10 @@ class BulletinRepository(
             if (existingId.isNullOrBlank()) {
                 val docRef = db.collection(COLLECTION_INFO_ENTRIES).document()
                 docPath = docRef.path
-                docRef.set(
+                val batch = db.batch()
+                val notifRef = db.collection("notification_events").document()
+                batch.set(
+                    docRef,
                     mapOf(
                         "sectionId" to cleanSectionId,
                         "title" to cleanTitle,
@@ -3245,7 +3413,19 @@ class BulletinRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+                batch.set(
+                    notifRef,
+                    buildNotificationEventPayload(
+                        title = AppLanguageManager.tr("Info Baharu: $cleanTitle", "New Info: $cleanTitle"),
+                        body = cleanSubtitle ?: cleanContent.replace('\n', ' ').trim().take(200),
+                        eventType = BulletinNotificationManager.TYPE_INFO,
+                        targetId = docRef.id,
+                        topic = BulletinNotificationManager.TOPIC_INFO,
+                        authorId = uid
+                    )
+                )
+                batch.commit().await()
             } else {
                 val docRef = db.collection(COLLECTION_INFO_ENTRIES).document(existingId.trim())
                 docPath = docRef.path
@@ -3260,6 +3440,93 @@ class BulletinRepository(
                 ).await()
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveInfoEntriesBatch(
+        sectionId: String,
+        entries: List<ParsedLyricDraft>,
+        startingSortOrder: Int
+    ): Result<Int> {
+        val cleanSectionId = sectionId.trim().take(40)
+        val docPath = COLLECTION_INFO_ENTRIES
+        return try {
+            val uid = requireUserId()
+            require(cleanSectionId.isNotBlank()) {
+                AppLanguageManager.tr("Seksyen info tidak sah.", "Invalid info section.")
+            }
+
+            val validEntries = entries.mapNotNull { draft ->
+                val cleanTitle = draft.title.trim().take(160)
+                val cleanSubtitle = draft.subtitle?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+                val cleanContent = draft.content.trimEnd().take(12000)
+                if (cleanTitle.isBlank() || cleanContent.isBlank()) {
+                    null
+                } else {
+                    ParsedLyricDraft(
+                        title = cleanTitle,
+                        subtitle = cleanSubtitle,
+                        content = cleanContent
+                    )
+                }
+            }
+
+            require(validEntries.isNotEmpty()) {
+                AppLanguageManager.tr(
+                    "Tiada lirik atau kandungan yang sah untuk diimport.",
+                    "No valid lyrics or entries to import."
+                )
+            }
+
+            val baseOrder = startingSortOrder.coerceAtLeast(0)
+            validEntries.chunked(400).forEachIndexed { chunkIdx, chunk ->
+                val batch = db.batch()
+                chunk.forEachIndexed { localIdx, draft ->
+                    val docRef = db.collection(COLLECTION_INFO_ENTRIES).document()
+                    val sortOrder = (baseOrder + chunkIdx * 400 + localIdx).coerceIn(0, 1_000_000)
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "sectionId" to cleanSectionId,
+                            "title" to draft.title,
+                            "subtitle" to draft.subtitle,
+                            "content" to draft.content,
+                            "pinned" to false,
+                            "sortOrder" to sortOrder,
+                            "authorId" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            runCatching {
+                val notifRef = db.collection("notification_events").document()
+                val firstTitle = validEntries.firstOrNull()?.title.orEmpty()
+                val count = validEntries.size
+                notifRef.set(
+                    buildNotificationEventPayload(
+                        title = AppLanguageManager.tr(
+                            "$count Info / Lirik Baharu Ditambah",
+                            "$count New Info / Lyrics Added"
+                        ),
+                        body = if (firstTitle.isNotBlank()) firstTitle else cleanSectionId,
+                        eventType = BulletinNotificationManager.TYPE_INFO,
+                        targetId = cleanSectionId,
+                        topic = BulletinNotificationManager.TOPIC_INFO,
+                        authorId = uid
+                    )
+                ).await()
+            }
+
+            Result.success(validEntries.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3449,6 +3716,19 @@ class BulletinRepository(
                 )
             }
 
+            val notifRef = db.collection("notification_events").document()
+            writes += notifRef to buildNotificationEventPayload(
+                title = AppLanguageManager.tr(
+                    "Checklist Baharu: $cleanTitleMs",
+                    "New Checklist: $cleanTitleEn"
+                ),
+                body = cleanDescMs.ifBlank { "${cleanItems.size} item" },
+                eventType = BulletinNotificationManager.TYPE_INFO,
+                targetId = newCode,
+                topic = BulletinNotificationManager.TOPIC_INFO,
+                authorId = uid
+            )
+
             writes.chunked(400).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { (ref, payload) ->
@@ -3607,6 +3887,643 @@ class BulletinRepository(
         }
     }
 
+    // --- PERBINCANGAN KOMUNITI ALA REDDIT (DISCUSSIONS & MULTI-LAYER REPLIES) ---
+
+    fun observeDiscussions(uid: String?, isAdmin: Boolean, isBootstrappedAdmin: Boolean): Flow<List<DiscussionPost>> = flow {
+        val path = COLLECTION_DISCUSSIONS
+        val sourceFlow: Flow<List<DiscussionPost>> = when {
+            !uid.isNullOrBlank() && isAdmin && isBootstrappedAdmin -> {
+                db.collection(COLLECTION_DISCUSSIONS).snapshots().map { snapshot ->
+                    snapshot.toObjects(
+                        DiscussionPost::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+            }
+            !uid.isNullOrBlank() -> {
+                val publishedFlow = db.collection(COLLECTION_DISCUSSIONS)
+                    .whereEqualTo("published", true)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            DiscussionPost::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                val ownFlow = db.collection(COLLECTION_DISCUSSIONS)
+                    .whereEqualTo("authorId", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            DiscussionPost::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                combine(publishedFlow, ownFlow) { pub, own ->
+                    (pub + own).associateBy { it.id }.values.toList()
+                }
+            }
+            else -> {
+                db.collection(COLLECTION_DISCUSSIONS)
+                    .whereEqualTo("published", true)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            DiscussionPost::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+            }
+        }
+        emitAll(
+            sourceFlow
+                .map { list ->
+                    list.sortedByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun getDiscussionReplyCount(discussionId: String): Int? {
+        val cleanId = discussionId.trim()
+        if (cleanId.isBlank()) return null
+        return try {
+            db.collection(COLLECTION_DISCUSSIONS)
+                .document(cleanId)
+                .collection("replies")
+                .count()
+                .get(AggregateSource.SERVER)
+                .await()
+                .count
+                .toInt()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private val allowedDiscussionFileMimes = setOf(
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "text/plain"
+    )
+
+    suspend fun createDiscussionPost(
+        title: String,
+        content: String,
+        authorName: String,
+        imageBase64: String?,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null
+    ): Result<String> {
+        var docPath = COLLECTION_DISCUSSIONS
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim()
+            val cleanContent = content.trim()
+            val cleanAuthor = authorName.trim().ifBlank { "Jemaat SIB Toburon" }.take(80)
+            val cleanBase64 = imageBase64?.takeIf { it.isNotBlank() }
+            val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
+            val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
+            val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
+            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+
+            require(cleanTitle.length in 3..160) {
+                AppLanguageManager.tr(
+                    "Tajuk perbincangan mestilah antara 3 hingga 160 aksara.",
+                    "Discussion title must be 3 to 160 characters."
+                )
+            }
+            require(cleanContent.length <= 4000) {
+                AppLanguageManager.tr(
+                    "Kandungan perbincangan maksimum 4000 aksara.",
+                    "Discussion content maximum 4000 characters."
+                )
+            }
+            if (cleanFileBase64 != null) {
+                require(cleanFileName != null && cleanFileMime != null) {
+                    AppLanguageManager.tr(
+                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, or TXT files are allowed."
+                    )
+                }
+                require(cleanFileBase64.length <= 450_000) {
+                    AppLanguageManager.tr(
+                        "Saiz fail melebihi had storan yang dibenarkan.",
+                        "File size exceeds the allowed storage limit."
+                    )
+                }
+            }
+            require(cleanContent.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
+                AppLanguageManager.tr(
+                    "Sila masukkan mesej, pautan, gambar, atau fail PDF/DOCX/TXT.",
+                    "Please enter text, a link, an image, or a PDF/DOCX/TXT file."
+                )
+            }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= 120_000) {
+                    AppLanguageManager.tr(
+                        "Saiz gambar terlalu besar selepas pemampatan.",
+                        "Image size is too large after compression."
+                    )
+                }
+            }
+
+            val docRef = db.collection(COLLECTION_DISCUSSIONS).document()
+            docPath = docRef.path
+            val payload = mapOf<String, Any?>(
+                "title" to cleanTitle,
+                "content" to cleanContent,
+                "authorId" to uid,
+                "authorName" to cleanAuthor,
+                "imageBase64" to cleanBase64,
+                "fileName" to cleanFileName,
+                "fileMimeType" to cleanFileMime,
+                "fileSizeBytes" to cleanFileSize,
+                "fileBase64" to cleanFileBase64,
+                "likesCount" to 0L,
+                "edited" to false,
+                "published" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDiscussionPost(
+        discussionId: String,
+        title: String,
+        content: String,
+        imageBase64: String?,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null
+    ): Result<Unit> {
+        val cleanId = discussionId.trim()
+        val docPath = "$COLLECTION_DISCUSSIONS/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) {
+                AppLanguageManager.tr("ID perbincangan tidak sah.", "Invalid discussion ID.")
+            }
+            val cleanTitle = title.trim()
+            val cleanContent = content.trim()
+            val cleanBase64 = imageBase64?.takeIf { it.isNotBlank() }
+            val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
+            val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
+            val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
+            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+
+            require(cleanTitle.length in 3..160) {
+                AppLanguageManager.tr(
+                    "Tajuk perbincangan mestilah antara 3 hingga 160 aksara.",
+                    "Discussion title must be 3 to 160 characters."
+                )
+            }
+            require(cleanContent.length <= 4000) {
+                AppLanguageManager.tr(
+                    "Kandungan perbincangan maksimum 4000 aksara.",
+                    "Discussion content maximum 4000 characters."
+                )
+            }
+            if (cleanFileBase64 != null) {
+                require(cleanFileName != null && cleanFileMime != null) {
+                    AppLanguageManager.tr(
+                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, or TXT files are allowed."
+                    )
+                }
+                require(cleanFileBase64.length <= 450_000) {
+                    AppLanguageManager.tr(
+                        "Saiz fail melebihi had storan yang dibenarkan.",
+                        "File size exceeds the allowed storage limit."
+                    )
+                }
+            }
+            require(cleanContent.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
+                AppLanguageManager.tr(
+                    "Perbincangan mesti mempunyai teks, gambar, atau fail.",
+                    "Discussion must contain text, an image, or a file."
+                )
+            }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= 120_000) {
+                    AppLanguageManager.tr(
+                        "Saiz gambar terlalu besar selepas pemampatan.",
+                        "Image size is too large after compression."
+                    )
+                }
+            }
+
+            db.collection(COLLECTION_DISCUSSIONS).document(cleanId)
+                .update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "content" to cleanContent,
+                        "imageBase64" to cleanBase64,
+                        "fileName" to cleanFileName,
+                        "fileMimeType" to cleanFileMime,
+                        "fileSizeBytes" to cleanFileSize,
+                        "fileBase64" to cleanFileBase64,
+                        "edited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDiscussionPost(discussionId: String): Result<Unit> {
+        val cleanId = discussionId.trim()
+        val docPath = "$COLLECTION_DISCUSSIONS/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) {
+                AppLanguageManager.tr("ID perbincangan tidak sah.", "Invalid discussion ID.")
+            }
+            val discussionRef = db.collection(COLLECTION_DISCUSSIONS).document(cleanId)
+            val replyDocs = runCatching {
+                discussionRef.collection("replies").get().await().documents
+            }.getOrDefault(emptyList())
+
+            val batch = db.batch()
+            // Firestore batch limit is 500 writes; reserve 1 slot for deleting the parent discussion doc
+            replyDocs.take(499).forEach { replyDoc ->
+                batch.delete(replyDoc.reference)
+            }
+            batch.delete(discussionRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeDiscussionReplies(discussionId: String, uid: String?): Flow<List<DiscussionReply>> = flow {
+        val cleanId = discussionId.trim()
+        if (cleanId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "$COLLECTION_DISCUSSIONS/$cleanId/replies"
+        emitAll(
+            db.collection(COLLECTION_DISCUSSIONS)
+                .document(cleanId)
+                .collection("replies")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DiscussionReply::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<DiscussionReply> { (it.createdAt ?: it.updatedAt)?.seconds ?: Long.MAX_VALUE }
+                            .thenBy { (it.createdAt ?: it.updatedAt)?.nanoseconds ?: Int.MAX_VALUE }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createDiscussionReply(
+        discussionId: String,
+        authorName: String,
+        text: String,
+        imageBase64: String? = null,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null,
+        parentReplyId: String? = null,
+        replyToAuthorName: String? = null
+    ): Result<Unit> {
+        val cleanDiscussionId = discussionId.trim()
+        var docPath = "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies"
+        return try {
+            val uid = requireUserId()
+            require(cleanDiscussionId.isNotBlank()) {
+                AppLanguageManager.tr("ID perbincangan tidak sah.", "Invalid discussion ID.")
+            }
+            val cleanText = text.trim()
+            val cleanAuthor = authorName.trim().ifBlank { "Jemaat SIB Toburon" }.take(80)
+            val cleanBase64 = imageBase64?.takeIf { it.isNotBlank() }
+            val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
+            val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
+            val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
+            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+            val cleanParentId = parentReplyId?.trim()?.takeIf { it.isNotBlank() }
+            val cleanReplyTo = replyToAuthorName?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+
+            require(cleanText.length <= 2000) {
+                AppLanguageManager.tr(
+                    "Balasan maksimum 2000 aksara.",
+                    "Reply maximum 2000 characters."
+                )
+            }
+            if (cleanFileBase64 != null) {
+                require(cleanFileName != null && cleanFileMime != null) {
+                    AppLanguageManager.tr(
+                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, or TXT files are allowed."
+                    )
+                }
+                require(cleanFileBase64.length <= 350_000) {
+                    AppLanguageManager.tr(
+                        "Saiz fail melebihi had storan yang dibenarkan.",
+                        "File size exceeds the allowed storage limit."
+                    )
+                }
+            }
+            require(cleanText.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
+                AppLanguageManager.tr(
+                    "Sila tulis balasan atau lampirkan gambar / fail PDF, DOCX, TXT.",
+                    "Please enter a reply or attach an image / PDF, DOCX, TXT file."
+                )
+            }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= 100_000) {
+                    AppLanguageManager.tr(
+                        "Saiz gambar terlalu besar selepas pemampatan.",
+                        "Image size is too large after compression."
+                    )
+                }
+            }
+
+            val docRef = db.collection(COLLECTION_DISCUSSIONS)
+                .document(cleanDiscussionId)
+                .collection("replies")
+                .document()
+            docPath = docRef.path
+
+            val payload = mapOf<String, Any?>(
+                "discussionId" to cleanDiscussionId,
+                "authorId" to uid,
+                "authorName" to cleanAuthor,
+                "text" to cleanText,
+                "imageBase64" to cleanBase64,
+                "fileName" to cleanFileName,
+                "fileMimeType" to cleanFileMime,
+                "fileSizeBytes" to cleanFileSize,
+                "fileBase64" to cleanFileBase64,
+                "parentReplyId" to cleanParentId,
+                "replyToAuthorName" to cleanReplyTo,
+                "likesCount" to 0L,
+                "edited" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDiscussionReply(
+        discussionId: String,
+        replyId: String,
+        text: String,
+        imageBase64: String?,
+        fileName: String? = null,
+        fileMimeType: String? = null,
+        fileSizeBytes: Long? = null,
+        fileBase64: String? = null
+    ): Result<Unit> {
+        val cleanDiscussionId = discussionId.trim()
+        val cleanReplyId = replyId.trim()
+        val docPath = "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies/$cleanReplyId"
+        return try {
+            requireUserId()
+            require(cleanDiscussionId.isNotBlank() && cleanReplyId.isNotBlank()) {
+                AppLanguageManager.tr("ID balasan tidak sah.", "Invalid reply ID.")
+            }
+            val cleanText = text.trim()
+            val cleanBase64 = imageBase64?.takeIf { it.isNotBlank() }
+            val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
+            val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
+            val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
+            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+
+            require(cleanText.length <= 2000) {
+                AppLanguageManager.tr(
+                    "Balasan maksimum 2000 aksara.",
+                    "Reply maximum 2000 characters."
+                )
+            }
+            if (cleanFileBase64 != null) {
+                require(cleanFileName != null && cleanFileMime != null) {
+                    AppLanguageManager.tr(
+                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, or TXT files are allowed."
+                    )
+                }
+                require(cleanFileBase64.length <= 350_000) {
+                    AppLanguageManager.tr(
+                        "Saiz fail melebihi had storan yang dibenarkan.",
+                        "File size exceeds the allowed storage limit."
+                    )
+                }
+            }
+            require(cleanText.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
+                AppLanguageManager.tr(
+                    "Balasan mesti mempunyai teks, gambar, atau fail.",
+                    "Reply must contain text, an image, or a file."
+                )
+            }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= 100_000) {
+                    AppLanguageManager.tr(
+                        "Saiz gambar terlalu besar selepas pemampatan.",
+                        "Image size is too large after compression."
+                    )
+                }
+            }
+
+            db.collection(COLLECTION_DISCUSSIONS)
+                .document(cleanDiscussionId)
+                .collection("replies")
+                .document(cleanReplyId)
+                .update(
+                    mapOf(
+                        "text" to cleanText,
+                        "imageBase64" to cleanBase64,
+                        "fileName" to cleanFileName,
+                        "fileMimeType" to cleanFileMime,
+                        "fileSizeBytes" to cleanFileSize,
+                        "fileBase64" to cleanFileBase64,
+                        "edited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDiscussionReply(discussionId: String, replyId: String): Result<Unit> {
+        val cleanDiscussionId = discussionId.trim()
+        val cleanReplyId = replyId.trim()
+        val docPath = "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies/$cleanReplyId"
+        return try {
+            requireUserId()
+            require(cleanDiscussionId.isNotBlank() && cleanReplyId.isNotBlank()) {
+                AppLanguageManager.tr("ID balasan tidak sah.", "Invalid reply ID.")
+            }
+            db.collection(COLLECTION_DISCUSSIONS)
+                .document(cleanDiscussionId)
+                .collection("replies")
+                .document(cleanReplyId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleDiscussionPostLike(discussionId: String, currentlyLiked: Boolean): Result<Unit> {
+        val cleanId = discussionId.trim()
+        val docPath = "$COLLECTION_DISCUSSIONS/$cleanId"
+        return try {
+            val uid = requireUserId()
+            require(cleanId.isNotBlank()) {
+                AppLanguageManager.tr("ID perbincangan tidak sah.", "Invalid discussion ID.")
+            }
+            val postRef = db.collection(COLLECTION_DISCUSSIONS).document(cleanId)
+            val likeRef = db.collection("users").document(uid).collection("liked_discussions").document(cleanId)
+            val batch = db.batch()
+            if (currentlyLiked) {
+                batch.delete(likeRef)
+                batch.update(
+                    postRef,
+                    mapOf(
+                        "likesCount" to FieldValue.increment(-1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.set(
+                    likeRef,
+                    mapOf(
+                        "discussionId" to cleanId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(
+                    postRef,
+                    mapOf(
+                        "likesCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleDiscussionReplyLike(
+        discussionId: String,
+        replyId: String,
+        currentlyLiked: Boolean
+    ): Result<Unit> {
+        val cleanDiscussionId = discussionId.trim()
+        val cleanReplyId = replyId.trim()
+        val docPath = "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies/$cleanReplyId"
+        return try {
+            val uid = requireUserId()
+            require(cleanDiscussionId.isNotBlank() && cleanReplyId.isNotBlank()) {
+                AppLanguageManager.tr("ID balasan tidak sah.", "Invalid reply ID.")
+            }
+            val compositeId = "${cleanDiscussionId}__${cleanReplyId}"
+            val replyRef = db.collection(COLLECTION_DISCUSSIONS)
+                .document(cleanDiscussionId)
+                .collection("replies")
+                .document(cleanReplyId)
+            val likeRef = db.collection("users")
+                .document(uid)
+                .collection("liked_discussion_replies")
+                .document(compositeId)
+            val batch = db.batch()
+            if (currentlyLiked) {
+                batch.delete(likeRef)
+                batch.update(
+                    replyRef,
+                    mapOf(
+                        "likesCount" to FieldValue.increment(-1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.set(
+                    likeRef,
+                    mapOf(
+                        "discussionId" to cleanDiscussionId,
+                        "replyId" to cleanReplyId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(
+                    replyRef,
+                    mapOf(
+                        "likesCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? =
         generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -3635,5 +4552,6 @@ class BulletinRepository(
         const val COLLECTION_INFO_SECTIONS = "info_sections"
         const val COLLECTION_INFO_ENTRIES = "info_entries"
         const val COLLECTION_INFO_CHECKLIST_ITEMS = "info_checklist_items"
+        const val COLLECTION_DISCUSSIONS = "discussions"
     }
 }

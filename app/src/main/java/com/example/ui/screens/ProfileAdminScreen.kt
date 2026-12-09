@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -57,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,14 +96,20 @@ import com.example.data.UserProfile
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.components.AdminStatPill
 import com.example.ui.components.AppVersionFooterCard
+import com.example.ui.components.LegalAndLicensesCard
 import com.example.ui.components.NotificationSettingsCard
+import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.OwnMemberIdCard
 import com.example.ui.components.PhotoSourceChooserDialog
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.rememberCameraCaptureLauncher
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.CompactLanguageTogglePill
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.theme.ChristmasRed
+import com.example.ui.theme.ChristmasRedContainer
+import com.example.ui.theme.LocalIsChristmasTheme
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -118,32 +130,49 @@ fun ProfileAdminScreen(
     isBusy: Boolean,
     onSaveProfile: (String, FellowshipGroup, () -> Unit) -> Unit,
     onFillOrEditMemberDetails: () -> Unit,
+    onViewFullMemberDetails: () -> Unit = {},
     onUpdateProfilePhoto: (String?, () -> Unit) -> Unit,
     onProfilePhotoError: (String) -> Unit,
     onOpenBookmark: (UserBookmark) -> Unit,
     onRemoveBookmark: (UserBookmark) -> Unit,
     onOpenUpdateNotice: () -> Unit,
     onUidCopied: () -> Unit,
-    onNotificationPrefsUpdated: (newsEnabled: Boolean, schedulesEnabled: Boolean) -> Unit,
+    onNotificationPrefsUpdated: (
+        newsEnabled: Boolean,
+        schedulesEnabled: Boolean,
+        galleryEnabled: Boolean,
+        infoEnabled: Boolean
+    ) -> Unit,
+    onToggleChristmasTheme: (Boolean) -> Unit = {},
+    canSwitchToUserView: Boolean = false,
+    isViewingAsNormalUser: Boolean = false,
+    onToggleViewAsNormalUser: (Boolean) -> Unit = {},
     onGoogleSignInSuccess: () -> Unit,
     onExitGuestMode: () -> Unit,
     onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isChristmasTheme = LocalIsChristmasTheme.current
+    var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showOpenSourceLicenses by rememberSaveable { mutableStateOf(false) }
+
     if (isGuest || uid.isNullOrBlank()) {
         GuestAccountView(
             appVersionConfig = appVersionConfig,
             newsCount = newsCount,
             schedulesCount = schedulesCount,
             galleryCount = galleryCount,
+            isChristmasTheme = isChristmasTheme,
+            onToggleChristmasTheme = onToggleChristmasTheme,
+            onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+            onOpenLicenses = { showOpenSourceLicenses = true },
             onOpenUpdateNotice = onOpenUpdateNotice,
             onNotificationPrefsUpdated = onNotificationPrefsUpdated,
             onGoogleSignInSuccess = onGoogleSignInSuccess,
             onExitGuestMode = onExitGuestMode,
             modifier = modifier
         )
-        return
-    }
+    } else {
 
     val context = LocalContext.current
     val lang = LocalAppLanguage.current
@@ -228,8 +257,8 @@ fun ProfileAdminScreen(
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
@@ -256,15 +285,25 @@ fun ProfileAdminScreen(
                 }
             }
 
+            if (canSwitchToUserView) {
+                item(key = "admin_view_as_user_toggle") {
+                    AdminViewModeSwitchCard(
+                        viewingAsNormalUser = isViewingAsNormalUser,
+                        onToggle = onToggleViewAsNormalUser
+                    )
+                }
+            }
+
             // 1. Account Identity Header (Tap avatar to change photo, tap name to open Member Profile)
             item(key = "account_header") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
@@ -275,7 +314,7 @@ fun ProfileAdminScreen(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(64.dp)
+                                    .size(58.dp)
                                     .testTag("account_profile_avatar_button")
                             ) {
                                 Surface(
@@ -283,7 +322,7 @@ fun ProfileAdminScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                     border = BorderStroke(2.dp, MaterialTheme.colorScheme.primaryContainer),
                                     modifier = Modifier
-                                        .size(62.dp)
+                                        .size(56.dp)
                                         .clip(CircleShape)
                                         .clickable(enabled = !isUpdatingPhoto && !isBusy) {
                                             showAvatarSourceDialog = true
@@ -300,7 +339,7 @@ fun ProfileAdminScreen(
                                         } else {
                                             Text(
                                                 text = initials,
-                                                style = MaterialTheme.typography.titleLarge,
+                                                style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onPrimary
                                             )
                                         }
@@ -314,28 +353,27 @@ fun ProfileAdminScreen(
                                                 CircularProgressIndicator(
                                                     color = Color.White,
                                                     strokeWidth = 2.5.dp,
-                                                    modifier = Modifier.size(22.dp)
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             }
                                         }
                                     }
                                 }
 
-                                // Subtle camera badge indicating tap-to-change avatar
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.secondary,
                                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surfaceContainerLowest),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .size(22.dp)
+                                        .size(20.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Filled.PhotoCamera,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSecondary,
-                                            modifier = Modifier.size(12.dp)
+                                            modifier = Modifier.size(11.dp)
                                         )
                                     }
                                 }
@@ -347,9 +385,9 @@ fun ProfileAdminScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { showMemberProfileDialog = true }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                                     .testTag("account_profile_name_button")
                             ) {
                                 Row(
@@ -367,7 +405,7 @@ fun ProfileAdminScreen(
                                         imageVector = Icons.Filled.Edit,
                                         contentDescription = tr("Edit profil jemaat", "Edit member profile"),
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                                 if (!email.isNullOrBlank()) {
@@ -379,14 +417,7 @@ fun ProfileAdminScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = "${currentGroup.localizedLabel(lang)} • ${tr("Ketik nama untuk edit profil", "Tap name to edit profile")}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = if (isAdmin) MaterialTheme.colorScheme.secondaryContainer
@@ -401,13 +432,13 @@ fun ProfileAdminScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isAdmin) MaterialTheme.colorScheme.onSecondaryContainer
                                         else MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                     )
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -423,27 +454,23 @@ fun ProfileAdminScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = tr(
-                                            "ID Pengguna (UID) • Ketik untuk salin",
-                                            "User ID (UID) • Tap to copy"
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = uid,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = tr(
+                                        "ID Pengguna (UID): Ketik untuk salin",
+                                        "User ID (UID): Tap to copy"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
                                     contentDescription = tr("Salin UID", "Copy UID"),
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -458,11 +485,20 @@ fun ProfileAdminScreen(
                     userProfile = userProfile,
                     currentUserDisplayName = googleDisplayName,
                     currentUserEmail = email,
-                    onFillOrEditMemberDetails = onFillOrEditMemberDetails
+                    onFillOrEditMemberDetails = onFillOrEditMemberDetails,
+                    onViewFullDetails = onViewFullMemberDetails
                 )
             }
 
-            // 2. Real-Time Push Notification Preferences (FCM)
+            // 2. Christmas Theme Toggle (for all users)
+            item(key = "christmas_theme_settings") {
+                ChristmasThemeAccountCard(
+                    enabled = isChristmasTheme,
+                    onToggle = onToggleChristmasTheme
+                )
+            }
+
+            // 2b. Real-Time Push Notification Preferences (FCM)
             item(key = "notification_settings") {
                 NotificationSettingsCard(
                     isAdmin = isAdmin,
@@ -470,42 +506,37 @@ fun ProfileAdminScreen(
                 )
             }
 
-            // 3. Saved Bookmarks
+            // 3. Saved Bookmarks (compact single row when empty)
             item(key = "bookmarks_section") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Filled.Bookmark,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = tr(
                                     "Warta & Jadual Tersimpan (${bookmarks.size})",
                                     "Saved News & Schedules (${bookmarks.size})"
                                 ),
-                                style = MaterialTheme.typography.titleLarge
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium
                             )
                         }
-                        if (bookmarks.isEmpty()) {
-                            Text(
-                                text = tr(
-                                    "Ketik ikon simpan pada berita atau jadual kegiatan agar mudah diakses semula bila-bila masa.",
-                                    "Tap the bookmark icon on any news or schedule to easily revisit it anytime."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
+                        if (bookmarks.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 bookmarks.forEach { bookmark ->
                                     val icon: ImageVector = if (bookmark.itemType == "SCHEDULE") {
@@ -567,37 +598,58 @@ fun ProfileAdminScreen(
                 }
             }
 
-            // 5. App Version & Update Status
-            item(key = "app_version_section") {
-                AppVersionFooterCard(
-                    versionConfig = appVersionConfig,
-                    onOpenUpdateNotice = onOpenUpdateNotice
+            // 4. Privacy Policy & Open Source Licenses
+            item(key = "legal_and_licenses_section") {
+                LegalAndLicensesCard(
+                    onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+                    onOpenLicenses = { showOpenSourceLicenses = true }
                 )
             }
 
-            // 6. Sign Out
-            item(key = "sign_out_section") {
-                OutlinedButton(
-                    onClick = onSignOutClick,
-                    shape = RoundedCornerShape(14.dp),
+            // 5. Compact Footer Row: App Version + Sign Out side-by-side with equal height
+            item(key = "app_version_and_sign_out_section") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("sign_out_button")
+                        .height(IntrinsicSize.Min)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
+                    AppVersionFooterCard(
+                        versionConfig = appVersionConfig,
+                        onOpenUpdateNotice = onOpenUpdateNotice,
+                        compact = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = tr("Log Keluar", "Sign Out"),
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold
-                    )
+
+                    OutlinedButton(
+                        onClick = onSignOutClick,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .heightIn(min = 52.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = tr("Log Keluar", "Sign Out"),
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.height(72.dp))
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
@@ -642,6 +694,19 @@ fun ProfileAdminScreen(
             },
             onDismiss = { showAvatarSourceDialog = false },
             tagPrefix = "profile_avatar"
+        )
+    }
+    }
+
+    if (showPrivacyPolicy) {
+        PrivacyPolicyDialog(
+            onDismiss = { showPrivacyPolicy = false }
+        )
+    }
+
+    if (showOpenSourceLicenses) {
+        OpenSourceLicensesDialog(
+            onDismiss = { showOpenSourceLicenses = false }
         )
     }
 }
@@ -851,13 +916,193 @@ private fun MemberProfileDialog(
 }
 
 @Composable
+private fun ChristmasThemeAccountCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (enabled) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("account_christmas_theme_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = ChristmasRedContainer,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.AcUnit,
+                        contentDescription = null,
+                        tint = ChristmasRed,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = tr("Tema", "Theme"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = tr("Tema Krismas", "Christmas Theme"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("account_christmas_theme_switch")
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdminViewModeSwitchCard(
+    viewingAsNormalUser: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (viewingAsNormalUser) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (viewingAsNormalUser) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable { onToggle(!viewingAsNormalUser) }
+            .testTag("account_view_as_user_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (viewingAsNormalUser) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (viewingAsNormalUser) {
+                            Icons.Rounded.Visibility
+                        } else {
+                            Icons.Filled.AdminPanelSettings
+                        },
+                        contentDescription = null,
+                        tint = if (viewingAsNormalUser) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = tr("Paparan Pengguna Biasa", "View as Normal User"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (viewingAsNormalUser) {
+                        tr(
+                            "Aktif — melihat aplikasi seperti pengguna biasa",
+                            "Active — viewing app as a normal user"
+                        )
+                    } else {
+                        tr(
+                            "Tukar sementara ke paparan pengguna biasa",
+                            "Temporarily preview app as a normal user"
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = viewingAsNormalUser,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("account_view_as_user_switch")
+            )
+        }
+    }
+}
+
+@Composable
 private fun GuestAccountView(
     appVersionConfig: AppVersionConfig?,
     newsCount: Int,
     schedulesCount: Int,
     galleryCount: Int,
+    isChristmasTheme: Boolean,
+    onToggleChristmasTheme: (Boolean) -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onOpenLicenses: () -> Unit,
     onOpenUpdateNotice: () -> Unit,
-    onNotificationPrefsUpdated: (newsEnabled: Boolean, schedulesEnabled: Boolean) -> Unit,
+    onNotificationPrefsUpdated: (
+        newsEnabled: Boolean,
+        schedulesEnabled: Boolean,
+        galleryEnabled: Boolean,
+        infoEnabled: Boolean
+    ) -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onExitGuestMode: () -> Unit,
     modifier: Modifier = Modifier
@@ -874,11 +1119,11 @@ private fun GuestAccountView(
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 640.dp)
+                .widthIn(max = 760.dp)
         ) {
             item(key = "guest_top_bar") {
                 Row(
@@ -905,7 +1150,8 @@ private fun GuestAccountView(
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1038,10 +1284,24 @@ private fun GuestAccountView(
                 }
             }
 
+            item(key = "guest_christmas_theme_settings") {
+                ChristmasThemeAccountCard(
+                    enabled = isChristmasTheme,
+                    onToggle = onToggleChristmasTheme
+                )
+            }
+
             item(key = "guest_notification_settings") {
                 NotificationSettingsCard(
                     isAdmin = false,
                     onPreferencesUpdated = onNotificationPrefsUpdated
+                )
+            }
+
+            item(key = "guest_legal_and_licenses_section") {
+                LegalAndLicensesCard(
+                    onOpenPrivacyPolicy = onOpenPrivacyPolicy,
+                    onOpenLicenses = onOpenLicenses
                 )
             }
 
@@ -1050,7 +1310,7 @@ private fun GuestAccountView(
                     versionConfig = appVersionConfig,
                     onOpenUpdateNotice = onOpenUpdateNotice
                 )
-                Spacer(modifier = Modifier.height(72.dp))
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }

@@ -11,6 +11,7 @@
     <string name="nav_news">Utama</string>
     <string name="nav_schedules">Jadual</string>
     <string name="nav_gallery">Galeri</string>
+    <string name="nav_discussions">Perbincangan</string>
     <string name="nav_members">Admin</string>
     <string name="nav_account">Akaun</string>
 
@@ -70,4 +71,12 @@
     <string name="notif_permission_granted">Kebenaran Notifikasi Aktif</string>
     <string name="notif_news_toggle">Berita &amp; Warta Terkini</string>
     <string name="notif_schedules_toggle">Jadual Kegiatan Gereja</string>
+
+    <!-- Pembantu Gemini AI -->
+    <string name="ai_assistant_title">Pembantu Pintar SIB</string>
+    <string name="ai_assistant_subtitle">Dikuasakan oleh Gemini</string>
+    <string name="ai_ask_button">Tanya AI</string>
+    <string name="ai_input_placeholder">Tanya tentang warta, jadual, atau apa saja…</string>
+    <string name="ai_summary_button">Ringkas AI</string>
+    <string name="ai_translate_button">Terjemah AI</string>
 </resources>
