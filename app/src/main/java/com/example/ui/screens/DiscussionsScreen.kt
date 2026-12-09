@@ -94,15 +94,18 @@ import com.example.ui.components.DiscussionRepliesTreeSection
 import com.example.ui.components.DiscussionReplyComposerBar
 import com.example.ui.components.DiscussionReplyEditDialog
 import com.example.ui.components.DiscussionReplyTarget
+import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.EncodedDiscussionFile
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.LinkifiedText
 import com.example.ui.components.extractUrlsFromText
 import com.example.ui.components.formatIndonesianTimestamp
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.theme.expressivePressScale
 import com.example.viewmodel.DiscussionAiUiState
 import kotlinx.coroutines.launch
 
@@ -514,8 +517,7 @@ private fun DiscussionFeedPane(
     Box(modifier = modifier.background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                tonalElevation = 1.dp,
+                color = MaterialTheme.colorScheme.background,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -523,98 +525,55 @@ private fun DiscussionFeedPane(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tr("Perbincangan Jemaat", "Community Discussions"),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = tr(
-                                    "Kongsi tajuk, idea, pautan, gambar & fail (PDF/DOCX/TXT)",
-                                    "Share topics, links, photos & files (PDF/DOCX/TXT)"
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (!isGuest) {
-                            Spacer(Modifier.width(8.dp))
-                            Button(
-                                onClick = onCreateNewClick,
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("discussions_new_topic_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = tr("Baharu", "New"),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        placeholder = {
-                            Text(
-                                text = tr(
-                                    "Cari tajuk, mesej atau penulis…",
-                                    "Search topic, message or author…"
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchQueryChange("") }) {
+                    ExpressivePageHeader(
+                        title = tr("Perbincangan Jemaat", "Community Discussions"),
+                        subtitle = tr(
+                            "Kongsi tajuk, idea, pautan, gambar & fail (PDF/DOCX/TXT)",
+                            "Share topics, links, photos & files (PDF/DOCX/TXT)"
+                        ),
+                        trailing = if (!isGuest) {
+                            {
+                                Button(
+                                    onClick = onCreateNewClick,
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .expressivePressScale()
+                                        .testTag("discussions_new_topic_button")
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = stringResource(R.string.cd_clear_search)
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = tr("Baharu", "New"),
+                                        style = MaterialTheme.typography.labelLarge
                                     )
                                 }
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        } else null
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    EditorialSearchBar(
+                        query = searchQuery,
+                        onQueryChange = onSearchQueryChange,
+                        placeholder = tr(
+                            "Cari tajuk, mesej atau penulis…",
+                            "Search topic, message or author…"
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("discussions_search_input")
+                        testTagName = "discussions_search_input",
+                        modifier = Modifier.fillMaxWidth()
                     )
 
                     if (isGuest) {
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -624,14 +583,12 @@ private fun DiscussionFeedPane(
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
                     }
                 }
             }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
             when (discussionsState) {
                 is UiState.Loading -> Box(
@@ -708,12 +665,13 @@ private fun DiscussionFeedPane(
         if (!isGuest) {
             FloatingActionButton(
                 onClick = onCreateNewClick,
-                shape = CircleShape,
+                shape = RoundedCornerShape(20.dp),
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)
+                    .expressivePressScale()
                     .testTag("discussions_fab_create")
             ) {
                 Icon(
@@ -757,12 +715,12 @@ private fun DiscussionFeedCard(
 
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                MaterialTheme.colorScheme.surfaceContainerLowest
             }
         ),
         border = BorderStroke(
@@ -770,11 +728,13 @@ private fun DiscussionFeedCard(
             color = if (isSelected) {
                 MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
             }
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .expressivePressScale(pressedScale = 0.985f)
             .testTag("discussion_card_${post.id}")
     ) {
         Column(

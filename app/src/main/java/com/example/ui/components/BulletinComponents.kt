@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,12 +36,16 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -49,6 +56,8 @@ import com.example.data.rememberBase64ImageBitmap
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.tr
+import com.example.ui.theme.ExpressiveMotion
+import com.example.ui.theme.expressivePressScale
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 
@@ -81,12 +90,15 @@ fun BulletinCoverImage(
         }
         !imageUrl.isNullOrBlank() -> {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(imageUrl)
-                    .fallback(fallbackRes)
-                    .error(fallbackRes)
-                    .crossfade(true)
-                    .build(),
+                model = remember(context, imageUrl, fallbackRes) {
+                    ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .size(800, 600)
+                        .fallback(fallbackRes)
+                        .error(fallbackRes)
+                        .crossfade(true)
+                        .build()
+                },
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 modifier = modifier
@@ -94,7 +106,13 @@ fun BulletinCoverImage(
         }
         else -> {
             AsyncImage(
-                model = fallbackRes,
+                model = remember(context, fallbackRes) {
+                    ImageRequest.Builder(context)
+                        .data(fallbackRes)
+                        .size(800, 600)
+                        .crossfade(false)
+                        .build()
+                },
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 modifier = modifier
@@ -122,11 +140,22 @@ fun EditorialSearchBar(
             )
         },
         leadingIcon = {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(32.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         },
         trailingIcon = {
             if (query.isNotEmpty()) {
@@ -139,12 +168,12 @@ fun EditorialSearchBar(
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
             focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+            unfocusedBorderColor = Color.Transparent
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -161,33 +190,152 @@ fun <T> CategoryFilterRow(
     modifier: Modifier = Modifier,
     allLabel: String = tr("Semua", "All"),
     keyProvider: (T) -> Any = labelProvider,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp)
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = contentPadding,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth()
     ) {
-        item(key = "all_chip") {
-            FilterChip(
-                selected = selected == null,
-                onClick = { onSelect(null) },
-                label = { Text(allLabel, style = MaterialTheme.typography.labelMedium) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = contentPadding,
+            modifier = Modifier.weight(1f)
+        ) {
+            item(key = "all_chip") {
+                val isAllSelected = selected == null
+                val chipBg by animateColorAsState(
+                    targetValue = if (isAllSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                    },
+                    animationSpec = ExpressiveMotion.effectsDefault(),
+                    label = "all_chip_bg"
                 )
-            )
+                FilterChip(
+                    selected = isAllSelected,
+                    onClick = { onSelect(null) },
+                    shape = RoundedCornerShape(50),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isAllSelected,
+                        borderColor = Color.Transparent,
+                        selectedBorderColor = Color.Transparent
+                    ),
+                    label = {
+                        Text(
+                            text = allLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = chipBg,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.expressivePressScale(pressedScale = 0.95f)
+                )
+            }
+            items(items, key = { keyProvider(it) }) { category ->
+                val isSelected = selected == category
+                val chipBg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                    },
+                    animationSpec = ExpressiveMotion.effectsDefault(),
+                    label = "cat_chip_bg"
+                )
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelect(if (isSelected) null else category) },
+                    shape = RoundedCornerShape(50),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = Color.Transparent,
+                        selectedBorderColor = Color.Transparent
+                    ),
+                    label = {
+                        Text(
+                            text = labelProvider(category),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = chipBg,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.expressivePressScale(pressedScale = 0.95f)
+                )
+            }
         }
-        items(items, key = { keyProvider(it) }) { category ->
-            FilterChip(
-                selected = selected == category,
-                onClick = { onSelect(if (selected == category) null else category) },
-                label = { Text(labelProvider(category), style = MaterialTheme.typography.labelMedium) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                )
+
+        if (trailingContent != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            trailingContent()
+        }
+    }
+}
+
+@Composable
+fun CategoryChooserActionPill(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    testTagName: String,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (emphasized) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+        },
+        contentColor = if (emphasized) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (emphasized) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            }
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .expressivePressScale(pressedScale = 0.95f)
+            .testTag(testTagName)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
             )
         }
     }
@@ -206,6 +354,8 @@ fun EmptyBulletinState(
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = modifier
             .fillMaxWidth()
             .padding(16.dp)
@@ -215,16 +365,16 @@ fun EmptyBulletinState(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp)
         ) {
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(64.dp)
+                modifier = Modifier.size(68.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
             }
@@ -244,7 +394,13 @@ fun EmptyBulletinState(
             )
             if (isAdmin && primaryActionLabel != null && onPrimaryAction != null) {
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(onClick = onPrimaryAction) {
+                Button(
+                    onClick = onPrimaryAction,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .expressivePressScale()
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Add,
                         contentDescription = null,
@@ -266,6 +422,7 @@ fun ErrorStateCard(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
         modifier = modifier
             .fillMaxWidth()
             .padding(16.dp)
@@ -274,12 +431,20 @@ fun ErrorStateCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(16.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.ErrorOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(28.dp)
-            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(
@@ -306,15 +471,18 @@ fun AdminStatPill(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp)
         ) {
             Text(
                 text = count.toString(),
                 style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
             Text(

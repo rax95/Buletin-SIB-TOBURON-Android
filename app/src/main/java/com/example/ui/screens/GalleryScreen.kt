@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,16 +90,20 @@ import com.example.data.GalleryComment
 import com.example.data.GalleryPhoto
 import com.example.data.UiState
 import com.example.data.resolveGalleryCategoryLabel
+import com.example.ui.components.AdminCategoryManagerDialog
 import com.example.ui.components.BulletinCoverImage
+import com.example.ui.components.CategoryChooserActionPill
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.CommentReplyTarget
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.GalleryCommentComposerBar
 import com.example.ui.components.GalleryCommentsSection
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.EspressoInk
+import com.example.ui.theme.expressivePressScale
 import kotlinx.coroutines.launch
 
 private data class PhotoSlide(
@@ -117,7 +123,10 @@ fun GalleryScreen(
     currentUserId: String?,
     isGuest: Boolean,
     isAdmin: Boolean,
+    isBusy: Boolean = false,
     onSelectCategory: (String?) -> Unit,
+    onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
+    onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
     onToggleLike: (GalleryPhoto) -> Unit,
     onObserveComments: (String?) -> Unit,
     onPostComment: (
@@ -142,6 +151,7 @@ fun GalleryScreen(
     }
 
     var activePhotoId by remember { mutableStateOf<String?>(null) }
+    var showCategoryManagerDialog by remember { mutableStateOf(false) }
     val selectedPhoto = activePhotoId?.let { id -> filteredPhotos.firstOrNull { it.id == id } }
 
     LaunchedEffect(selectedPhoto?.id) {
@@ -198,30 +208,22 @@ fun GalleryScreen(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
-                bottom = if (isAdmin) 104.dp else 28.dp
+                top = 12.dp,
+                bottom = if (isAdmin) 112.dp else 96.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item(span = { GridItemSpan(columnCount) }, key = "gallery_header") {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = tr("Galeri Foto Interaktif", "Interactive Photo Gallery"),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                    ExpressivePageHeader(
+                        title = tr("Galeri Foto", "Photo Gallery"),
+                        subtitle = tr(
+                            "Ketik foto untuk zum, leret kiri/kanan lihat album, dan beri tanda suka",
+                            "Tap to zoom, swipe left/right to view album photos, and show appreciation"
                         )
-                        Text(
-                            text = tr(
-                                "Ketik foto untuk zum, leret kiri/kanan lihat album, dan beri tanda suka",
-                                "Tap to zoom, swipe left/right to view album photos, and show appreciation"
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     val lang = LocalAppLanguage.current
                     val selectedItem = remember(categories, selectedCategory) {
@@ -235,7 +237,19 @@ fun GalleryScreen(
                         labelProvider = { it.localizedLabel(lang) },
                         keyProvider = { it.resolvedCode() },
                         onSelect = { item -> onSelectCategory(item?.resolvedCode()) },
-                        contentPadding = PaddingValues(horizontal = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 0.dp),
+                        trailingContent = if (isAdmin) {
+                            {
+                                CategoryChooserActionPill(
+                                    icon = Icons.Filled.Tune,
+                                    label = tr("Urus", "Manage"),
+                                    contentDescription = tr("Urus kategori galeri", "Manage gallery categories"),
+                                    onClick = { showCategoryManagerDialog = true },
+                                    testTagName = "gallery_manage_categories_button",
+                                    emphasized = true
+                                )
+                            }
+                        } else null
                     )
                 }
             }
@@ -298,6 +312,22 @@ fun GalleryScreen(
                 }
             }
         }
+
+        if (isAdmin && showCategoryManagerDialog) {
+            AdminCategoryManagerDialog(
+                title = tr("Kategori Galeri Foto", "Photo Gallery Categories"),
+                subtitle = tr(
+                    "Tambah, edit atau padam kategori untuk tab Galeri",
+                    "Add, edit, or delete categories for the Gallery tab"
+                ),
+                categories = categories,
+                isBusy = isBusy,
+                dialogTestTag = "gallery_category_manager_dialog",
+                onDismiss = { showCategoryManagerDialog = false },
+                onSaveCategory = onSaveCategory,
+                onDeleteCategory = onDeleteCategory
+            )
+        }
     }
 }
 
@@ -314,15 +344,16 @@ private fun GalleryGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .expressivePressScale(pressedScale = 0.975f)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("gallery_card_${photo.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1.42f)
-                .clip(RoundedCornerShape(12.dp))
+                .aspectRatio(1.38f)
+                .clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
         ) {
             BulletinCoverImage(
@@ -332,14 +363,25 @@ private fun GalleryGridCard(
                 contentDescription = photo.title,
                 modifier = Modifier.fillMaxSize()
             )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
+                        )
+                    )
+            )
 
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.88f),
-                shadowElevation = 1.dp,
+                color = Color.White.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(8.dp)
+                    .padding(10.dp)
             ) {
                 Text(
                     text = resolveGalleryCategoryLabel(photo.category, categories, LocalAppLanguage.current),

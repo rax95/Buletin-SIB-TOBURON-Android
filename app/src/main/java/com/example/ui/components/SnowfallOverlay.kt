@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -60,7 +59,7 @@ fun SnowfallOverlay(
         }
     }
 
-    val elapsedSeconds by produceState(initialValue = 0f, key1 = enabled) {
+    val elapsedSecondsState = produceState(initialValue = 0f, key1 = enabled) {
         val startNanos = withFrameNanos { it }
         while (true) {
             withFrameNanos { frameTimeNanos ->
@@ -73,6 +72,7 @@ fun SnowfallOverlay(
     val rimColor = if (isDark) Color(0x66DCEEFF) else Color(0x66437C65)
 
     Canvas(modifier = modifier.fillMaxSize()) {
+        val elapsedSeconds = elapsedSecondsState.value
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas

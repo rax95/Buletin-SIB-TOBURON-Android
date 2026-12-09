@@ -8,10 +8,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,6 +39,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.UploadFile
@@ -51,6 +57,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Badge
@@ -138,6 +145,9 @@ import com.example.ui.components.AdminNewsEditorDialog
 import com.example.ui.components.AdminPhotoEditorDialog
 import com.example.ui.components.AdminScheduleEditorDialog
 import com.example.ui.components.AppUpdateAvailableDialog
+import com.example.ui.components.ExpressiveFloatingNavBar
+import com.example.ui.components.ExpressiveFloatingNavRail
+import com.example.ui.components.ExpressiveNavItem
 import com.example.ui.components.GeminiAssistantOverlay
 import com.example.ui.components.KeepChecklistComposerScreen
 import com.example.ui.components.MemberQrScannerDialog
@@ -156,10 +166,13 @@ import com.example.ui.screens.DiscussionsScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.InfoScreen
 import com.example.ui.screens.NewsScreen
+import com.example.ui.screens.PedomanHarianScreen
 import com.example.ui.screens.ProfileAdminScreen
 import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.BuletinSibTheme
+import com.example.ui.theme.ExpressiveMotion
+import com.example.ui.theme.expressivePressScale
 import com.example.viewmodel.BulletinViewModel
 import com.example.viewmodel.GeminiAssistantViewModel
 import com.google.firebase.Firebase
@@ -167,6 +180,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -182,6 +196,7 @@ private enum class BulletinTab(
     @DrawableRes val unselectedDrawableRes: Int? = null
 ) {
     NEWS("news", "Utama", "Main", Icons.Filled.Home, Icons.Outlined.Home),
+    PEDOMAN("pedoman", "Pedoman", "Pedoman", Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
     SCHEDULES("schedules", "Jadual", "Schedule", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
     INFO(
         route = "info",
@@ -228,10 +243,10 @@ private const val KEY_SERVER_CHRISTMAS_MODE = "server_christmas_mode"
 
 class MainActivity : ComponentActivity() {
     private var pendingNotificationDeepLink by mutableStateOf<Pair<String, String>?>(null)
+    private val prewarmedFirestore = CompletableDeferred<FirebaseFirestore?>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         val prefs = getSharedPreferences(THEME_PREFS_NAME, MODE_PRIVATE)
         val initialChristmasMode = prefs.getBoolean(KEY_CHRISTMAS_MODE, false)
         applyEdgeToEdgeTheme()
@@ -239,11 +254,43 @@ class MainActivity : ComponentActivity() {
         AppLanguageManager.init(this)
         pendingNotificationDeepLink = extractNotificationDeepLink(intent)
         val appCtx = applicationContext
+        val launchIntent = intent
         lifecycleScope.launch(Dispatchers.IO) {
-            BulletinNotificationManager.syncBackgroundAndPublicTopicsOnLaunch(
-                context = appCtx,
-                userId = Firebase.auth.currentUser?.uid
-            )
+            configureAppCheck(appCtx, launchIntent)
+            runCatching {
+                val databaseId = appCtx.getString(R.string.firestore_database_id)
+                FirebaseFirestore.getInstance(databaseId)
+            }.onSuccess { db ->
+                prewarmedFirestore.complete(db)
+            }.onFailure {
+                prewarmedFirestore.complete(null)
+            }
+            // Warm up SharedPreferences on background IO thread so subsequent reads are instant memory hits
+            runCatching {
+                val uid = Firebase.auth.currentUser?.uid
+                com.example.ui.screens.NewsReaderPreferences.getFontScale(appCtx)
+                com.example.ui.screens.MainCategoryOrderPreferences.warmUp(appCtx, uid)
+                com.example.data.PedomanHarianCache.warmUp(appCtx)
+                com.example.notifications.PedomanDailyScheduler.ensureScheduled(appCtx)
+                BulletinNotificationManager.syncBackgroundAndPublicTopicsOnLaunch(
+                    context = appCtx,
+                    userId = uid
+                )
+            }
+            // If past 6:00 AM GMT+8 (Kuching) cycle and today's devotional isn't fresh yet, pre-fetch silently
+            launch(Dispatchers.IO) {
+                runCatching {
+                    val todayKey = com.example.data.PedomanKuchingClock.todayDateKey()
+                    if (com.example.data.PedomanHarianCache.needsRefreshForDate(appCtx, todayKey)) {
+                        com.example.data.PedomanHarianRepository.fetchDevotional(
+                            context = appCtx,
+                            dateKey = todayKey,
+                            lang = AppLanguageManager.current(),
+                            forceRefresh = false
+                        )
+                    }
+                }
+            }
         }
 
         setContent {
@@ -259,6 +306,7 @@ class MainActivity : ComponentActivity() {
                         AppContent(
                             pendingDeepLink = pendingNotificationDeepLink,
                             onConsumeDeepLink = { pendingNotificationDeepLink = null },
+                            awaitPrewarmedFirestore = { prewarmedFirestore.await() },
                             onChristmasThemeChange = { serverEnabled ->
                                 val hasLastServer = prefs.contains(KEY_SERVER_CHRISTMAS_MODE)
                                 val lastServer = prefs.getBoolean(KEY_SERVER_CHRISTMAS_MODE, false)
@@ -289,7 +337,10 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
-            configureAppCheck(this, intent)
+            val appCtx = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) {
+                configureAppCheck(appCtx, intent)
+            }
         }
         extractNotificationDeepLink(intent)?.let { deepLink ->
             pendingNotificationDeepLink = deepLink
@@ -325,6 +376,7 @@ class MainActivity : ComponentActivity() {
 fun AppContent(
     pendingDeepLink: Pair<String, String>? = null,
     onConsumeDeepLink: () -> Unit = {},
+    awaitPrewarmedFirestore: suspend () -> FirebaseFirestore? = { null },
     onChristmasThemeChange: (Boolean) -> Unit = {},
     onUserToggleChristmasTheme: (Boolean) -> Unit = {}
 ) {
@@ -350,18 +402,28 @@ fun AppContent(
         }
     }
 
-    var isFirstFrameDrawn by remember { mutableStateOf(false) }
+    var isShellReady by remember { mutableStateOf(false) }
+    var warmedDb by remember { mutableStateOf<FirebaseFirestore?>(null) }
 
     LaunchedEffect(Unit) {
+        // Allow initial WindowManager SurfaceSyncGroup (#2/#3) transactions to complete cleanly
+        // on lightweight SplashScreen frames while AppCheck and Firestore warm up on Dispatchers.IO.
         withFrameNanos { }
-        // Yield briefly after the first Splash frame so WindowManager completes SurfaceSyncGroup
-        // before Firestore, CredentialManager, and tab screens hydrate.
-        delay(if (pendingDeepLink != null) 80L else 280L)
-        isFirstFrameDrawn = true
+        withFrameNanos { }
+        delay(if (pendingDeepLink != null) 420L else 1080L)
+        warmedDb = awaitPrewarmedFirestore()
+        isShellReady = true
+    }
+
+    LaunchedEffect(showSplash) {
+        if (!showSplash && !isShellReady) {
+            warmedDb = awaitPrewarmedFirestore()
+            isShellReady = true
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (isFirstFrameDrawn) {
+        if (isShellReady) {
             val user = currentUser
             if (user == null && !isGuestMode) {
                 AuthScreen(
@@ -382,6 +444,7 @@ fun AppContent(
                     BuletinMainShell(
                         currentUser = user,
                         sessionKey = sessionKey,
+                        prewarmedDb = warmedDb,
                         isSplashVisible = showSplash,
                         pendingDeepLink = pendingDeepLink,
                         onConsumeDeepLink = onConsumeDeepLink,
@@ -420,6 +483,7 @@ fun AppContent(
 private fun BuletinMainShell(
     currentUser: FirebaseUser?,
     sessionKey: String,
+    prewarmedDb: FirebaseFirestore?,
     isSplashVisible: Boolean,
     pendingDeepLink: Pair<String, String>?,
     onConsumeDeepLink: () -> Unit,
@@ -432,7 +496,7 @@ private fun BuletinMainShell(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
 
     val viewModel: BulletinViewModel = viewModel(
         key = sessionKey,
@@ -441,8 +505,9 @@ private fun BuletinMainShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = prewarmedDb ?: FirebaseFirestore.getInstance(
+                    app.getString(R.string.firestore_database_id)
+                )
                 BulletinViewModel(
                     repository = BulletinRepository(db),
                     currentUserId = currentUser?.uid,
@@ -600,11 +665,17 @@ private fun BuletinMainShell(
     var dismissedPushOptInThisSession by rememberSaveable { mutableStateOf(false) }
     var shouldPromptPushOptIn by remember { mutableStateOf(false) }
     var dismissedMemberPromptThisColdLaunch by rememberSaveable(sessionKey) { mutableStateOf(false) }
-    var neverAskMemberPrompt by remember(sessionKey) {
-        mutableStateOf(MemberOnboardingPrefs.isNeverAsk(context, currentUser?.uid))
-    }
-    var memberCooldownElapsed by remember(sessionKey) {
-        mutableStateOf(MemberOnboardingPrefs.isCooldownElapsed(context, currentUser?.uid))
+    var neverAskMemberPrompt by remember(sessionKey) { mutableStateOf(true) }
+    var memberCooldownElapsed by remember(sessionKey) { mutableStateOf(false) }
+
+    LaunchedEffect(sessionKey, currentUser?.uid) {
+        val uid = currentUser?.uid
+        val (neverAsk, cooldownElapsed) = withContext(Dispatchers.IO) {
+            MemberOnboardingPrefs.isNeverAsk(context, uid) to
+                MemberOnboardingPrefs.isCooldownElapsed(context, uid)
+        }
+        neverAskMemberPrompt = neverAsk
+        memberCooldownElapsed = cooldownElapsed
     }
 
     LaunchedEffect(currentUser?.uid, ownMemberStatus.detail, ownMemberStatus.isInMembersList) {
@@ -615,7 +686,9 @@ private fun BuletinMainShell(
     }
 
     LaunchedEffect(context) {
-        shouldPromptPushOptIn = BulletinNotificationManager.shouldShowOptInPopup(context)
+        shouldPromptPushOptIn = withContext(Dispatchers.IO) {
+            BulletinNotificationManager.shouldShowOptInPopup(context)
+        }
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -879,6 +952,23 @@ private fun BuletinMainShell(
     }
 
     val appLang = LocalAppLanguage.current
+    val navItems = remember(visibleTabs, appLang, unreadNewMemberCount) {
+        visibleTabs.map { tab ->
+            ExpressiveNavItem(
+                id = tab,
+                route = tab.route,
+                label = tab.label(appLang),
+                badgeCount = if (tab == BulletinTab.ADMIN) unreadNewMemberCount else 0,
+                icon = { selected, contentDesc ->
+                    BulletinTabIcon(
+                        tab = tab,
+                        selected = selected,
+                        contentDescription = contentDesc
+                    )
+                }
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -886,90 +976,44 @@ private fun BuletinMainShell(
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useNavRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                        visibleTabs.forEach { tab ->
-                            val selected = currentTab == tab
-                            val label = tab.label(appLang)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    showMemberEditor = false
-                                    showSelfMemberEditor = false
-                                    showOwnFullMemberDetails = false
-                                    showGeminiAssistant = false
-                                    showKeepChecklistComposer = false
-                                    currentTab = tab
-                                },
-                                icon = {
-                                    if (tab == BulletinTab.ADMIN && unreadNewMemberCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    Text(
-                                                        text = if (unreadNewMemberCount > 9) "9+" else unreadNewMemberCount.toString()
-                                                    )
-                                                }
-                                            }
-                                        ) {
-                                            BulletinTabIcon(
-                                                tab = tab,
-                                                selected = selected,
-                                                contentDescription = label
-                                            )
-                                        }
-                                    } else {
-                                        BulletinTabIcon(
-                                            tab = tab,
-                                            selected = selected,
-                                            contentDescription = label
-                                        )
-                                    }
-                                },
-                                label = {
-                                    val labelFontSize = when {
-                                        visibleTabs.size >= 7 -> 9.sp
-                                        visibleTabs.size == 6 -> 10.sp
-                                        else -> 11.sp
-                                    }
-                                    val labelLetterSpacing = if (visibleTabs.size >= 6) (-0.25).sp else 0.sp
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = labelFontSize,
-                                            letterSpacing = labelLetterSpacing
-                                        ),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_tab_${tab.route}")
-                            )
+                    ExpressiveFloatingNavBar(
+                        items = navItems,
+                        selectedId = currentTab,
+                        onSelect = { tab ->
+                            showMemberEditor = false
+                            showSelfMemberEditor = false
+                            showOwnFullMemberDetails = false
+                            showGeminiAssistant = false
+                            showKeepChecklistComposer = false
+                            currentTab = tab
                         }
-                    }
+                    )
                 }
             },
             floatingActionButton = {
                 val hideNewsDetailFab = currentTab == BulletinTab.NEWS && isViewingNewsDetail && !isExpandedScreen
                 val hideGalleryDetailFab = currentTab == BulletinTab.GALLERY && isViewingGalleryDetail
                 val hideInfoDetailFab = currentTab == BulletinTab.INFO && (isViewingInfoDetail || showKeepChecklistComposer)
-                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
+                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && currentTab != BulletinTab.PEDOMAN && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
                     if (currentTab == BulletinTab.INFO && activeInfoSectionCode == null) {
                         val infoFabRotation by animateFloatAsState(
                             targetValue = if (isInfoFabMenuExpanded) 45f else 0f,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = ExpressiveMotion.spatialFast(),
                             label = "infoFabIconRotation"
                         )
                         Box {
                             FloatingActionButton(
                                 onClick = { isInfoFabMenuExpanded = !isInfoFabMenuExpanded },
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(20.dp),
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.testTag("admin_fab_info")
+                                modifier = Modifier
+                                    .expressivePressScale()
+                                    .testTag("admin_fab_info")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Add,
@@ -1039,16 +1083,18 @@ private fun BuletinMainShell(
                     } else if (currentTab == BulletinTab.SCHEDULES) {
                         val fabIconRotation by animateFloatAsState(
                             targetValue = if (isScheduleFabMenuExpanded) 45f else 0f,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = ExpressiveMotion.spatialFast(),
                             label = "scheduleFabIconRotation"
                         )
                         Box {
                             FloatingActionButton(
                                 onClick = { isScheduleFabMenuExpanded = !isScheduleFabMenuExpanded },
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(20.dp),
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.testTag("admin_fab_schedules")
+                                modifier = Modifier
+                                    .expressivePressScale()
+                                    .testTag("admin_fab_schedules")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Add,
@@ -1121,16 +1167,18 @@ private fun BuletinMainShell(
                         val sectionCode = activeInfoSectionCode.orEmpty()
                         val entriesFabRotation by animateFloatAsState(
                             targetValue = if (isInfoEntriesFabMenuExpanded) 45f else 0f,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = ExpressiveMotion.spatialFast(),
                             label = "infoEntriesFabIconRotation"
                         )
                         Box {
                             FloatingActionButton(
                                 onClick = { isInfoEntriesFabMenuExpanded = !isInfoEntriesFabMenuExpanded },
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(20.dp),
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.testTag("admin_fab_${currentTab.route}")
+                                modifier = Modifier
+                                    .expressivePressScale()
+                                    .testTag("admin_fab_${currentTab.route}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Add,
@@ -1229,21 +1277,22 @@ private fun BuletinMainShell(
                                 editingPhoto = null
                                 showPhotoEditor = true
                             }
-                            BulletinTab.DISCUSSIONS, BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
+                            BulletinTab.PEDOMAN, BulletinTab.DISCUSSIONS, BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
                         }
                         if (currentTab == BulletinTab.GALLERY) {
                             Surface(
                                 onClick = onFabClick,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f),
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.28f)
                                 ),
-                                shadowElevation = 0.dp,
+                                shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 56.dp)
+                                    .expressivePressScale()
                                     .testTag("admin_fab_${currentTab.route}")
                             ) {
                                 Row(
@@ -1265,11 +1314,14 @@ private fun BuletinMainShell(
                         } else {
                             ExtendedFloatingActionButton(
                                 onClick = onFabClick,
+                                shape = RoundedCornerShape(20.dp),
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary,
                                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                                 text = { Text(fabLabel) },
-                                modifier = Modifier.testTag("admin_fab_${currentTab.route}")
+                                modifier = Modifier
+                                    .expressivePressScale()
+                                    .testTag("admin_fab_${currentTab.route}")
                             )
                         }
                     }
@@ -1283,74 +1335,19 @@ private fun BuletinMainShell(
                     .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        header = {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White,
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .padding(top = 12.dp, bottom = 8.dp)
-                                    .size(44.dp)
-                            ) {
-                                AsyncImage(
-                                    model = R.drawable.sib_toburon_logo,
-                                    contentDescription = stringResource(R.string.app_name),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(2.dp)
-                                        .clip(CircleShape)
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        visibleTabs.forEach { tab ->
-                            val selected = currentTab == tab
-                            val label = tab.label(appLang)
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    showMemberEditor = false
-                                    showSelfMemberEditor = false
-                                    showOwnFullMemberDetails = false
-                                    showGeminiAssistant = false
-                                    showKeepChecklistComposer = false
-                                    currentTab = tab
-                                },
-                                icon = {
-                                    if (tab == BulletinTab.ADMIN && unreadNewMemberCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    Text(
-                                                        text = if (unreadNewMemberCount > 9) "9+" else unreadNewMemberCount.toString()
-                                                    )
-                                                }
-                                            }
-                                        ) {
-                                            BulletinTabIcon(
-                                                tab = tab,
-                                                selected = selected,
-                                                contentDescription = label
-                                            )
-                                        }
-                                    } else {
-                                        BulletinTabIcon(
-                                            tab = tab,
-                                            selected = selected,
-                                            contentDescription = label
-                                        )
-                                    }
-                                },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("rail_tab_${tab.route}")
-                            )
+                    ExpressiveFloatingNavRail(
+                        items = navItems,
+                        selectedId = currentTab,
+                        appName = stringResource(R.string.app_name),
+                        onSelect = { tab ->
+                            showMemberEditor = false
+                            showSelfMemberEditor = false
+                            showOwnFullMemberDetails = false
+                            showGeminiAssistant = false
+                            showKeepChecklistComposer = false
+                            currentTab = tab
                         }
-                    }
+                    )
                 }
 
                 Box(
@@ -1359,7 +1356,17 @@ private fun BuletinMainShell(
                         .fillMaxHeight()
                         .imePadding()
                 ) {
-                    when (currentTab) {
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            (fadeIn(ExpressiveMotion.effectsDefault()) +
+                                slideInVertically(ExpressiveMotion.spatialFast()) { it / 28 }) togetherWith
+                                fadeOut(tween(durationMillis = 120))
+                        },
+                        label = "main_tab_transition",
+                        modifier = Modifier.fillMaxSize()
+                    ) { activeTab ->
+                    when (activeTab) {
                         BulletinTab.NEWS -> {
                             NewsScreen(
                                 newsState = newsState,
@@ -1375,11 +1382,14 @@ private fun BuletinMainShell(
                                 currentUserId = currentUser?.uid,
                                 isGuest = isGuest,
                                 isAdmin = isAdmin,
+                                isBusy = isBusy,
                                 isExpandedScreen = isExpandedScreen,
                                 focusedNewsId = focusedNewsId,
                                 onConsumeFocusedNews = { focusedNewsId = null },
                                 onSearchQueryChange = viewModel::setNewsSearchQuery,
                                 onSelectCategory = viewModel::selectNewsCategory,
+                                onSaveCategory = viewModel::saveNewsCategory,
+                                onDeleteCategory = viewModel::deleteNewsCategory,
                                 onToggleBookmark = { article ->
                                     viewModel.toggleBookmark(article.id, "NEWS", article.title)
                                 },
@@ -1412,6 +1422,13 @@ private fun BuletinMainShell(
                                 onOpenGeminiAssistant = { showGeminiAssistant = true },
                                 onRunArticleAi = geminiViewModel::runArticleAiHelper,
                                 onClearArticleAi = geminiViewModel::clearArticleAiState,
+                                onOpenPedomanTab = { currentTab = BulletinTab.PEDOMAN },
+                                onShowMessage = viewModel::showSnackbar
+                            )
+                        }
+
+                        BulletinTab.PEDOMAN -> {
+                            PedomanHarianScreen(
                                 onShowMessage = viewModel::showSnackbar
                             )
                         }
@@ -1428,6 +1445,8 @@ private fun BuletinMainShell(
                                 focusedScheduleId = focusedScheduleId,
                                 onConsumeFocusedSchedule = { focusedScheduleId = null },
                                 onSelectCategory = viewModel::selectScheduleCategory,
+                                onSaveCategory = viewModel::saveScheduleCategory,
+                                onDeleteCategory = viewModel::deleteScheduleCategory,
                                 onToggleBookmark = { schedule ->
                                     viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
                                 },
@@ -1552,7 +1571,10 @@ private fun BuletinMainShell(
                                 currentUserId = currentUser?.uid,
                                 isGuest = isGuest,
                                 isAdmin = isAdmin,
+                                isBusy = isBusy,
                                 onSelectCategory = viewModel::selectGalleryCategory,
+                                onSaveCategory = viewModel::saveGalleryCategory,
+                                onDeleteCategory = viewModel::deleteGalleryCategory,
                                 onToggleLike = { photo ->
                                     viewModel.togglePhotoLike(photo.id)
                                 },
@@ -1632,9 +1654,6 @@ private fun BuletinMainShell(
                                     currentAdminUid = currentUser?.uid.orEmpty(),
                                     appVersionConfig = appVersionConfig,
                                     memberRegistrationConfig = memberRegistrationConfig,
-                                    newsCategories = newsCategories,
-                                    scheduleCategories = scheduleCategories,
-                                    galleryCategories = galleryCategories,
                                     mainThemeConfig = mainThemeConfig,
                                     newsCoverPresets = newsCoverPresets,
                                     onSearchQueryChange = viewModel::setMemberSearchQuery,
@@ -1664,12 +1683,6 @@ private fun BuletinMainShell(
                                     onExportMembersClick = {
                                         showMemberExportDialog = true
                                     },
-                                    onSaveNewsCategory = viewModel::saveNewsCategory,
-                                    onDeleteNewsCategory = viewModel::deleteNewsCategory,
-                                    onSaveScheduleCategory = viewModel::saveScheduleCategory,
-                                    onDeleteScheduleCategory = viewModel::deleteScheduleCategory,
-                                    onSaveGalleryCategory = viewModel::saveGalleryCategory,
-                                    onDeleteGalleryCategory = viewModel::deleteGalleryCategory,
                                     onSaveMainTheme = { imageUrl, imageBase64, taglineMs, taglineEn, christmasMode ->
                                         viewModel.saveMainThemeConfig(
                                             imageUrl = imageUrl,
@@ -1848,13 +1861,14 @@ private fun BuletinMainShell(
                                 onExitGuestMode = onExitGuestMode,
                                 onSignOutClick = {
                                     signOutUser(
-                                        credentialManager = credentialManager,
+                                        credentialManager = credentialManagerLazy.value,
                                         scope = scope,
                                         onSignOutComplete = onSignedOut
                                     )
                                 }
                             )
                         }
+                    }
                     }
 
                     if (showMemberEditor && currentUser != null) {

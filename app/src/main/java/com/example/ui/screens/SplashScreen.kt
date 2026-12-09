@@ -31,12 +31,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
@@ -45,7 +45,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.ui.theme.ExpressiveMotion
 import kotlinx.coroutines.delay
 
 @Composable
@@ -57,12 +59,12 @@ fun SplashScreen(
 
     val alpha by animateFloatAsState(
         targetValue = if (contentVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = ExpressiveMotion.effectsDefault(),
         label = "splash_alpha"
     )
     val scale by animateFloatAsState(
-        targetValue = if (contentVisible) 1f else 0.92f,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        targetValue = if (contentVisible) 1f else 0.88f,
+        animationSpec = ExpressiveMotion.spatialGentle(),
         label = "splash_scale"
     )
 
@@ -74,11 +76,13 @@ fun SplashScreen(
 
     val backgroundBrush = Brush.verticalGradient(
         colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f),
             MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.22f)
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.26f)
         )
     )
+
+    val context = LocalContext.current
 
     Box(
         modifier = Modifier
@@ -101,31 +105,40 @@ fun SplashScreen(
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
-                .alpha(alpha)
-                .scale(scale)
+                .graphicsLayer {
+                    this.alpha = alpha
+                    scaleX = scale
+                    scaleY = scale
+                }
         ) {
-            // SIB Toburon Crest Logo
+            // SIB Toburon Crest Logo in Android 17 Expressive squircle frame
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(36.dp),
                 color = Color.White,
                 tonalElevation = 4.dp,
-                shadowElevation = 12.dp,
+                shadowElevation = 6.dp,
                 border = BorderStroke(
                     width = 2.dp,
                     color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                 ),
                 modifier = Modifier
-                    .size(148.dp)
+                    .size(152.dp)
                     .testTag("splash_logo")
             ) {
                 AsyncImage(
-                    model = R.drawable.sib_toburon_logo,
+                    model = remember(context) {
+                        ImageRequest.Builder(context)
+                            .data(R.drawable.sib_toburon_logo)
+                            .size(384)
+                            .crossfade(false)
+                            .build()
+                    },
                     contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(6.dp)
-                        .clip(CircleShape)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(28.dp))
                 )
             }
 
@@ -185,7 +198,7 @@ fun SplashScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 8.dp)
-                .alpha(alpha)
+                .graphicsLayer { this.alpha = alpha }
         )
     }
 }

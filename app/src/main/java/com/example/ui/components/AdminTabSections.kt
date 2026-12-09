@@ -1,10 +1,5 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -31,14 +26,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
@@ -71,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.AdminMember
 import com.example.data.AppVersionConfig
-import com.example.data.DynamicCategoryItem
 import com.example.data.rememberBase64ImageBitmap
 import com.example.data.UserProfile
 import com.example.ui.i18n.LocalAppLanguage
@@ -247,215 +238,6 @@ fun AdminSubPageHeader(
     }
 }
 
-private enum class ManageEventsSubPage {
-    MENU,
-    NEWS_CATEGORIES,
-    SCHEDULE_CATEGORIES,
-    GALLERY_CATEGORIES
-}
-
-@Composable
-fun AdminManageEventsView(
-    newsCategories: List<DynamicCategoryItem>,
-    scheduleCategories: List<DynamicCategoryItem>,
-    galleryCategories: List<DynamicCategoryItem>,
-    isBusy: Boolean,
-    onBack: () -> Unit,
-    onSaveNewsCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
-    onDeleteNewsCategory: (code: String, onDone: () -> Unit) -> Unit,
-    onSaveScheduleCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
-    onDeleteScheduleCategory: (code: String, onDone: () -> Unit) -> Unit,
-    onSaveGalleryCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
-    onDeleteGalleryCategory: (code: String, onDone: () -> Unit) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var subPage by rememberSaveable { mutableStateOf(ManageEventsSubPage.MENU) }
-
-    BackHandler(enabled = subPage != ManageEventsSubPage.MENU) {
-        subPage = ManageEventsSubPage.MENU
-    }
-
-    AnimatedContent(
-        targetState = subPage,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
-        label = "manage_events_subpage_nav",
-        modifier = modifier.fillMaxSize()
-    ) { page ->
-        when (page) {
-            ManageEventsSubPage.MENU -> {
-                Box(
-                    contentAlignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("admin_manage_events_page")
-                    ) {
-                        AdminSubPageHeader(
-                            title = tr("Urus Kategori", "Manage Categories"),
-                            subtitle = tr(
-                                "Tambah, edit atau padam kategori Berita, Jadual & Galeri Foto",
-                                "Add, edit, or delete News, Schedule & Photo Gallery categories"
-                            ),
-                            badgeText = tr("3 Kategori", "3 Categories"),
-                            onBack = onBack
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.Category,
-                            iconBg = MaterialTheme.colorScheme.secondaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            title = tr("Kategori Berita", "News Categories"),
-                            description = tr(
-                                "${newsCategories.size} kategori aktif • Tambah, edit & padam kategori Berita.",
-                                "${newsCategories.size} active categories • Add, edit & delete News categories."
-                            ),
-                            onClick = { subPage = ManageEventsSubPage.NEWS_CATEGORIES },
-                            testTagName = "admin_manage_news_categories_button"
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.EditCalendar,
-                            iconBg = MaterialTheme.colorScheme.tertiaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            title = tr("Kategori Jadual", "Schedule Categories"),
-                            description = tr(
-                                "${scheduleCategories.size} kategori aktif • Tambah, edit & padam kategori Jadual.",
-                                "${scheduleCategories.size} active categories • Add, edit & delete Schedule categories."
-                            ),
-                            onClick = { subPage = ManageEventsSubPage.SCHEDULE_CATEGORIES },
-                            testTagName = "admin_manage_schedule_categories_button"
-                        )
-
-                        AdminActionTileCard(
-                            icon = Icons.Filled.PhotoLibrary,
-                            iconBg = MaterialTheme.colorScheme.primaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            title = tr("Kategori Galeri Foto", "Photo Gallery Categories"),
-                            description = tr(
-                                "${galleryCategories.size} kategori aktif • Tambah, edit & padam kategori Galeri Foto.",
-                                "${galleryCategories.size} active categories • Add, edit & delete Photo Gallery categories."
-                            ),
-                            onClick = { subPage = ManageEventsSubPage.GALLERY_CATEGORIES },
-                            testTagName = "admin_manage_gallery_categories_button"
-                        )
-                    }
-                }
-            }
-
-            ManageEventsSubPage.NEWS_CATEGORIES -> {
-                AdminCategoryManagerView(
-                    title = tr("Kategori Berita", "News Categories"),
-                    subtitle = tr("Tambah, edit atau padam kategori untuk Berita di tab Utama", "Add, edit, or delete categories for News in Main tab"),
-                    categories = newsCategories,
-                    isBusy = isBusy,
-                    pageTestTag = "admin_news_categories_page",
-                    onBack = { subPage = ManageEventsSubPage.MENU },
-                    onSaveCategory = onSaveNewsCategory,
-                    onDeleteCategory = onDeleteNewsCategory
-                )
-            }
-
-            ManageEventsSubPage.SCHEDULE_CATEGORIES -> {
-                AdminCategoryManagerView(
-                    title = tr("Kategori Jadual", "Schedule Categories"),
-                    subtitle = tr("Tambah, edit atau padam kategori untuk tab Jadual", "Add, edit, or delete categories for Schedules"),
-                    categories = scheduleCategories,
-                    isBusy = isBusy,
-                    pageTestTag = "admin_schedule_categories_page",
-                    onBack = { subPage = ManageEventsSubPage.MENU },
-                    onSaveCategory = onSaveScheduleCategory,
-                    onDeleteCategory = onDeleteScheduleCategory
-                )
-            }
-
-            ManageEventsSubPage.GALLERY_CATEGORIES -> {
-                AdminCategoryManagerView(
-                    title = tr("Kategori Galeri Foto", "Photo Gallery Categories"),
-                    subtitle = tr("Tambah, edit atau padam kategori untuk tab Galeri Foto", "Add, edit, or delete categories for Photo Gallery"),
-                    categories = galleryCategories,
-                    isBusy = isBusy,
-                    pageTestTag = "admin_gallery_categories_page",
-                    onBack = { subPage = ManageEventsSubPage.MENU },
-                    onSaveCategory = onSaveGalleryCategory,
-                    onDeleteCategory = onDeleteGalleryCategory
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AdminActionTileCard(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
-    title: String,
-    description: String,
-    onClick: () -> Unit,
-    testTagName: String
-) {
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(testTagName)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 72.dp)
-                .clickable(onClick = onClick)
-                .padding(18.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = iconBg,
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = title,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-    }
-}
 
 @Composable
 fun AdminManageAdministratorView(

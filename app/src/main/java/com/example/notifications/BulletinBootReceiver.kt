@@ -16,6 +16,7 @@ class BulletinBootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             val appContext = context.applicationContext
+            PedomanDailyScheduler.ensureScheduled(appContext)
             BulletinNotificationManager.ensureNotificationChannel(appContext)
             if (BulletinNotificationManager.isMasterPushEnabled(appContext) &&
                 !BulletinNotificationManager.hasUserOptedOut(appContext)

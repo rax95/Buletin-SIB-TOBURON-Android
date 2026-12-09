@@ -38,6 +38,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceContainerLow = Color(0xFFF6F3EC),
     surfaceContainer = SanctuaryLinen,
     surfaceContainerHigh = SanctuarySurfaceHighLight,
+    surfaceContainerHighest = Color(0xFFE1DBD0),
     outline = WarmOutlineLight,
     outlineVariant = Color(0xFFE1DCD0),
     error = DangerCrimson,
@@ -67,6 +68,7 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerLow = CedarSurface,
     surfaceContainer = CedarCardDark,
     surfaceContainerHigh = CedarSurfaceHighDark,
+    surfaceContainerHighest = Color(0xFF334942),
     outline = WarmOutlineDark,
     outlineVariant = Color(0xFF2B3A35),
     error = DangerCrimsonDark,
@@ -96,6 +98,7 @@ private val ChristmasLightColorScheme = lightColorScheme(
     surfaceContainerLow = ArtMintSoft,
     surfaceContainer = ArtSageBg,
     surfaceContainerHigh = ArtSeafoamMid,
+    surfaceContainerHighest = Color(0xFF6BA380),
     outline = ArtSeafoamDeep,
     outlineVariant = ArtSeafoamMid,
     error = DangerCrimson,
@@ -125,6 +128,7 @@ private val ChristmasDarkColorScheme = darkColorScheme(
     surfaceContainerLow = ChristmasDarkSurface,
     surfaceContainer = ChristmasDarkCard,
     surfaceContainerHigh = ChristmasDarkHigh,
+    surfaceContainerHighest = Color(0xFF47272B),
     outline = ChristmasOutlineDark,
     outlineVariant = Color(0xFF42282B),
     error = DangerCrimsonDark,
@@ -132,9 +136,10 @@ private val ChristmasDarkColorScheme = darkColorScheme(
 )
 
 val BulletinShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
     extraLarge = RoundedCornerShape(32.dp)
 )
 

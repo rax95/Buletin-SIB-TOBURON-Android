@@ -96,6 +96,7 @@ import com.example.data.UserProfile
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.components.AdminStatPill
 import com.example.ui.components.AppVersionFooterCard
+import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.LegalAndLicensesCard
 import com.example.ui.components.NotificationSettingsCard
 import com.example.ui.components.OpenSourceLicensesDialog
@@ -110,6 +111,7 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.ChristmasRed
 import com.example.ui.theme.ChristmasRedContainer
 import com.example.ui.theme.LocalIsChristmasTheme
+import com.example.ui.theme.expressivePressScale
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -257,7 +259,7 @@ fun ProfileAdminScreen(
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -265,24 +267,17 @@ fun ProfileAdminScreen(
         ) {
             // Top bar with compact BM / EN toggle in top-right corner
             item(key = "account_top_bar") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = tr("Akaun", "Account"),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    CompactLanguageTogglePill(
-                        selectedLanguage = lang,
-                        onSelectLanguage = { AppLanguageManager.setLanguage(context, it) },
-                        darkBackdrop = false,
-                        tagPrefix = "account"
-                    )
-                }
+                ExpressivePageHeader(
+                    title = tr("Akaun", "Account"),
+                    trailing = {
+                        CompactLanguageTogglePill(
+                            selectedLanguage = lang,
+                            onSelectLanguage = { AppLanguageManager.setLanguage(context, it) },
+                            darkBackdrop = false,
+                            tagPrefix = "account"
+                        )
+                    }
+                )
             }
 
             if (canSwitchToUserView) {
@@ -318,12 +313,13 @@ fun ProfileAdminScreen(
                                     .testTag("account_profile_avatar_button")
                             ) {
                                 Surface(
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(18.dp),
                                     color = MaterialTheme.colorScheme.primary,
                                     border = BorderStroke(2.dp, MaterialTheme.colorScheme.primaryContainer),
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
+                                        .size(58.dp)
+                                        .expressivePressScale(pressedScale = 0.94f)
+                                        .clip(RoundedCornerShape(18.dp))
                                         .clickable(enabled = !isUpdatingPhoto && !isBusy) {
                                             showAvatarSourceDialog = true
                                         }
@@ -626,12 +622,13 @@ fun ProfileAdminScreen(
 
                     OutlinedButton(
                         onClick = onSignOutClick,
-                        shape = MaterialTheme.shapes.large,
+                        shape = RoundedCornerShape(50),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier
                             .fillMaxHeight()
                             .heightIn(min = 52.dp)
+                            .expressivePressScale()
                             .testTag("sign_out_button")
                     ) {
                         Icon(

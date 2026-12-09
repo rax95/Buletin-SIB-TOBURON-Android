@@ -103,6 +103,7 @@ import com.example.data.UiState
 import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.KeepBorderlessTextField
 import com.example.ui.components.LinkifiedText
 import com.example.ui.components.longPressDragToReorder
@@ -110,6 +111,7 @@ import com.example.ui.components.rememberReorderableListState
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.ui.theme.expressivePressScale
 
 private enum class InfoSubView {
     SECTIONS,
@@ -468,10 +470,10 @@ private fun InfoSectionListView(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 14.dp,
-                bottom = if (isAdmin) 104.dp else 28.dp
+                top = 12.dp,
+                bottom = if (isAdmin) 112.dp else 96.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize()
@@ -479,16 +481,17 @@ private fun InfoSectionListView(
         ) {
         item(key = "info_header") {
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 4.dp)
             ) {
-                Text(
-                    text = tr("Info & Sumber Gereja", "Church Info & Resources"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                ExpressivePageHeader(
+                    title = tr("Info & Sumber Gereja", "Church Info & Resources"),
+                    subtitle = tr(
+                        "Direktori lagu, nota pelayanan & senarai semak gereja",
+                        "Song directory, ministry guides & church checklists"
+                    )
                 )
                 if (canReorder) {
                     Row(
@@ -634,15 +637,26 @@ private fun RectangularInfoRowCard(
     var showOverflowMenu by remember { mutableStateOf(false) }
 
     Surface(
-        shape = if (isDragging) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp),
+        shape = RoundedCornerShape(22.dp),
         color = if (isDragging) {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
-            Color.Transparent
+            MaterialTheme.colorScheme.surfaceContainerLowest
         },
-        shadowElevation = if (isDragging) 8.dp else 0.dp,
+        tonalElevation = if (isDragging) 4.dp else 1.dp,
+        shadowElevation = if (isDragging) 10.dp else 1.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isDragging) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            }
+        ),
         modifier = cardModifier
             .fillMaxWidth()
+            .expressivePressScale(enabled = !isDragging, pressedScale = 0.985f)
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .testTag("info_section_card_$code")
     ) {
@@ -651,7 +665,7 @@ private fun RectangularInfoRowCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 0.dp, end = 0.dp, top = 14.dp, bottom = 14.dp)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
             ) {
                 if (showDragHint) {
                     Icon(
@@ -672,9 +686,9 @@ private fun RectangularInfoRowCard(
                     Spacer(modifier = Modifier.width(12.dp))
                 }
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(16.dp),
                     color = accentColor,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(50.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -860,11 +874,6 @@ private fun RectangularInfoRowCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-            if (!isDragging) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                )
             }
         }
     }

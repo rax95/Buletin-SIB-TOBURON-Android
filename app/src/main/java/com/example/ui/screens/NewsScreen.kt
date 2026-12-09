@@ -1,8 +1,16 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -53,17 +62,21 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -110,10 +123,17 @@ import com.example.data.MainThemeConfig
 import com.example.data.NewsArticle
 import com.example.data.NewsCategory
 import com.example.data.NewsComment
+import com.example.data.PedomanDevotional
+import com.example.data.PedomanFetchResult
+import com.example.data.PedomanHarianCache
+import com.example.data.PedomanHarianRepository
+import com.example.data.PedomanKuchingClock
 import com.example.data.UiState
 import com.example.data.resolveNewsCategoryLabel
 import com.example.data.resolveScheduleCategoryLabel
+import com.example.ui.components.AdminCategoryManagerDialog
 import com.example.ui.components.BulletinCoverImage
+import com.example.ui.components.CategoryChooserActionPill
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.CommentReplyTarget
 import com.example.ui.components.EditorialSearchBar
@@ -122,6 +142,7 @@ import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LinkifiedText
 import com.example.ui.components.NewsCommentComposerBar
 import com.example.ui.components.NewsCommentsSection
+import com.example.ui.components.UserReorderCategoriesDialog
 import com.example.ui.components.formatIndonesianTimestamp
 import com.example.ui.components.formatScheduleTimeDisplay
 import com.example.ui.i18n.AppLanguageManager
@@ -129,14 +150,59 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.DangerCrimson
 import com.example.ui.theme.EspressoInk
+import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.LocalIsChristmasTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.expressivePressScale
 import com.example.viewmodel.ArticleAiMode
 import com.example.viewmodel.ArticleAiUiState
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private const val PEDOMAN_ARTICLE_ID_PREFIX = "pedoman_"
+
+private fun PedomanDevotional.toRenunganFeedArticle(categoryCode: String): NewsArticle {
+    val epochMillis = PedomanKuchingClock.dateKeyToEpochMillis6Am(dateKey)
+    val ts = Timestamp(Date(epochMillis))
+    val summaryText = buildString {
+        if (bibleReading.isNotBlank()) {
+            append(bibleReading)
+            if (bodyParagraphs.isNotEmpty()) append(" • ")
+        }
+        append(bodyParagraphs.firstOrNull().orEmpty())
+    }
+    val searchableContent = buildString {
+        if (bibleReading.isNotBlank()) appendLine(bibleReading)
+        if (bibleVerseQuote.isNotBlank()) appendLine(bibleVerseQuote)
+        bodyParagraphs.forEach { appendLine(it) }
+        if (prayerOrInsight.isNotBlank()) appendLine(prayerOrInsight)
+        if (ilhamParagraphs.isNotEmpty()) {
+            appendLine(ilhamHeading)
+            ilhamParagraphs.forEach { appendLine(it) }
+        }
+        if (author.isNotBlank()) appendLine(author)
+    }
+    return NewsArticle(
+        id = "$PEDOMAN_ARTICLE_ID_PREFIX$dateKey",
+        title = title,
+        summary = summaryText.ifBlank { displayDate },
+        content = searchableContent,
+        category = categoryCode,
+        coverPreset = CoverPreset.WORSHIP.code,
+        imageUrl = imageUrl,
+        authorName = author.ifBlank { "Pedoman Harian" },
+        createdAt = ts,
+        updatedAt = ts,
+        published = true,
+        pinned = false
+    )
+}
 
 @Composable
 fun NewsScreen(
@@ -153,11 +219,14 @@ fun NewsScreen(
     currentUserId: String?,
     isGuest: Boolean,
     isAdmin: Boolean,
+    isBusy: Boolean = false,
     isExpandedScreen: Boolean,
     focusedNewsId: String?,
     onConsumeFocusedNews: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
+    onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
+    onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
     onToggleBookmark: (NewsArticle) -> Unit,
     onObserveComments: (String?) -> Unit,
     onPostComment: (newsId: String, text: String, parentCommentId: String?, replyToAuthorName: String?, onComplete: () -> Unit) -> Unit,
@@ -173,10 +242,12 @@ fun NewsScreen(
     onOpenGeminiAssistant: () -> Unit = {},
     onRunArticleAi: (NewsArticle, ArticleAiMode) -> Unit = { _, _ -> },
     onClearArticleAi: () -> Unit = {},
+    onOpenPedomanTab: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
     var selectedArticleId by remember { mutableStateOf<String?>(null) }
     var viewAllCategoryCode by rememberSaveable { mutableStateOf<String?>(null) }
     var fontScale by rememberSaveable {
@@ -186,7 +257,58 @@ fun NewsScreen(
         mutableStateOf(NewsReaderPreferences.isBoldTextEnabled(context))
     }
 
-    val allArticles = (newsState as? UiState.Success)?.data ?: emptyList()
+    var pedomanCycleKey by remember { mutableStateOf(PedomanKuchingClock.current6AmCycleKey()) }
+    var pedomanDevotionals by remember {
+        mutableStateOf<List<PedomanDevotional>>(emptyList())
+    }
+
+    LaunchedEffect(Unit) {
+        val cached = withContext(Dispatchers.IO) {
+            PedomanHarianCache.getAllCachedDevotionals(context, limit = 7)
+        }
+        if (cached.isNotEmpty() && pedomanDevotionals.isEmpty()) {
+            pedomanDevotionals = cached
+        }
+        while (true) {
+            val delayMs = PedomanKuchingClock.millisUntilNext6AmKuching()
+            delay(delayMs.coerceAtMost(30 * 60 * 1000L))
+            val latestCycle = PedomanKuchingClock.current6AmCycleKey()
+            if (latestCycle != pedomanCycleKey) {
+                pedomanCycleKey = latestCycle
+            }
+        }
+    }
+
+    LaunchedEffect(lang, pedomanCycleKey) {
+        val freshList = PedomanHarianRepository.fetchRecentDevotionals(
+            context = context,
+            lang = lang,
+            maxItems = 7
+        )
+        if (freshList.isNotEmpty()) {
+            pedomanDevotionals = freshList
+        }
+    }
+
+    val renunganCategoryCode = remember(newsCategories) {
+        newsCategories.firstOrNull {
+            it.resolvedCode().equals(NewsCategory.RENUNGAN.code, ignoreCase = true) ||
+                it.labelMs.equals("Renungan", ignoreCase = true) ||
+                it.labelEn.equals("Devotional", ignoreCase = true)
+        }?.resolvedCode() ?: NewsCategory.RENUNGAN.code
+    }
+
+    val pedomanArticles = remember(pedomanDevotionals, renunganCategoryCode) {
+        pedomanDevotionals.map { it.toRenunganFeedArticle(renunganCategoryCode) }
+    }
+    val pedomanByArticleId = remember(pedomanDevotionals) {
+        pedomanDevotionals.associateBy { "$PEDOMAN_ARTICLE_ID_PREFIX${it.dateKey}" }
+    }
+
+    val firestoreArticles = (newsState as? UiState.Success)?.data ?: emptyList()
+    val allArticles = remember(firestoreArticles, pedomanArticles) {
+        firestoreArticles + pedomanArticles
+    }
 
     LaunchedEffect(focusedNewsId, allArticles) {
         if (focusedNewsId != null && allArticles.any { it.id == focusedNewsId }) {
@@ -218,12 +340,15 @@ fun NewsScreen(
         allArticles.firstOrNull { it.id == selectedArticleId }
             ?: if (isExpandedScreen) filteredArticles.firstOrNull() else null
     }
+    val activePedoman = activeArticle?.let { pedomanByArticleId[it.id] }
 
     val compactDetailArticle = if (!isExpandedScreen && selectedArticleId != null) activeArticle else null
+    val compactPedoman = compactDetailArticle?.let { pedomanByArticleId[it.id] }
     val isCompactDetailVisible = compactDetailArticle != null
 
     LaunchedEffect(activeArticle?.id) {
-        onObserveComments(activeArticle?.id)
+        val observedId = activeArticle?.id?.takeUnless { it.startsWith(PEDOMAN_ARTICLE_ID_PREFIX) }
+        onObserveComments(observedId)
     }
     LaunchedEffect(isCompactDetailVisible) {
         onDetailVisibilityChange(isCompactDetailVisible)
@@ -238,51 +363,84 @@ fun NewsScreen(
     // BackHandler on compact/medium detail view
     if (compactDetailArticle != null) {
         BackHandler { selectedArticleId = null }
-        NewsDetailPane(
-            article = compactDetailArticle,
-            newsCategories = newsCategories,
-            isBookmarked = bookmarkedIds.contains(compactDetailArticle.id),
-            commentsState = commentsState,
-            isPostingComment = isPostingComment,
-            currentUserId = currentUserId,
-            isGuest = isGuest,
-            isAdmin = isAdmin,
-            showBackButton = true,
-            fontScale = fontScale,
-            isBoldText = isBoldText,
-            onFontScaleChange = { nextScale ->
-                val clamped = nextScale.coerceIn(
-                    NewsReaderPreferences.MIN_FONT_SCALE,
-                    NewsReaderPreferences.MAX_FONT_SCALE
-                )
-                fontScale = clamped
-                NewsReaderPreferences.setFontScale(context, clamped)
-            },
-            onToggleBoldText = {
-                val nextBold = !isBoldText
-                isBoldText = nextBold
-                NewsReaderPreferences.setBoldTextEnabled(context, nextBold)
-            },
-            onBack = { selectedArticleId = null },
-            onToggleBookmark = { onToggleBookmark(compactDetailArticle) },
-            onTogglePin = { onTogglePinNews(compactDetailArticle) },
-            onPostComment = { text, parentId, replyToName, onDone ->
-                onPostComment(compactDetailArticle.id, text, parentId, replyToName, onDone)
-            },
-            onDeleteComment = { commentId ->
-                onDeleteComment(compactDetailArticle.id, commentId)
-            },
-            onEdit = { onEditNews(compactDetailArticle) },
-            onDelete = {
-                onDeleteNews(compactDetailArticle)
-                selectedArticleId = null
-            },
-            articleAiState = articleAiState,
-            onRunArticleAi = { mode -> onRunArticleAi(compactDetailArticle, mode) },
-            onClearArticleAi = onClearArticleAi,
-            onShowMessage = onShowMessage,
-            modifier = modifier.fillMaxSize()
-        )
+        if (compactPedoman != null) {
+            NewsPedomanDetailPane(
+                initialDevotional = compactPedoman,
+                isBookmarked = bookmarkedIds.contains(compactDetailArticle.id),
+                showBackButton = true,
+                fontScale = fontScale,
+                isBoldText = isBoldText,
+                onFontScaleChange = { nextScale ->
+                    val clamped = nextScale.coerceIn(
+                        NewsReaderPreferences.MIN_FONT_SCALE,
+                        NewsReaderPreferences.MAX_FONT_SCALE
+                    )
+                    fontScale = clamped
+                    NewsReaderPreferences.setFontScale(context, clamped)
+                },
+                onToggleBoldText = {
+                    val nextBold = !isBoldText
+                    isBoldText = nextBold
+                    NewsReaderPreferences.setBoldTextEnabled(context, nextBold)
+                },
+                onBack = { selectedArticleId = null },
+                onToggleBookmark = { onToggleBookmark(compactDetailArticle) },
+                onOpenPedomanTab = onOpenPedomanTab,
+                onUpdatedDevotional = { updated ->
+                    pedomanDevotionals = pedomanDevotionals.map {
+                        if (it.dateKey == updated.dateKey) updated else it
+                    }
+                },
+                onShowMessage = onShowMessage,
+                modifier = modifier.fillMaxSize()
+            )
+        } else {
+            NewsDetailPane(
+                article = compactDetailArticle,
+                newsCategories = newsCategories,
+                isBookmarked = bookmarkedIds.contains(compactDetailArticle.id),
+                commentsState = commentsState,
+                isPostingComment = isPostingComment,
+                currentUserId = currentUserId,
+                isGuest = isGuest,
+                isAdmin = isAdmin,
+                showBackButton = true,
+                fontScale = fontScale,
+                isBoldText = isBoldText,
+                onFontScaleChange = { nextScale ->
+                    val clamped = nextScale.coerceIn(
+                        NewsReaderPreferences.MIN_FONT_SCALE,
+                        NewsReaderPreferences.MAX_FONT_SCALE
+                    )
+                    fontScale = clamped
+                    NewsReaderPreferences.setFontScale(context, clamped)
+                },
+                onToggleBoldText = {
+                    val nextBold = !isBoldText
+                    isBoldText = nextBold
+                    NewsReaderPreferences.setBoldTextEnabled(context, nextBold)
+                },
+                onBack = { selectedArticleId = null },
+                onToggleBookmark = { onToggleBookmark(compactDetailArticle) },
+                onTogglePin = { onTogglePinNews(compactDetailArticle) },
+                onPostComment = { text, parentId, replyToName, onDone ->
+                    onPostComment(compactDetailArticle.id, text, parentId, replyToName, onDone)
+                },
+                onDeleteComment = { commentId ->
+                    onDeleteComment(compactDetailArticle.id, commentId)
+                },
+                onEdit = { onEditNews(compactDetailArticle) },
+                onDelete = {
+                    onDeleteNews(compactDetailArticle)
+                    selectedArticleId = null
+                },
+                articleAiState = articleAiState,
+                onRunArticleAi = { mode -> onRunArticleAi(compactDetailArticle, mode) },
+                onClearArticleAi = onClearArticleAi,
+                onShowMessage = onShowMessage,
+                modifier = modifier.fillMaxSize()
+            )
+        }
         return
     }
 
@@ -304,9 +462,13 @@ fun NewsScreen(
                 bookmarkedIds = bookmarkedIds,
                 fontScale = fontScale,
                 isBoldText = isBoldText,
+                currentUserId = currentUserId,
                 isAdmin = isAdmin,
+                isBusy = isBusy,
                 onSearchQueryChange = onSearchQueryChange,
                 onSelectCategory = onSelectCategory,
+                onSaveCategory = onSaveCategory,
+                onDeleteCategory = onDeleteCategory,
                 onOpenCategoryViewAll = { code -> viewAllCategoryCode = code },
                 onCloseCategoryViewAll = { viewAllCategoryCode = null },
                 onArticleClick = { selectedArticleId = it.id },
@@ -316,6 +478,7 @@ fun NewsScreen(
                 onRemoveFeaturedSchedule = onRemoveFeaturedSchedule,
                 onAddNews = onAddNews,
                 onOpenGeminiAssistant = onOpenGeminiAssistant,
+                onShowMessage = onShowMessage,
                 modifier = Modifier
                     .weight(0.46f)
                     .fillMaxHeight()
@@ -326,7 +489,38 @@ fun NewsScreen(
                     .weight(0.54f)
                     .fillMaxHeight()
             ) {
-                if (activeArticle != null) {
+                if (activeArticle != null && activePedoman != null) {
+                    NewsPedomanDetailPane(
+                        initialDevotional = activePedoman,
+                        isBookmarked = bookmarkedIds.contains(activeArticle.id),
+                        showBackButton = false,
+                        fontScale = fontScale,
+                        isBoldText = isBoldText,
+                        onFontScaleChange = { nextScale ->
+                            val clamped = nextScale.coerceIn(
+                                NewsReaderPreferences.MIN_FONT_SCALE,
+                                NewsReaderPreferences.MAX_FONT_SCALE
+                            )
+                            fontScale = clamped
+                            NewsReaderPreferences.setFontScale(context, clamped)
+                        },
+                        onToggleBoldText = {
+                            val nextBold = !isBoldText
+                            isBoldText = nextBold
+                            NewsReaderPreferences.setBoldTextEnabled(context, nextBold)
+                        },
+                        onBack = {},
+                        onToggleBookmark = { onToggleBookmark(activeArticle) },
+                        onOpenPedomanTab = onOpenPedomanTab,
+                        onUpdatedDevotional = { updated ->
+                            pedomanDevotionals = pedomanDevotionals.map {
+                                if (it.dateKey == updated.dateKey) updated else it
+                            }
+                        },
+                        onShowMessage = onShowMessage,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (activeArticle != null) {
                     NewsDetailPane(
                         article = activeArticle,
                         newsCategories = newsCategories,
@@ -401,9 +595,13 @@ fun NewsScreen(
             bookmarkedIds = bookmarkedIds,
             fontScale = fontScale,
             isBoldText = isBoldText,
+            currentUserId = currentUserId,
             isAdmin = isAdmin,
+            isBusy = isBusy,
             onSearchQueryChange = onSearchQueryChange,
             onSelectCategory = onSelectCategory,
+            onSaveCategory = onSaveCategory,
+            onDeleteCategory = onDeleteCategory,
             onOpenCategoryViewAll = { code -> viewAllCategoryCode = code },
             onCloseCategoryViewAll = { viewAllCategoryCode = null },
             onArticleClick = { selectedArticleId = it.id },
@@ -413,6 +611,7 @@ fun NewsScreen(
             onRemoveFeaturedSchedule = onRemoveFeaturedSchedule,
             onAddNews = onAddNews,
             onOpenGeminiAssistant = onOpenGeminiAssistant,
+            onShowMessage = onShowMessage,
             modifier = modifier.fillMaxSize()
         )
     }
@@ -440,9 +639,13 @@ private fun NewsListPane(
     bookmarkedIds: Set<String>,
     fontScale: Float,
     isBoldText: Boolean,
+    currentUserId: String?,
     isAdmin: Boolean,
+    isBusy: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
+    onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
+    onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit,
     onOpenCategoryViewAll: (String) -> Unit,
     onCloseCategoryViewAll: () -> Unit,
     onArticleClick: (NewsArticle) -> Unit,
@@ -452,12 +655,24 @@ private fun NewsListPane(
     onRemoveFeaturedSchedule: (ChurchSchedule) -> Unit,
     onAddNews: () -> Unit,
     onOpenGeminiAssistant: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (viewAllCategoryCode != null) {
+    AnimatedContent(
+        targetState = viewAllCategoryCode,
+        transitionSpec = {
+            (fadeIn(ExpressiveMotion.effectsDefault()) +
+                slideInHorizontally(ExpressiveMotion.spatialFast()) {
+                    if (targetState != null) it / 8 else -it / 8
+                }) togetherWith fadeOut(tween(120))
+        },
+        label = "news_view_all_transition",
+        modifier = modifier
+    ) { activeGridCategory ->
+    if (activeGridCategory != null) {
         BackHandler(onBack = onCloseCategoryViewAll)
         NewsCategoryGridPane(
-            categoryCode = viewAllCategoryCode,
+            categoryCode = activeGridCategory,
             allArticles = allArticles,
             newsCategories = newsCategories,
             selectedArticleId = selectedArticleId,
@@ -469,10 +684,9 @@ private fun NewsListPane(
             onArticleClick = onArticleClick,
             onToggleBookmark = onToggleBookmark,
             onTogglePinNews = onTogglePinNews,
-            modifier = modifier
+            modifier = Modifier.fillMaxSize()
         )
-        return
-    }
+    } else {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val expandedHeroHeight = 210.dp
@@ -482,17 +696,34 @@ private fun NewsListPane(
     val clampedCollapsePx = collapseOffsetPx.coerceIn(0f, maxCollapsePx)
     val collapseFraction = (clampedCollapsePx / maxCollapsePx).coerceIn(0f, 1f)
 
+    val context = LocalContext.current
     var isSearchExpanded by rememberSaveable { mutableStateOf(searchQuery.isNotBlank()) }
+    var showAdminCategoryDialog by remember { mutableStateOf(false) }
+    var showUserReorderDialog by remember { mutableStateOf(false) }
+    var customOrderCodes by remember(currentUserId) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    LaunchedEffect(currentUserId) {
+        val loaded = withContext(Dispatchers.IO) {
+            MainCategoryOrderPreferences.getOrderedCodes(context, currentUserId)
+        }
+        customOrderCodes = loaded
+    }
+
+    val orderedNewsCategories = remember(newsCategories, customOrderCodes) {
+        MainCategoryOrderPreferences.applyOrder(newsCategories, customOrderCodes)
+    }
+
     val lang = LocalAppLanguage.current
 
-    val groupedCategories = remember(filteredArticles, newsCategories, lang) {
+    val groupedCategories = remember(filteredArticles, orderedNewsCategories, lang) {
         if (filteredArticles.isEmpty()) {
             emptyList()
         } else {
             val articlesByNormalizedCode = LinkedHashMap<String, MutableList<NewsArticle>>()
             filteredArticles.forEach { article ->
                 val rawCode = article.category.trim().ifBlank { NewsCategory.WARTA.code }
-                val matchedConfigured = newsCategories.firstOrNull {
+                val matchedConfigured = orderedNewsCategories.firstOrNull {
                     it.resolvedCode().equals(rawCode, ignoreCase = true)
                 }
                 val canonicalCode = matchedConfigured?.resolvedCode() ?: rawCode
@@ -503,7 +734,7 @@ private fun NewsListPane(
             val orderedGroups = mutableListOf<NewsCategoryGroup>()
             val consumedKeys = mutableSetOf<String>()
 
-            newsCategories.forEach { cat ->
+            orderedNewsCategories.forEach { cat ->
                 val code = cat.resolvedCode()
                 val key = code.uppercase(Locale.ROOT)
                 val groupArticles = articlesByNormalizedCode[key]
@@ -524,7 +755,7 @@ private fun NewsListPane(
                     orderedGroups.add(
                         NewsCategoryGroup(
                             code = rawCode,
-                            label = resolveNewsCategoryLabel(rawCode, newsCategories, lang),
+                            label = resolveNewsCategoryLabel(rawCode, orderedNewsCategories, lang),
                             articles = groupArticles
                         )
                     )
@@ -593,7 +824,7 @@ private fun NewsListPane(
             LazyColumn(
                 contentPadding = PaddingValues(
                     top = 6.dp,
-                    bottom = if (isAdmin) 104.dp else 28.dp
+                    bottom = if (isAdmin) 112.dp else 96.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier
@@ -639,11 +870,12 @@ private fun NewsListPane(
                 }
 
                 item(key = "category_chips") {
-                    val selectedItem = remember(newsCategories, selectedCategory) {
+                    val selectedItem = remember(orderedNewsCategories, selectedCategory) {
                         selectedCategory?.let { code ->
-                            newsCategories.firstOrNull { it.resolvedCode().equals(code, ignoreCase = true) }
+                            orderedNewsCategories.firstOrNull { it.resolvedCode().equals(code, ignoreCase = true) }
                         }
                     }
+                    val hasChooserAction = isAdmin || orderedNewsCategories.size > 1
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -689,12 +921,41 @@ private fun NewsListPane(
                             }
 
                             CategoryFilterRow(
-                                items = newsCategories,
+                                items = orderedNewsCategories,
                                 selected = selectedItem,
                                 labelProvider = { it.localizedLabel(lang) },
                                 keyProvider = { it.resolvedCode() },
                                 onSelect = { item -> onSelectCategory(item?.resolvedCode()) },
-                                contentPadding = PaddingValues(start = 0.dp, end = 16.dp),
+                                contentPadding = if (hasChooserAction) {
+                                    PaddingValues(start = 0.dp, end = 4.dp)
+                                } else {
+                                    PaddingValues(start = 0.dp, end = 16.dp)
+                                },
+                                trailingContent = if (hasChooserAction) {
+                                    {
+                                        if (isAdmin) {
+                                            CategoryChooserActionPill(
+                                                icon = Icons.Filled.Tune,
+                                                label = tr("Urus", "Manage"),
+                                                contentDescription = tr("Urus kategori utama", "Manage main categories"),
+                                                onClick = { showAdminCategoryDialog = true },
+                                                testTagName = "news_manage_categories_button",
+                                                emphasized = true,
+                                                modifier = Modifier.padding(end = 12.dp)
+                                            )
+                                        } else {
+                                            CategoryChooserActionPill(
+                                                icon = Icons.Filled.SwapVert,
+                                                label = tr("Susun", "Reorder"),
+                                                contentDescription = tr("Susun susunan kategori utama", "Reorder main categories"),
+                                                onClick = { showUserReorderDialog = true },
+                                                testTagName = "news_reorder_categories_button",
+                                                emphasized = customOrderCodes.isNotEmpty(),
+                                                modifier = Modifier.padding(end = 12.dp)
+                                            )
+                                        }
+                                    }
+                                } else null,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -711,79 +972,141 @@ private fun NewsListPane(
                     }
                 }
 
-                when (newsState) {
-                    is UiState.Loading -> {
-                        item(key = "loading_news") {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp)
-                            ) {
-                                CircularProgressIndicator()
-                            }
+                if (newsState is UiState.Loading && groupedCategories.isEmpty()) {
+                    item(key = "loading_news") {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp)
+                        ) {
+                            CircularProgressIndicator()
                         }
                     }
-                    is UiState.Error -> {
+                } else {
+                    if (newsState is UiState.Loading) {
+                        item(key = "loading_news_inline") {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(50))
+                            )
+                        }
+                    }
+                    if (newsState is UiState.Error) {
                         item(key = "error_news") {
                             ErrorStateCard(message = newsState.message)
                         }
                     }
-                    is UiState.Success -> {
-                        if (groupedCategories.isEmpty()) {
-                            item(key = "empty_news") {
-                                EmptyBulletinState(
-                                    icon = Icons.Filled.Newspaper,
-                                    title = if (newsState.data.isEmpty()) {
-                                        tr("Belum Ada Berita Gereja", "No Church News Yet")
-                                    } else {
-                                        tr("Berita Tidak Dijumpai", "No News Found")
-                                    },
-                                    description = if (newsState.data.isEmpty()) {
-                                        tr(
-                                            "Warta jemaat SIB Toburon akan dipaparkan secara automatik di sini sebaik sahaja diterbitkan oleh Admin.",
-                                            "SIB Toburon church news will appear here automatically once published by an Admin."
-                                        )
-                                    } else {
-                                        tr(
-                                            "Cuba ubah kata kunci carian atau pilih kategori lain.",
-                                            "Try changing your search keywords or selecting another category."
-                                        )
-                                    },
-                                    isAdmin = isAdmin && newsState.data.isEmpty(),
-                                    primaryActionLabel = tr("Tulis Berita", "Write News"),
-                                    onPrimaryAction = onAddNews
-                                )
-                            }
-                        } else {
-                            items(
-                                items = groupedCategories,
-                                key = { "category_group_${it.code}" }
-                            ) { group ->
-                                val cardWidth = if (group.articles.size == 1) {
-                                    singleCardWidth
+                    if (groupedCategories.isEmpty() && newsState is UiState.Success) {
+                        item(key = "empty_news") {
+                            EmptyBulletinState(
+                                icon = Icons.Filled.Newspaper,
+                                title = if (allArticles.isEmpty()) {
+                                    tr("Belum Ada Berita Gereja", "No Church News Yet")
                                 } else {
-                                    multiCarouselCardWidth
-                                }
-                                NewsCategorySection(
-                                    group = group,
-                                    cardWidth = cardWidth,
-                                    selectedArticleId = selectedArticleId,
-                                    bookmarkedIds = bookmarkedIds,
-                                    fontScale = fontScale,
-                                    isBoldText = isBoldText,
-                                    isAdmin = isAdmin,
-                                    onViewAllClick = { onOpenCategoryViewAll(group.code) },
-                                    onArticleClick = onArticleClick,
-                                    onToggleBookmark = onToggleBookmark,
-                                    onTogglePinNews = onTogglePinNews
-                                )
+                                    tr("Berita Tidak Dijumpai", "No News Found")
+                                },
+                                description = if (allArticles.isEmpty()) {
+                                    tr(
+                                        "Warta jemaat SIB Toburon akan dipaparkan secara automatik di sini sebaik sahaja diterbitkan oleh Admin.",
+                                        "SIB Toburon church news will appear here automatically once published by an Admin."
+                                    )
+                                } else {
+                                    tr(
+                                        "Cuba ubah kata kunci carian atau pilih kategori lain.",
+                                        "Try changing your search keywords or selecting another category."
+                                    )
+                                },
+                                isAdmin = isAdmin && allArticles.isEmpty(),
+                                primaryActionLabel = tr("Tulis Berita", "Write News"),
+                                onPrimaryAction = onAddNews
+                            )
+                        }
+                    } else {
+                        items(
+                            items = groupedCategories,
+                            key = { "category_group_${it.code}" }
+                        ) { group ->
+                            val cardWidth = if (group.articles.size == 1) {
+                                singleCardWidth
+                            } else {
+                                multiCarouselCardWidth
                             }
+                            NewsCategorySection(
+                                group = group,
+                                cardWidth = cardWidth,
+                                selectedArticleId = selectedArticleId,
+                                bookmarkedIds = bookmarkedIds,
+                                fontScale = fontScale,
+                                isBoldText = isBoldText,
+                                isAdmin = isAdmin,
+                                onViewAllClick = { onOpenCategoryViewAll(group.code) },
+                                onArticleClick = onArticleClick,
+                                onToggleBookmark = onToggleBookmark,
+                                onTogglePinNews = onTogglePinNews
+                            )
                         }
                     }
                 }
             }
         }
+
+        if (isAdmin && showAdminCategoryDialog) {
+            AdminCategoryManagerDialog(
+                title = tr("Kategori Utama", "Main Categories"),
+                subtitle = tr(
+                    "Tambah, edit atau padam kategori untuk tab Utama",
+                    "Add, edit, or delete categories for the Main tab"
+                ),
+                categories = newsCategories,
+                isBusy = isBusy,
+                dialogTestTag = "news_category_manager_dialog",
+                onDismiss = { showAdminCategoryDialog = false },
+                onSaveCategory = onSaveCategory,
+                onDeleteCategory = onDeleteCategory,
+                onOpenPersonalReorder = if (orderedNewsCategories.size > 1) {
+                    { showUserReorderDialog = true }
+                } else null
+            )
+        }
+
+        if (showUserReorderDialog) {
+            UserReorderCategoriesDialog(
+                currentCategories = orderedNewsCategories,
+                defaultCategories = newsCategories,
+                onDismiss = { showUserReorderDialog = false },
+                onSaveOrder = { orderedCodes ->
+                    customOrderCodes = orderedCodes
+                    scope.launch(Dispatchers.IO) {
+                        MainCategoryOrderPreferences.saveOrderedCodes(context, currentUserId, orderedCodes)
+                    }
+                    showUserReorderDialog = false
+                    onShowMessage(
+                        AppLanguageManager.tr(
+                            "Susunan kategori tab Utama disimpan.",
+                            "Main tab category order saved."
+                        )
+                    )
+                },
+                onResetOrder = {
+                    customOrderCodes = emptyList()
+                    scope.launch(Dispatchers.IO) {
+                        MainCategoryOrderPreferences.clearOrderedCodes(context, currentUserId)
+                    }
+                    showUserReorderDialog = false
+                    onShowMessage(
+                        AppLanguageManager.tr(
+                            "Susunan kategori ditetapkan semula ke asal.",
+                            "Category order reset to default."
+                        )
+                    )
+                }
+            )
+        }
+    }
+    }
     }
 }
 
@@ -1095,7 +1418,7 @@ private fun NewsCategoryGridPane(
                         start = 12.dp,
                         end = 12.dp,
                         top = 12.dp,
-                        bottom = if (isAdmin) 104.dp else 28.dp
+                        bottom = if (isAdmin) 112.dp else 96.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1146,6 +1469,7 @@ private fun FeaturedImportantScheduleCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .fillMaxWidth()
+            .expressivePressScale(pressedScale = 0.985f)
             .clickable(onClick = onClick)
             .testTag("featured_schedule_card_${schedule.id}")
     ) {
@@ -1400,9 +1724,10 @@ private fun SanctuaryHeroHeader(
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.White.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 38.dp)
+                            .expressivePressScale(pressedScale = 0.94f)
                             .clip(RoundedCornerShape(50))
                             .clickable(onClick = onOpenGeminiAssistant)
                             .testTag("open_gemini_assistant_button")
@@ -1589,6 +1914,7 @@ private fun NewsArticleCard(
                     Modifier.fillMaxWidth()
                 }
             )
+            .expressivePressScale(pressedScale = 0.98f)
             .clickable(onClick = onClick)
             .testTag("news_card_${article.id}")
     ) {
@@ -1612,6 +1938,7 @@ private fun NewsArticleCard(
                     contentDescription = article.title,
                     modifier = Modifier.fillMaxSize()
                 )
+                val isPedomanCard = article.id.startsWith(PEDOMAN_ARTICLE_ID_PREFIX)
                 if (article.pinned) {
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -1643,6 +1970,38 @@ private fun NewsArticleCard(
                             )
                         }
                     }
+                } else if (isPedomanCard) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .align(if (isGridCard) Alignment.BottomStart else Alignment.TopStart)
+                            .padding(if (isGridCard) 8.dp else 10.dp)
+                            .testTag("pedoman_feed_badge_${article.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (isGridCard) 7.dp else 9.dp,
+                                vertical = if (isGridCard) 3.dp else 4.dp
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoStories,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(if (isGridCard) 10.dp else 12.dp)
+                            )
+                            Text(
+                                text = tr("Pedoman Harian", "Pedoman Harian"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1651,7 +2010,7 @@ private fun NewsArticleCard(
                         .align(Alignment.TopEnd)
                         .padding(horizontal = if (isGridCard) 4.dp else 6.dp, vertical = if (isGridCard) 4.dp else 6.dp)
                 ) {
-                    if (isAdmin) {
+                    if (isAdmin && !isPedomanCard) {
                         IconButton(
                             onClick = onTogglePin,
                             modifier = Modifier
@@ -2650,4 +3009,229 @@ private fun NewsArticleAiActionsRow(
     }
 }
 
+@Composable
+private fun NewsPedomanDetailPane(
+    initialDevotional: PedomanDevotional,
+    isBookmarked: Boolean,
+    showBackButton: Boolean,
+    fontScale: Float,
+    isBoldText: Boolean,
+    onFontScaleChange: (Float) -> Unit,
+    onToggleBoldText: () -> Unit,
+    onBack: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenPedomanTab: () -> Unit,
+    onUpdatedDevotional: (PedomanDevotional) -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lang = LocalAppLanguage.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val scrollState = rememberScrollState()
 
+    var currentDevotional by remember(initialDevotional.dateKey) {
+        mutableStateOf(initialDevotional)
+    }
+
+    LaunchedEffect(initialDevotional) {
+        currentDevotional = initialDevotional
+    }
+
+    LaunchedEffect(initialDevotional.dateKey, lang) {
+        if (currentDevotional.ilhamParagraphs.isEmpty() || currentDevotional.prayerOrInsight.isBlank()) {
+            val result = PedomanHarianRepository.fetchDevotional(
+                context = context,
+                dateKey = initialDevotional.dateKey,
+                lang = lang,
+                forceRefresh = true
+            )
+            if (result is PedomanFetchResult.Success) {
+                currentDevotional = result.devotional
+                onUpdatedDevotional(result.devotional)
+            }
+        }
+    }
+
+    val isToday = currentDevotional.dateKey == PedomanKuchingClock.todayDateKey()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("news_pedoman_detail_pane")
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("news_pedoman_detail_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = tr("Kembali", "Back")
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoStories,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("Pedoman Harian", "Pedoman Harian"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleBookmark,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("news_pedoman_detail_bookmark_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(buildPedomanCopyText(currentDevotional)))
+                            onShowMessage(
+                                AppLanguageManager.tr(
+                                    "Renungan disalin ke papan klip.",
+                                    "Devotional copied to clipboard."
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("news_pedoman_detail_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = tr("Salin renungan", "Copy devotional"),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenPedomanTab,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("news_pedoman_detail_calendar_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = tr("Buka Kalendar Pedoman", "Open Pedoman Calendar"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            NewsReaderControlsBar(
+                fontScale = fontScale,
+                isBoldText = isBoldText,
+                onDecreaseFont = { onFontScaleChange(fontScale - NewsReaderPreferences.FONT_SCALE_STEP) },
+                onIncreaseFont = { onFontScaleChange(fontScale + NewsReaderPreferences.FONT_SCALE_STEP) },
+                onToggleBold = onToggleBoldText
+            )
+
+            PedomanDevotionalContentCard(
+                devotional = currentDevotional,
+                isViewingToday = isToday,
+                fontScale = fontScale,
+                isBoldText = isBoldText,
+                onJumpToToday = onOpenPedomanTab,
+                onOpenWebsite = {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(currentDevotional.sourceUrl))
+                        context.startActivity(intent)
+                    }.onFailure {
+                        onShowMessage(
+                            AppLanguageManager.tr(
+                                "Tidak dapat membuka pelayar web.",
+                                "Unable to open web browser."
+                            )
+                        )
+                    }
+                }
+            )
+
+            FilledTonalButton(
+                onClick = onOpenPedomanTab,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("news_pedoman_open_archive_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CalendarMonth,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = tr(
+                        "Pilih Tarikh Lain di Tab Pedoman",
+                        "Browse Past Dates in Pedoman Tab"
+                    ),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(72.dp))
+        }
+    }
+}

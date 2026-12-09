@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Collections
@@ -90,7 +89,6 @@ import com.example.data.AppVersionConfig
 import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchMemberPublic
 import com.example.data.CoverPreset
-import com.example.data.DynamicCategoryItem
 import com.example.data.MainThemeConfig
 import com.example.data.MemberRegistrationConfig
 import com.example.data.NewsCoverPresetItem
@@ -100,7 +98,6 @@ import com.example.ui.components.AdminGoogleUsersView
 import com.example.ui.components.AdminGroupedSettingsRow
 import com.example.ui.components.AdminMainThemeView
 import com.example.ui.components.AdminManageAdministratorView
-import com.example.ui.components.AdminManageEventsView
 import com.example.ui.components.AdminMemberIdCardDialog
 import com.example.ui.components.AdminMemberRegistrationQrView
 import com.example.ui.components.AdminNewsPresetsView
@@ -111,6 +108,7 @@ import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.i18n.tr
+import com.example.ui.theme.expressivePressScale
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -122,27 +120,27 @@ private enum class MemberSortOrder {
 }
 
 private enum class AdminSection {
-    MANAGE_EVENTS,
+    MEMBER_REGISTRATION_QR,
+    CHURCH_MEMBERS,
+    MANAGE_ADMINISTRATOR,
+    GOOGLE_USERS,
     MAIN_THEME,
     NEWS_PRESETS,
-    CHURCH_MEMBERS,
-    GOOGLE_USERS,
-    MANAGE_ADMINISTRATOR,
-    VERSION_MANAGER,
-    MEMBER_REGISTRATION_QR
+    VERSION_MANAGER
 }
 
 /**
  * Admin-only Control & Management Tab:
  * - Main Dashboard:
  *   - Top summary counters (News, Schedule, Gallery, Members).
- *   - Six dedicated click-to-open columns:
- *     1. Manage Events
+ *   - Dedicated click-to-open sections:
+ *     1. Member Registration QR & Link
  *     2. Church Members
- *     3. Google Signed-in Users
- *     4. Manage Administrator
- *     5. Version Manager
- *     6. Member Registration QR & Link
+ *     3. Manage Administrator
+ *     4. Google Signed-in Users
+ *     5. Theme
+ *     6. News Preset Images
+ *     7. Version Manager
  */
 @Composable
 fun AdminScreen(
@@ -160,9 +158,6 @@ fun AdminScreen(
     currentAdminUid: String,
     appVersionConfig: AppVersionConfig?,
     memberRegistrationConfig: MemberRegistrationConfig?,
-    newsCategories: List<DynamicCategoryItem>,
-    scheduleCategories: List<DynamicCategoryItem>,
-    galleryCategories: List<DynamicCategoryItem>,
     mainThemeConfig: MainThemeConfig?,
     newsCoverPresets: List<NewsCoverPresetItem>,
     onSearchQueryChange: (String) -> Unit,
@@ -174,12 +169,6 @@ fun AdminScreen(
     onExportMemberCvPdf: (ChurchMemberDetail) -> Unit = {},
     onScanMemberQrClick: () -> Unit,
     onExportMembersClick: () -> Unit,
-    onSaveNewsCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
-    onDeleteNewsCategory: (code: String, onDone: () -> Unit) -> Unit,
-    onSaveScheduleCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
-    onDeleteScheduleCategory: (code: String, onDone: () -> Unit) -> Unit,
-    onSaveGalleryCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
-    onDeleteGalleryCategory: (code: String, onDone: () -> Unit) -> Unit,
     onSaveMainTheme: (imageUrl: String?, imageBase64: String?, taglineMs: String?, taglineEn: String?, christmasMode: Boolean) -> Unit,
     onToggleChristmasMode: (Boolean) -> Unit,
     onResetMainTheme: () -> Unit,
@@ -230,131 +219,131 @@ fun AdminScreen(
                         .verticalScroll(rememberScrollState())
                         .testTag("admin_tab_list")
                 ) {
-                    // Compact Header + Top Metrics Bar
-                    Column(
+                    // Android 17 Expressive Header Card + Metrics Strip
+                    Box(
+                        contentAlignment = Alignment.TopCenter,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                             .testTag("admin_panel_card")
                     ) {
                         Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+                            modifier = Modifier
+                                .widthIn(max = 760.dp)
+                                .fillMaxWidth()
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .widthIn(max = 760.dp)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = tr("Panel Admin SIB Toburon", "SIB Toburon Admin Panel"),
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = tr(
-                                                "Ketik mana-mana bahagian di bawah untuk mengurus gereja.",
-                                                "Tap any section below to open its management view."
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Surface(
-                                        onClick = onSwitchToUserView,
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f)
-                                        ),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier
-                                            .heightIn(min = 38.dp)
-                                            .testTag("admin_switch_to_user_view_button")
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 16.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Visibility,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = tr("Paparan Pengguna", "User View"),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
+                                                text = tr("Panel Admin SIB Toburon", "SIB Toburon Admin Panel"),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = tr(
+                                                    "Ketik mana-mana bahagian di bawah untuk mengurus gereja.",
+                                                    "Tap any section below to open its management view."
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Surface(
+                                            onClick = onSwitchToUserView,
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f)
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 38.dp)
+                                                .expressivePressScale(pressedScale = 0.95f)
+                                                .testTag("admin_switch_to_user_view_button")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Visibility,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = tr("Paparan Pengguna", "User View"),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .widthIn(max = 760.dp)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    AdminCompactMetric(
-                                        count = newsCount,
-                                        label = tr("Berita", "News"),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AdminMetricVerticalDivider()
-                                    AdminCompactMetric(
-                                        count = schedulesCount,
-                                        label = tr("Jadual", "Schedule"),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AdminMetricVerticalDivider()
-                                    AdminCompactMetric(
-                                        count = galleryCount,
-                                        label = tr("Galeri", "Gallery"),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AdminMetricVerticalDivider()
-                                    AdminCompactMetric(
-                                        count = membersCount,
-                                        label = tr("Ahli", "Members"),
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                                    ) {
+                                        AdminCompactMetric(
+                                            count = newsCount,
+                                            label = tr("Berita", "News"),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AdminMetricVerticalDivider()
+                                        AdminCompactMetric(
+                                            count = schedulesCount,
+                                            label = tr("Jadual", "Schedule"),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AdminMetricVerticalDivider()
+                                        AdminCompactMetric(
+                                            count = galleryCount,
+                                            label = tr("Galeri", "Gallery"),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AdminMetricVerticalDivider()
+                                        AdminCompactMetric(
+                                            count = membersCount,
+                                            label = tr("Ahli", "Members"),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        )
                     }
 
                     Box(
@@ -379,6 +368,7 @@ fun AdminScreen(
                                 shadowElevation = 1.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .expressivePressScale(pressedScale = 0.985f)
                                     .testTag("admin_member_reg_qr_card")
                             ) {
                                 Row(
@@ -462,18 +452,68 @@ fun AdminScreen(
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     AdminGroupedSettingsRow(
-                                        icon = Icons.AutoMirrored.Filled.EventNote,
+                                        icon = Icons.Filled.Groups,
                                         iconBgColor = MaterialTheme.colorScheme.primaryContainer,
                                         iconTintColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        title = tr("Urus Kategori", "Manage Categories"),
+                                        title = tr("Ahli Jemaat", "Church Members"),
                                         subtitle = tr(
-                                            "Kategori Berita, Jadual & Galeri Foto",
-                                            "News, Schedule & Photo Gallery categories"
+                                            "Direktori ahli berdaftar, carian, susunan, QR & eksport",
+                                            "Registered members directory, search, sort, QR & export"
                                         ),
-                                        badgeText = tr("3 Kategori", "3 Categories"),
-                                        onClick = { activeSection = AdminSection.MANAGE_EVENTS },
-                                        cardTestTag = "admin_manage_events_card",
-                                        badgeTestTag = "admin_manage_events_badge"
+                                        badgeText = tr(
+                                            "${allMembers.size} Ahli",
+                                            "${allMembers.size} Members"
+                                        ),
+                                        onClick = { activeSection = AdminSection.CHURCH_MEMBERS },
+                                        cardTestTag = "admin_church_members_card",
+                                        badgeTestTag = "admin_church_members_count"
+                                    )
+
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+
+                                    AdminGroupedSettingsRow(
+                                        icon = Icons.Filled.ManageAccounts,
+                                        iconBgColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        iconTintColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        title = tr("Urus Pentadbir", "Manage Administrator"),
+                                        subtitle = tr(
+                                            "Tambah atau urus pentadbir tambahan menggunakan UID",
+                                            "Add or manage additional administrators by UID"
+                                        ),
+                                        badgeText = tr(
+                                            "${adminMembers.size} Admin",
+                                            "${adminMembers.size} Admins"
+                                        ),
+                                        onClick = { activeSection = AdminSection.MANAGE_ADMINISTRATOR },
+                                        cardTestTag = "admin_manage_administrator_card",
+                                        badgeTestTag = "admin_manage_administrator_count"
+                                    )
+
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+
+                                    AdminGroupedSettingsRow(
+                                        icon = null,
+                                        iconText = "G",
+                                        iconBgColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        iconTintColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        title = tr("Pengguna Log Masuk Google", "Google Signed-In Users"),
+                                        subtitle = tr(
+                                            "Lihat senarai akaun Google & salin UID pengguna",
+                                            "View signed-in Google accounts & copy user UIDs"
+                                        ),
+                                        badgeText = tr(
+                                            "${registeredUsers.size} Pengguna",
+                                            "${registeredUsers.size} Users"
+                                        ),
+                                        onClick = { activeSection = AdminSection.GOOGLE_USERS },
+                                        cardTestTag = "admin_google_users_card",
+                                        badgeTestTag = "admin_google_users_count"
                                     )
 
                                     HorizontalDivider(
@@ -529,76 +569,6 @@ fun AdminScreen(
                                     )
 
                                     AdminGroupedSettingsRow(
-                                        icon = Icons.Filled.Groups,
-                                        iconBgColor = MaterialTheme.colorScheme.primaryContainer,
-                                        iconTintColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        title = tr("Ahli Jemaat", "Church Members"),
-                                        subtitle = tr(
-                                            "Direktori ahli berdaftar, carian, susunan, QR & eksport",
-                                            "Registered members directory, search, sort, QR & export"
-                                        ),
-                                        badgeText = tr(
-                                            "${allMembers.size} Ahli",
-                                            "${allMembers.size} Members"
-                                        ),
-                                        onClick = { activeSection = AdminSection.CHURCH_MEMBERS },
-                                        cardTestTag = "admin_church_members_card",
-                                        badgeTestTag = "admin_church_members_count"
-                                    )
-
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    )
-
-                                    AdminGroupedSettingsRow(
-                                        icon = null,
-                                        iconText = "G",
-                                        iconBgColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        iconTintColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        title = tr("Pengguna Log Masuk Google", "Google Signed-In Users"),
-                                        subtitle = tr(
-                                            "Lihat senarai akaun Google & salin UID pengguna",
-                                            "View signed-in Google accounts & copy user UIDs"
-                                        ),
-                                        badgeText = tr(
-                                            "${registeredUsers.size} Pengguna",
-                                            "${registeredUsers.size} Users"
-                                        ),
-                                        onClick = { activeSection = AdminSection.GOOGLE_USERS },
-                                        cardTestTag = "admin_google_users_card",
-                                        badgeTestTag = "admin_google_users_count"
-                                    )
-
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    )
-
-                                    AdminGroupedSettingsRow(
-                                        icon = Icons.Filled.ManageAccounts,
-                                        iconBgColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        iconTintColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        title = tr("Urus Pentadbir", "Manage Administrator"),
-                                        subtitle = tr(
-                                            "Tambah atau urus pentadbir tambahan menggunakan UID",
-                                            "Add or manage additional administrators by UID"
-                                        ),
-                                        badgeText = tr(
-                                            "${adminMembers.size} Admin",
-                                            "${adminMembers.size} Admins"
-                                        ),
-                                        onClick = { activeSection = AdminSection.MANAGE_ADMINISTRATOR },
-                                        cardTestTag = "admin_manage_administrator_card",
-                                        badgeTestTag = "admin_manage_administrator_count"
-                                    )
-
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    )
-
-                                    AdminGroupedSettingsRow(
                                         icon = Icons.Filled.SystemUpdate,
                                         iconBgColor = MaterialTheme.colorScheme.tertiaryContainer,
                                         iconTintColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -615,26 +585,10 @@ fun AdminScreen(
                                 }
                             }
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(92.dp))
                         }
                     }
                 }
-            }
-
-            AdminSection.MANAGE_EVENTS -> {
-                AdminManageEventsView(
-                    newsCategories = newsCategories,
-                    scheduleCategories = scheduleCategories,
-                    galleryCategories = galleryCategories,
-                    isBusy = isBusy,
-                    onBack = { activeSection = null },
-                    onSaveNewsCategory = onSaveNewsCategory,
-                    onDeleteNewsCategory = onDeleteNewsCategory,
-                    onSaveScheduleCategory = onSaveScheduleCategory,
-                    onDeleteScheduleCategory = onDeleteScheduleCategory,
-                    onSaveGalleryCategory = onSaveGalleryCategory,
-                    onDeleteGalleryCategory = onDeleteGalleryCategory
-                )
             }
 
             AdminSection.MAIN_THEME -> {

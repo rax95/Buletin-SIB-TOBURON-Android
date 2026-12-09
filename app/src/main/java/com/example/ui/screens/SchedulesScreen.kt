@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.PushPin
@@ -78,9 +79,12 @@ import com.example.data.ChurchSchedule
 import com.example.data.DynamicCategoryItem
 import com.example.data.UiState
 import com.example.data.resolveScheduleCategoryLabel
+import com.example.ui.components.AdminCategoryManagerDialog
+import com.example.ui.components.CategoryChooserActionPill
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.IbadahAhadSibttDisplayData
 import com.example.ui.components.IbadahAhadSibttField
 import com.example.ui.components.LinkifiedText
@@ -91,6 +95,7 @@ import com.example.ui.components.parseIbadahAhadSibttDescription
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.HarvestGold
+import com.example.ui.theme.expressivePressScale
 import com.google.firebase.Timestamp
 import kotlin.math.abs
 
@@ -106,6 +111,8 @@ fun SchedulesScreen(
     focusedScheduleId: String?,
     onConsumeFocusedSchedule: () -> Unit,
     onSelectCategory: (String?) -> Unit,
+    onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
+    onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
     onToggleBookmark: (ChurchSchedule) -> Unit,
     onCopySchedule: (ChurchSchedule) -> Unit = {},
     onTogglePinSchedule: (ChurchSchedule) -> Unit,
@@ -178,7 +185,10 @@ fun SchedulesScreen(
                 selectedScheduleId = activeSchedule?.id,
                 bookmarkedIds = bookmarkedIds,
                 isAdmin = isAdmin,
+                isBusy = isBusy,
                 onSelectCategory = onSelectCategory,
+                onSaveCategory = onSaveCategory,
+                onDeleteCategory = onDeleteCategory,
                 onScheduleClick = { selectedScheduleId = it.id },
                 onToggleBookmark = onToggleBookmark,
                 onCopySchedule = onCopySchedule,
@@ -236,7 +246,10 @@ fun SchedulesScreen(
             selectedScheduleId = null,
             bookmarkedIds = bookmarkedIds,
             isAdmin = isAdmin,
+            isBusy = isBusy,
             onSelectCategory = onSelectCategory,
+            onSaveCategory = onSaveCategory,
+            onDeleteCategory = onDeleteCategory,
             onScheduleClick = { selectedScheduleId = it.id },
             onToggleBookmark = onToggleBookmark,
             onCopySchedule = onCopySchedule,
@@ -256,7 +269,10 @@ private fun ScheduleListPane(
     selectedScheduleId: String?,
     bookmarkedIds: Set<String>,
     isAdmin: Boolean,
+    isBusy: Boolean,
     onSelectCategory: (String?) -> Unit,
+    onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
+    onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit,
     onScheduleClick: (ChurchSchedule) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
     onCopySchedule: (ChurchSchedule) -> Unit,
@@ -264,17 +280,29 @@ private fun ScheduleListPane(
     onAddSchedule: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showCategoryManagerDialog by remember { mutableStateOf(false) }
+
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = modifier
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(top = 12.dp, bottom = if (isAdmin) 104.dp else 28.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = if (isAdmin) 112.dp else 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize()
         ) {
+        item(key = "schedule_header") {
+            ExpressivePageHeader(
+                title = tr("Jadual & Pelayanan", "Schedules & Ministries"),
+                subtitle = tr(
+                    "Ibadah raya, doa, belia, sekolah minggu & mesyuarat",
+                    "Sunday worship, prayer, youth, Sunday school & meetings"
+                ),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+        }
 
         item(key = "schedule_chips") {
             val lang = LocalAppLanguage.current
@@ -288,7 +316,25 @@ private fun ScheduleListPane(
                 selected = selectedItem,
                 labelProvider = { it.localizedLabel(lang) },
                 keyProvider = { it.resolvedCode() },
-                onSelect = { item -> onSelectCategory(item?.resolvedCode()) }
+                onSelect = { item -> onSelectCategory(item?.resolvedCode()) },
+                contentPadding = if (isAdmin) {
+                    PaddingValues(start = 16.dp, end = 4.dp)
+                } else {
+                    PaddingValues(horizontal = 16.dp)
+                },
+                trailingContent = if (isAdmin) {
+                    {
+                        CategoryChooserActionPill(
+                            icon = Icons.Filled.Tune,
+                            label = tr("Urus", "Manage"),
+                            contentDescription = tr("Urus kategori jadual", "Manage schedule categories"),
+                            onClick = { showCategoryManagerDialog = true },
+                            testTagName = "schedule_manage_categories_button",
+                            emphasized = true,
+                            modifier = Modifier.padding(end = 16.dp)
+                        )
+                    }
+                } else null
             )
         }
 
@@ -355,6 +401,22 @@ private fun ScheduleListPane(
             }
         }
     }
+
+        if (isAdmin && showCategoryManagerDialog) {
+            AdminCategoryManagerDialog(
+                title = tr("Kategori Jadual", "Schedule Categories"),
+                subtitle = tr(
+                    "Tambah, edit atau padam kategori untuk tab Jadual",
+                    "Add, edit, or delete categories for the Schedule tab"
+                ),
+                categories = categories,
+                isBusy = isBusy,
+                dialogTestTag = "schedule_category_manager_dialog",
+                onDismiss = { showCategoryManagerDialog = false },
+                onSaveCategory = onSaveCategory,
+                onDeleteCategory = onDeleteCategory
+            )
+        }
     }
 }
 
@@ -391,7 +453,7 @@ private fun ScheduleTimelineCard(
     }
 
     Card(
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -402,11 +464,12 @@ private fun ScheduleTimelineCard(
         border = if (schedule.pinned) {
             BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
         } else {
-            null
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f))
         },
         elevation = CardDefaults.cardElevation(defaultElevation = if (schedule.pinned) 3.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
+            .expressivePressScale(pressedScale = 0.985f)
             .clickable(onClick = onClick)
             .testTag("schedule_card_${schedule.id}")
     ) {
@@ -415,12 +478,13 @@ private fun ScheduleTimelineCard(
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
         ) {
-            // Editorial vertical category ribbon
+            // Expressive inset pill accent ribbon
             Box(
                 modifier = Modifier
-                    .width(6.dp)
+                    .padding(start = 10.dp, top = 14.dp, bottom = 14.dp)
+                    .width(5.dp)
                     .fillMaxHeight()
-                    .background(accentColor)
+                    .background(accentColor, RoundedCornerShape(50))
             )
             Column(
                 modifier = Modifier

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.PrivacyPolicyDialog
@@ -67,6 +68,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalIsChristmasTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.expressivePressScale
 
 @Composable
 fun AuthScreen(
@@ -76,7 +78,7 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(false) }
@@ -91,7 +93,7 @@ fun AuthScreen(
             isCheckingAutoSignIn = true
             attemptAutoSignIn(
                 context = context,
-                credentialManager = credentialManager,
+                credentialManager = credentialManagerLazy.value,
                 onAuthSuccess = {
                     isCheckingAutoSignIn = false
                     onAuthSuccess()
@@ -118,7 +120,13 @@ fun AuthScreen(
                 .height(340.dp)
         ) {
             AsyncImage(
-                model = R.drawable.img_hero_sanctuary,
+                model = remember(context) {
+                    ImageRequest.Builder(context)
+                        .data(R.drawable.img_hero_sanctuary)
+                        .size(960, 540)
+                        .crossfade(false)
+                        .build()
+                },
                 contentDescription = tr(
                     "Foto bangunan gereja SIB Toburon bermandikan cahaya pagi",
                     "Photo of SIB Toburon church sanctuary in morning light"
@@ -181,22 +189,28 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Church crest medallion
+            // Church crest medallion (Android 17 Expressive squircle)
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(26.dp),
                 tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
+                shadowElevation = 12.dp,
                 color = Color.White,
-                modifier = Modifier.size(88.dp)
+                modifier = Modifier.size(92.dp)
             ) {
                 AsyncImage(
-                    model = R.drawable.sib_toburon_logo,
+                    model = remember(context) {
+                        ImageRequest.Builder(context)
+                            .data(R.drawable.sib_toburon_logo)
+                            .size(256)
+                            .crossfade(false)
+                            .build()
+                    },
                     contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(4.dp)
-                        .clip(CircleShape)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(20.dp))
                 )
             }
 
@@ -204,7 +218,7 @@ fun AuthScreen(
 
             Surface(
                 shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -228,9 +242,9 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.extraLarge,
                 tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
+                shadowElevation = 8.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -326,7 +340,7 @@ fun AuthScreen(
                             isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
-                                credentialManager = credentialManager,
+                                credentialManager = credentialManagerLazy.value,
                                 onAuthSuccess = {
                                     isLoading = false
                                     onAuthSuccess()
@@ -342,7 +356,7 @@ fun AuthScreen(
                             )
                         },
                         enabled = !isLoading && !isCheckingAutoSignIn,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -350,6 +364,7 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
+                            .expressivePressScale()
                             .testTag("google_sign_in_button")
                     ) {
                         if (isLoading || isCheckingAutoSignIn) {
@@ -383,10 +398,11 @@ fun AuthScreen(
                     OutlinedButton(
                         onClick = onContinueAsGuest,
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            .expressivePressScale()
                             .testTag("guest_continue_button")
                     ) {
                         Icon(
@@ -475,21 +491,21 @@ private fun AuthFeatureRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
+            .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.size(38.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
