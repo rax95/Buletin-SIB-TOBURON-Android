@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -175,6 +178,7 @@ fun NewsScreen(
 ) {
     val context = LocalContext.current
     var selectedArticleId by remember { mutableStateOf<String?>(null) }
+    var viewAllCategoryCode by rememberSaveable { mutableStateOf<String?>(null) }
     var fontScale by rememberSaveable {
         mutableFloatStateOf(NewsReaderPreferences.getFontScale(context))
     }
@@ -292,8 +296,10 @@ fun NewsScreen(
                 scheduleCategories = scheduleCategories,
                 mainThemeConfig = mainThemeConfig,
                 filteredArticles = filteredArticles,
+                allArticles = allArticles,
                 searchQuery = searchQuery,
                 selectedCategory = selectedCategory,
+                viewAllCategoryCode = viewAllCategoryCode,
                 selectedArticleId = activeArticle?.id,
                 bookmarkedIds = bookmarkedIds,
                 fontScale = fontScale,
@@ -301,6 +307,8 @@ fun NewsScreen(
                 isAdmin = isAdmin,
                 onSearchQueryChange = onSearchQueryChange,
                 onSelectCategory = onSelectCategory,
+                onOpenCategoryViewAll = { code -> viewAllCategoryCode = code },
+                onCloseCategoryViewAll = { viewAllCategoryCode = null },
                 onArticleClick = { selectedArticleId = it.id },
                 onToggleBookmark = onToggleBookmark,
                 onTogglePinNews = onTogglePinNews,
@@ -385,8 +393,10 @@ fun NewsScreen(
             scheduleCategories = scheduleCategories,
             mainThemeConfig = mainThemeConfig,
             filteredArticles = filteredArticles,
+            allArticles = allArticles,
             searchQuery = searchQuery,
             selectedCategory = selectedCategory,
+            viewAllCategoryCode = viewAllCategoryCode,
             selectedArticleId = null,
             bookmarkedIds = bookmarkedIds,
             fontScale = fontScale,
@@ -394,6 +404,8 @@ fun NewsScreen(
             isAdmin = isAdmin,
             onSearchQueryChange = onSearchQueryChange,
             onSelectCategory = onSelectCategory,
+            onOpenCategoryViewAll = { code -> viewAllCategoryCode = code },
+            onCloseCategoryViewAll = { viewAllCategoryCode = null },
             onArticleClick = { selectedArticleId = it.id },
             onToggleBookmark = onToggleBookmark,
             onTogglePinNews = onTogglePinNews,
@@ -420,8 +432,10 @@ private fun NewsListPane(
     scheduleCategories: List<DynamicCategoryItem>,
     mainThemeConfig: MainThemeConfig?,
     filteredArticles: List<NewsArticle>,
+    allArticles: List<NewsArticle>,
     searchQuery: String,
     selectedCategory: String?,
+    viewAllCategoryCode: String?,
     selectedArticleId: String?,
     bookmarkedIds: Set<String>,
     fontScale: Float,
@@ -429,6 +443,8 @@ private fun NewsListPane(
     isAdmin: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
+    onOpenCategoryViewAll: (String) -> Unit,
+    onCloseCategoryViewAll: () -> Unit,
     onArticleClick: (NewsArticle) -> Unit,
     onToggleBookmark: (NewsArticle) -> Unit,
     onTogglePinNews: (NewsArticle) -> Unit,
@@ -438,6 +454,25 @@ private fun NewsListPane(
     onOpenGeminiAssistant: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (viewAllCategoryCode != null) {
+        BackHandler(onBack = onCloseCategoryViewAll)
+        NewsCategoryGridPane(
+            categoryCode = viewAllCategoryCode,
+            allArticles = allArticles,
+            newsCategories = newsCategories,
+            selectedArticleId = selectedArticleId,
+            bookmarkedIds = bookmarkedIds,
+            fontScale = fontScale,
+            isBoldText = isBoldText,
+            isAdmin = isAdmin,
+            onBack = onCloseCategoryViewAll,
+            onArticleClick = onArticleClick,
+            onToggleBookmark = onToggleBookmark,
+            onTogglePinNews = onTogglePinNews,
+            modifier = modifier
+        )
+        return
+    }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val expandedHeroHeight = 210.dp
@@ -725,8 +760,6 @@ private fun NewsListPane(
                                 items = groupedCategories,
                                 key = { "category_group_${it.code}" }
                             ) { group ->
-                                val isSingleCategoryFilter = selectedCategory != null &&
-                                    selectedCategory.equals(group.code, ignoreCase = true)
                                 val cardWidth = if (group.articles.size == 1) {
                                     singleCardWidth
                                 } else {
@@ -735,19 +768,12 @@ private fun NewsListPane(
                                 NewsCategorySection(
                                     group = group,
                                     cardWidth = cardWidth,
-                                    isFilteredToThisCategory = isSingleCategoryFilter,
                                     selectedArticleId = selectedArticleId,
                                     bookmarkedIds = bookmarkedIds,
                                     fontScale = fontScale,
                                     isBoldText = isBoldText,
                                     isAdmin = isAdmin,
-                                    onToggleCategoryFilter = {
-                                        if (isSingleCategoryFilter) {
-                                            onSelectCategory(null)
-                                        } else {
-                                            onSelectCategory(group.code)
-                                        }
-                                    },
+                                    onViewAllClick = { onOpenCategoryViewAll(group.code) },
                                     onArticleClick = onArticleClick,
                                     onToggleBookmark = onToggleBookmark,
                                     onTogglePinNews = onTogglePinNews
@@ -765,13 +791,12 @@ private fun NewsListPane(
 private fun NewsCategorySection(
     group: NewsCategoryGroup,
     cardWidth: androidx.compose.ui.unit.Dp,
-    isFilteredToThisCategory: Boolean,
     selectedArticleId: String?,
     bookmarkedIds: Set<String>,
     fontScale: Float,
     isBoldText: Boolean,
     isAdmin: Boolean,
-    onToggleCategoryFilter: () -> Unit,
+    onViewAllClick: () -> Unit,
     onArticleClick: (NewsArticle) -> Unit,
     onToggleBookmark: (NewsArticle) -> Unit,
     onTogglePinNews: (NewsArticle) -> Unit,
@@ -832,20 +857,16 @@ private fun NewsCategorySection(
                 }
             }
 
-            if (group.articles.size > 1 || isFilteredToThisCategory) {
+            if (group.articles.isNotEmpty()) {
                 TextButton(
-                    onClick = onToggleCategoryFilter,
+                    onClick = onViewAllClick,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("news_category_action_${group.code}")
                 ) {
                     Text(
-                        text = if (isFilteredToThisCategory) {
-                            tr("Semua kategori", "All categories")
-                        } else {
-                            tr("Lihat Semua", "View All")
-                        },
+                        text = tr("Lihat Semua", "View All"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -887,6 +908,221 @@ private fun NewsCategorySection(
                     onTogglePin = { onTogglePinNews(article) },
                     modifier = Modifier.width(cardWidth)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsCategoryGridPane(
+    categoryCode: String,
+    allArticles: List<NewsArticle>,
+    newsCategories: List<DynamicCategoryItem>,
+    selectedArticleId: String?,
+    bookmarkedIds: Set<String>,
+    fontScale: Float,
+    isBoldText: Boolean,
+    isAdmin: Boolean,
+    onBack: () -> Unit,
+    onArticleClick: (NewsArticle) -> Unit,
+    onToggleBookmark: (NewsArticle) -> Unit,
+    onTogglePinNews: (NewsArticle) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lang = LocalAppLanguage.current
+    val categoryLabel = remember(categoryCode, newsCategories, lang) {
+        resolveNewsCategoryLabel(categoryCode, newsCategories, lang)
+    }
+    var localSearchQuery by rememberSaveable(categoryCode) { mutableStateOf("") }
+    var isSearchOpen by rememberSaveable(categoryCode) { mutableStateOf(false) }
+
+    val categoryArticles = remember(allArticles, categoryCode, localSearchQuery) {
+        val q = localSearchQuery.trim()
+        allArticles
+            .filter { article ->
+                val rawCode = article.category.trim().ifBlank { NewsCategory.WARTA.code }
+                val matchesCategory = rawCode.equals(categoryCode, ignoreCase = true)
+                val matchesQuery = q.isEmpty() ||
+                    article.title.contains(q, ignoreCase = true) ||
+                    article.summary.contains(q, ignoreCase = true) ||
+                    article.content.contains(q, ignoreCase = true)
+                matchesCategory && matchesQuery
+            }
+            .sortedWith(
+                compareByDescending<NewsArticle> { it.pinned }
+                    .thenByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                    .thenByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            )
+    }
+
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("news_category_grid_pane_$categoryCode")
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("news_category_grid_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = tr("Kembali ke Utama", "Back to Main")
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = categoryLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                        ) {
+                            Text(
+                                text = "${categoryArticles.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        IconButton(
+                            onClick = {
+                                if (isSearchOpen) {
+                                    localSearchQuery = ""
+                                    isSearchOpen = false
+                                } else {
+                                    isSearchOpen = true
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("news_category_grid_search_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isSearchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = tr("Cari dalam kategori", "Search in category"),
+                                tint = if (isSearchOpen) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = isSearchOpen) {
+                        EditorialSearchBar(
+                            query = localSearchQuery,
+                            onQueryChange = { localSearchQuery = it },
+                            placeholder = tr("Cari dalam $categoryLabel…", "Search in $categoryLabel…"),
+                            testTagName = "news_category_grid_search_input",
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            if (categoryArticles.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                ) {
+                    EmptyBulletinState(
+                        icon = Icons.Filled.Newspaper,
+                        title = tr("Tiada Berita Dijumpai", "No News Found"),
+                        description = if (localSearchQuery.isNotBlank()) {
+                            tr(
+                                "Cuba kata kunci lain dalam kategori $categoryLabel.",
+                                "Try another keyword in $categoryLabel."
+                            )
+                        } else {
+                            tr(
+                                "Belum ada berita dalam kategori $categoryLabel.",
+                                "No news articles in $categoryLabel yet."
+                            )
+                        },
+                        isAdmin = false
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 12.dp,
+                        bottom = if (isAdmin) 104.dp else 28.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("news_category_vertical_grid_$categoryCode")
+                ) {
+                    gridItems(
+                        items = categoryArticles,
+                        key = { it.id }
+                    ) { article ->
+                        NewsArticleCard(
+                            article = article,
+                            isSelected = article.id == selectedArticleId,
+                            isBookmarked = bookmarkedIds.contains(article.id),
+                            fontScale = fontScale,
+                            isBoldText = isBoldText,
+                            isAdmin = isAdmin,
+                            isGridCard = true,
+                            onClick = { onArticleClick(article) },
+                            onToggleBookmark = { onToggleBookmark(article) },
+                            onTogglePin = { onTogglePinNews(article) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
     }
@@ -1320,6 +1556,7 @@ private fun NewsArticleCard(
     isBoldText: Boolean,
     isAdmin: Boolean,
     isCarouselCard: Boolean = false,
+    isGridCard: Boolean = false,
     onClick: () -> Unit,
     onToggleBookmark: () -> Unit,
     onTogglePin: () -> Unit,
@@ -1332,7 +1569,12 @@ private fun NewsArticleCard(
     }
     val cardScale = fontScale.coerceIn(0.85f, 1.35f)
     val cardTitleScale = 1f + (cardScale - 1f) * 0.5f
-    val carouselHeight = (312f + ((cardScale - 1f).coerceAtLeast(0f) * 64f)).dp
+    val fixedCardHeight = when {
+        isGridCard -> (284f + ((cardScale - 1f).coerceAtLeast(0f) * 72f)).dp
+        isCarouselCard -> (312f + ((cardScale - 1f).coerceAtLeast(0f) * 64f)).dp
+        else -> null
+    }
+    val hasFixedHeight = fixedCardHeight != null
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -1341,8 +1583,8 @@ private fun NewsArticleCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .then(
-                if (isCarouselCard) {
-                    Modifier.height(carouselHeight)
+                if (fixedCardHeight != null) {
+                    Modifier.height(fixedCardHeight)
                 } else {
                     Modifier.fillMaxWidth()
                 }
@@ -1350,12 +1592,13 @@ private fun NewsArticleCard(
             .clickable(onClick = onClick)
             .testTag("news_card_${article.id}")
     ) {
-        Column(modifier = if (isCarouselCard) Modifier.fillMaxSize() else Modifier) {
+        Column(modifier = if (hasFixedHeight) Modifier.fillMaxSize() else Modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(
                         when {
+                            isGridCard -> 108.dp
                             isCarouselCard -> 136.dp
                             article.pinned -> 185.dp
                             else -> 156.dp
@@ -1374,19 +1617,22 @@ private fun NewsArticleCard(
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
+                            .align(if (isGridCard) Alignment.BottomStart else Alignment.TopStart)
+                            .padding(if (isGridCard) 8.dp else 10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(
+                                horizontal = if (isGridCard) 7.dp else 9.dp,
+                                vertical = if (isGridCard) 3.dp else 4.dp
+                            )
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PushPin,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(if (isGridCard) 10.dp else 12.dp)
                             )
                             Text(
                                 text = tr("Utama", "Featured"),
@@ -1403,7 +1649,7 @@ private fun NewsArticleCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .padding(horizontal = if (isGridCard) 4.dp else 6.dp, vertical = if (isGridCard) 4.dp else 6.dp)
                 ) {
                     if (isAdmin) {
                         IconButton(
@@ -1417,7 +1663,7 @@ private fun NewsArticleCard(
                                 color = Color.White.copy(alpha = 0.88f),
                                 shadowElevation = 2.dp,
                                 border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(if (isGridCard) 34.dp else 38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -1428,7 +1674,7 @@ private fun NewsArticleCard(
                                             tr("Semat sebagai berita utama", "Pin as featured news")
                                         },
                                         tint = if (article.pinned) MaterialTheme.colorScheme.primary else EspressoInk,
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
                                     )
                                 }
                             }
@@ -1444,14 +1690,14 @@ private fun NewsArticleCard(
                             color = Color.White.copy(alpha = 0.88f),
                             shadowElevation = 2.dp,
                             border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(if (isGridCard) 34.dp else 38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                     contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
                                     tint = if (isBookmarked) MaterialTheme.colorScheme.primary else EspressoInk,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
                                 )
                             }
                         }
@@ -1460,32 +1706,34 @@ private fun NewsArticleCard(
             }
 
             SelectionContainer(
-                modifier = if (isCarouselCard) Modifier.weight(1f) else Modifier
+                modifier = if (hasFixedHeight) Modifier.weight(1f) else Modifier
             ) {
                 Column(
-                    modifier = if (isCarouselCard) {
-                        Modifier
+                    modifier = when {
+                        isGridCard -> Modifier
+                            .fillMaxSize()
+                            .padding(10.dp)
+                        isCarouselCard -> Modifier
                             .fillMaxSize()
                             .padding(14.dp)
-                    } else {
-                        Modifier.padding(16.dp)
+                        else -> Modifier.padding(16.dp)
                     }
                 ) {
                     if (!article.published) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = DangerCrimson,
-                            modifier = Modifier.padding(bottom = 6.dp)
+                            modifier = Modifier.padding(bottom = 4.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.VisibilityOff,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(11.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
@@ -1503,56 +1751,103 @@ private fun NewsArticleCard(
                         text = article.title,
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontFamily = if (isBoldText) FontFamily.SansSerif else MaterialTheme.typography.titleLarge.fontFamily,
-                            fontSize = ((if (isCarouselCard) 17.5f else 19f) * cardTitleScale).sp,
-                            lineHeight = ((if (isCarouselCard) 23f else 26f) * cardTitleScale).sp,
+                            fontSize = (
+                                when {
+                                    isGridCard -> 14.5f
+                                    isCarouselCard -> 17.5f
+                                    else -> 19f
+                                } * cardTitleScale
+                            ).sp,
+                            lineHeight = (
+                                when {
+                                    isGridCard -> 19f
+                                    isCarouselCard -> 23f
+                                    else -> 26f
+                                } * cardTitleScale
+                            ).sp,
                             fontWeight = cardTitleWeight
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(if (isGridCard) 4.dp else 6.dp))
                     LinkifiedText(
                         text = article.summary,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = cardSummaryWeight,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = ((if (isCarouselCard) 13.5f else 14f) * cardScale).sp,
-                            lineHeight = ((if (isCarouselCard) 19f else 21f) * cardScale).sp,
+                            fontSize = (
+                                when {
+                                    isGridCard -> 12f
+                                    isCarouselCard -> 13.5f
+                                    else -> 14f
+                                } * cardScale
+                            ).sp,
+                            lineHeight = (
+                                when {
+                                    isGridCard -> 16.5f
+                                    isCarouselCard -> 19f
+                                    else -> 21f
+                                } * cardScale
+                            ).sp,
                             fontWeight = cardSummaryWeight
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (isCarouselCard) 2 else 3,
+                        maxLines = if (isGridCard || isCarouselCard) 2 else 3,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isCarouselCard) {
+                    if (hasFixedHeight) {
                         Spacer(modifier = Modifier.weight(1f))
                     } else {
                         Spacer(modifier = Modifier.height(12.dp))
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = article.authorName.ifBlank { "SIB Toburon" },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        )
-                        Text(
-                            text = formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, LocalAppLanguage.current),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                    if (isGridCard) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = article.authorName.ifBlank { "SIB Toburon" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, LocalAppLanguage.current),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = article.authorName.ifBlank { "SIB Toburon" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+                            Text(
+                                text = formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, LocalAppLanguage.current),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
