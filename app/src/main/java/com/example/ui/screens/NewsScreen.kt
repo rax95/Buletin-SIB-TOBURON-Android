@@ -156,6 +156,7 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.expressivePressScale
 import com.example.viewmodel.ArticleAiMode
 import com.example.viewmodel.ArticleAiUiState
+import com.example.viewmodel.PedomanAiUiState
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -239,9 +240,12 @@ fun NewsScreen(
     onDeleteNews: (NewsArticle) -> Unit,
     onAddNews: () -> Unit,
     articleAiState: ArticleAiUiState = ArticleAiUiState(),
+    pedomanAiState: PedomanAiUiState = PedomanAiUiState(),
     onOpenGeminiAssistant: () -> Unit = {},
     onRunArticleAi: (NewsArticle, ArticleAiMode) -> Unit = { _, _ -> },
     onClearArticleAi: () -> Unit = {},
+    onSummarizePedoman: (PedomanDevotional) -> Unit = {},
+    onClearPedomanAi: () -> Unit = {},
     onOpenPedomanTab: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -370,6 +374,7 @@ fun NewsScreen(
                 showBackButton = true,
                 fontScale = fontScale,
                 isBoldText = isBoldText,
+                pedomanAiState = pedomanAiState,
                 onFontScaleChange = { nextScale ->
                     val clamped = nextScale.coerceIn(
                         NewsReaderPreferences.MIN_FONT_SCALE,
@@ -385,6 +390,8 @@ fun NewsScreen(
                 },
                 onBack = { selectedArticleId = null },
                 onToggleBookmark = { onToggleBookmark(compactDetailArticle) },
+                onSummarizePedoman = onSummarizePedoman,
+                onClearPedomanAi = onClearPedomanAi,
                 onOpenPedomanTab = onOpenPedomanTab,
                 onUpdatedDevotional = { updated ->
                     pedomanDevotionals = pedomanDevotionals.map {
@@ -496,6 +503,7 @@ fun NewsScreen(
                         showBackButton = false,
                         fontScale = fontScale,
                         isBoldText = isBoldText,
+                        pedomanAiState = pedomanAiState,
                         onFontScaleChange = { nextScale ->
                             val clamped = nextScale.coerceIn(
                                 NewsReaderPreferences.MIN_FONT_SCALE,
@@ -511,6 +519,8 @@ fun NewsScreen(
                         },
                         onBack = {},
                         onToggleBookmark = { onToggleBookmark(activeArticle) },
+                        onSummarizePedoman = onSummarizePedoman,
+                        onClearPedomanAi = onClearPedomanAi,
                         onOpenPedomanTab = onOpenPedomanTab,
                         onUpdatedDevotional = { updated ->
                             pedomanDevotionals = pedomanDevotionals.map {
@@ -2996,7 +3006,7 @@ private fun NewsArticleAiActionsRow(
                         )
                     } else if (aiState.text.isNotBlank()) {
                         SelectionContainer {
-                            Text(
+                            LinkifiedText(
                                 text = aiState.text,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -3016,10 +3026,13 @@ private fun NewsPedomanDetailPane(
     showBackButton: Boolean,
     fontScale: Float,
     isBoldText: Boolean,
+    pedomanAiState: PedomanAiUiState,
     onFontScaleChange: (Float) -> Unit,
     onToggleBoldText: () -> Unit,
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onSummarizePedoman: (PedomanDevotional) -> Unit,
+    onClearPedomanAi: () -> Unit,
     onOpenPedomanTab: () -> Unit,
     onUpdatedDevotional: (PedomanDevotional) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -3185,6 +3198,22 @@ private fun NewsPedomanDetailPane(
                 onDecreaseFont = { onFontScaleChange(fontScale - NewsReaderPreferences.FONT_SCALE_STEP) },
                 onIncreaseFont = { onFontScaleChange(fontScale + NewsReaderPreferences.FONT_SCALE_STEP) },
                 onToggleBold = onToggleBoldText
+            )
+
+            PedomanAiSummarySection(
+                devotional = currentDevotional,
+                aiState = pedomanAiState,
+                onSummarize = { onSummarizePedoman(currentDevotional) },
+                onClear = onClearPedomanAi,
+                onCopyResult = { text ->
+                    clipboard.setText(AnnotatedString(text))
+                    onShowMessage(
+                        AppLanguageManager.tr(
+                            "Ringkasan AI disalin ke papan klip.",
+                            "AI summary copied to clipboard."
+                        )
+                    )
+                }
             )
 
             PedomanDevotionalContentCard(

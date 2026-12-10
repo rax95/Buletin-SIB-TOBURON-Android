@@ -977,16 +977,16 @@
     },
     "DiscussionPost": {
       "title": "DiscussionPost",
-      "description": "Perbincangan komuniti ala Reddit yang boleh dicipta, diedit dan dipadam oleh pengguna log masuk.",
+      "description": "Perbincangan komuniti ala Reddit yang boleh dicipta, diedit dan dipadam oleh pengguna log masuk tanpa had saiz teks, gambar, atau fail.",
       "type": "object",
       "properties": {
         "title": {
           "type": "string",
-          "description": "Tajuk perbincangan (3-160 aksara)"
+          "description": "Tajuk perbincangan (sekurang-kurangnya 3 aksara, tiada had maksimum)"
         },
         "content": {
           "type": "string",
-          "description": "Isi perbincangan termasuk pautan boleh klik (0-4000 aksara; wajib >= 1 jika tiada gambar)"
+          "description": "Isi perbincangan termasuk pautan boleh klik (tiada had saiz; wajib >= 1 jika tiada gambar/fail)"
         },
         "authorId": {
           "type": "string",
@@ -998,7 +998,7 @@
         },
         "imageBase64": {
           "type": "string",
-          "description": "Gambar lampiran dimampatkan ke Base64 kecil untuk jimat storan (pilihan, maks 120000 aksara)"
+          "description": "Gambar lampiran berkod Base64 (pilihan)"
         },
         "fileName": {
           "type": "string",
@@ -1014,7 +1014,11 @@
         },
         "fileBase64": {
           "type": "string",
-          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP kecil (pilihan, maks 450000 aksara)"
+          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP sebaris (pilihan; jika besar disimpan dalam subkoleksi file_chunks)"
+        },
+        "fileChunkCount": {
+          "type": "integer",
+          "description": "Bilangan serpihan fail lampiran dalam subkoleksi file_chunks apabila fail disimpan secara berpecah (0 jika sebaris atau tiada fail)"
         },
         "likesCount": {
           "type": "integer",
@@ -1043,7 +1047,7 @@
     },
     "DiscussionReply": {
       "title": "DiscussionReply",
-      "description": "Balasan berbilang lapisan (multi-layer reply) dalam satu utas perbincangan.",
+      "description": "Balasan berbilang lapisan (multi-layer reply) dalam satu utas perbincangan tanpa had saiz teks, gambar, atau fail.",
       "type": "object",
       "properties": {
         "discussionId": {
@@ -1060,11 +1064,11 @@
         },
         "text": {
           "type": "string",
-          "description": "Teks balasan termasuk pautan boleh klik (0-2000 aksara; wajib >= 1 jika tiada gambar/fail)"
+          "description": "Teks balasan termasuk pautan boleh klik (tiada had saiz; wajib >= 1 jika tiada gambar/fail)"
         },
         "imageBase64": {
           "type": "string",
-          "description": "Gambar lampiran dimampatkan ke Base64 kecil (pilihan, maks 100000 aksara)"
+          "description": "Gambar lampiran berkod Base64 (pilihan)"
         },
         "fileName": {
           "type": "string",
@@ -1080,7 +1084,11 @@
         },
         "fileBase64": {
           "type": "string",
-          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP kecil (pilihan, maks 350000 aksara)"
+          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP sebaris (pilihan; jika besar disimpan dalam subkoleksi file_chunks)"
+        },
+        "fileChunkCount": {
+          "type": "integer",
+          "description": "Bilangan serpihan fail lampiran dalam subkoleksi file_chunks apabila fail disimpan secara berpecah (0 jika sebaris atau tiada fail)"
         },
         "parentReplyId": {
           "type": "string",
@@ -1110,6 +1118,31 @@
         }
       },
       "required": ["discussionId", "authorId", "authorName", "text", "edited", "createdAt", "updatedAt"]
+    },
+    "DiscussionFileChunk": {
+      "title": "DiscussionFileChunk",
+      "description": "Serpihan kandungan fail lampiran bersaiz besar untuk utas atau balasan perbincangan.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "description": "Indeks urutan serpihan fail (0, 1, 2, ...)"
+        },
+        "data": {
+          "type": "string",
+          "description": "Subrentetan data fail berkod Base64/GZIP bagi serpihan ini (1-700000 aksara)"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID penulis perbincangan atau balasan induk (immutable)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu penciptaan serpihan (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["index", "data", "authorId", "createdAt"]
     }
   },
   "firestore": {
@@ -1137,9 +1170,17 @@
       "schema": { "$ref": "#/entities/DiscussionPost" },
       "description": "Utas perbincangan komuniti ala Reddit yang boleh dicipta oleh semua pengguna log masuk"
     },
+    "/discussions/{discussionId}/file_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/DiscussionFileChunk" },
+      "description": "Serpihan fail lampiran bersaiz besar pada utas perbincangan"
+    },
     "/discussions/{discussionId}/replies/{replyId}": {
       "schema": { "$ref": "#/entities/DiscussionReply" },
       "description": "Balasan berbilang lapisan (multi-layer reply) pada setiap utas perbincangan"
+    },
+    "/discussions/{discussionId}/replies/{replyId}/file_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/DiscussionFileChunk" },
+      "description": "Serpihan fail lampiran bersaiz besar pada balasan perbincangan"
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminMember" },

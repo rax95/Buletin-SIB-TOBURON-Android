@@ -103,10 +103,10 @@ import com.example.ui.i18n.tr
 import kotlinx.coroutines.launch
 import java.net.URI
 
-private const val DISCUSSION_POST_IMAGE_MAX_B64 = 85_000
-private const val DISCUSSION_POST_IMAGE_MAX_DIM = 640
-private const val DISCUSSION_REPLY_IMAGE_MAX_B64 = 65_000
-private const val DISCUSSION_REPLY_IMAGE_MAX_DIM = 560
+private const val DISCUSSION_POST_IMAGE_MAX_B64 = 800_000
+private const val DISCUSSION_POST_IMAGE_MAX_DIM = 1920
+private const val DISCUSSION_REPLY_IMAGE_MAX_B64 = 800_000
+private const val DISCUSSION_REPLY_IMAGE_MAX_DIM = 1920
 private const val MAX_VISIBLE_THREAD_DEPTH = 4
 private const val MAX_COLLAPSED_NESTED_BRANCH_CHILDREN = 2
 private val THREAD_INDENT_STEP = 20.dp
@@ -555,6 +555,7 @@ fun DiscussionRepliesTreeSection(
     onEditReply: (DiscussionReply) -> Unit,
     onDeleteReply: (DiscussionReply) -> Unit,
     onPreviewImage: (String) -> Unit,
+    onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -667,6 +668,7 @@ fun DiscussionRepliesTreeSection(
                                 is DiscussionThreadRow.ReplyRow -> {
                                     val replyCompositeKey = row.reply?.let { "${it.discussionId.ifBlank { discussionId }}__${it.id}" }
                                     DiscussionTreeReplyRow(
+                                        discussionId = discussionId,
                                         row = row,
                                         isFirstRoot = index == 0 && row.depth == 0,
                                         currentUserId = currentUserId,
@@ -686,6 +688,7 @@ fun DiscussionRepliesTreeSection(
                                         onEditReply = onEditReply,
                                         onDeleteReply = onDeleteReply,
                                         onPreviewImage = onPreviewImage,
+                                        onLoadFileBase64 = onLoadFileBase64,
                                         onShowMessage = onShowMessage
                                     )
                                 }
@@ -823,6 +826,7 @@ private fun CurvedThreadRailCanvas(
 
 @Composable
 private fun DiscussionTreeReplyRow(
+    discussionId: String,
     row: DiscussionThreadRow.ReplyRow,
     isFirstRoot: Boolean,
     currentUserId: String?,
@@ -836,6 +840,7 @@ private fun DiscussionTreeReplyRow(
     onEditReply: (DiscussionReply) -> Unit,
     onDeleteReply: (DiscussionReply) -> Unit,
     onPreviewImage: (String) -> Unit,
+    onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit
 ) {
     val lang = LocalAppLanguage.current
@@ -1019,7 +1024,7 @@ private fun DiscussionTreeReplyRow(
                                 IconButton(
                                     onClick = { menuExpanded = true },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(48.dp)
                                         .testTag("discussion_reply_menu_button_${reply.id}")
                                 ) {
                                     Icon(
@@ -1128,13 +1133,18 @@ private fun DiscussionTreeReplyRow(
                                 )
                             }
 
-                            if (!reply.fileBase64.isNullOrBlank() && !reply.fileName.isNullOrBlank()) {
+                            if ((!reply.fileBase64.isNullOrBlank() || reply.fileChunkCount > 0) && !reply.fileName.isNullOrBlank()) {
+                                val targetDiscussionId = reply.discussionId.ifBlank { discussionId }
                                 Spacer(Modifier.height(8.dp))
                                 DiscussionFileAttachmentCard(
                                     fileName = reply.fileName,
                                     fileMimeType = reply.fileMimeType,
                                     fileSizeBytes = reply.fileSizeBytes,
                                     fileBase64 = reply.fileBase64,
+                                    fileChunkCount = reply.fileChunkCount,
+                                    onResolveFileBase64 = onLoadFileBase64?.let { loader ->
+                                        { loader(targetDiscussionId, reply.id) }
+                                    },
                                     onShowMessage = onShowMessage,
                                     compact = true
                                 )
@@ -1502,8 +1512,7 @@ fun DiscussionReplyComposerBar(
                 isCompressing = true
                 val res = DiscussionFileUtils.readAndEncodeDocumentUri(
                     context = context,
-                    uri = uri,
-                    maxBase64Length = DISCUSSION_REPLY_FILE_MAX_B64
+                    uri = uri
                 )
                 isCompressing = false
                 res.onSuccess { encoded ->
@@ -1577,7 +1586,7 @@ fun DiscussionReplyComposerBar(
                         IconButton(
                             onClick = onClearReplyTarget,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(48.dp)
                                 .testTag("discussion_cancel_reply_target")
                         ) {
                             Icon(
@@ -1625,7 +1634,7 @@ fun DiscussionReplyComposerBar(
                         )
                         IconButton(
                             onClick = { onAttachedImageChange(null, null) },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
@@ -1673,7 +1682,7 @@ fun DiscussionReplyComposerBar(
                         }
                         IconButton(
                             onClick = { onAttachedFileChange(null) },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
@@ -1700,7 +1709,7 @@ fun DiscussionReplyComposerBar(
                         },
                         enabled = !isCompressing && !isPosting,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("discussion_reply_pick_photo")
                     ) {
                         if (isCompressing) {
@@ -1724,7 +1733,7 @@ fun DiscussionReplyComposerBar(
                         },
                         enabled = !isCompressing && !isPosting,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("discussion_reply_pick_file")
                     ) {
                         Icon(
@@ -1737,7 +1746,7 @@ fun DiscussionReplyComposerBar(
 
                     OutlinedTextField(
                         value = replyText,
-                        onValueChange = { if (it.length <= 2000) onReplyTextChange(it) },
+                        onValueChange = onReplyTextChange,
                         placeholder = {
                             Text(
                                 text = if (replyTarget != null) {
@@ -1822,7 +1831,8 @@ fun DiscussionEditorDialog(
         fileName: String?,
         fileMimeType: String?,
         fileSizeBytes: Long?,
-        fileBase64: String?
+        fileBase64: String?,
+        existingFileChunkCount: Int
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -1842,6 +1852,7 @@ fun DiscussionEditorDialog(
     var fileMimeType by remember(initialPost?.id) { mutableStateOf(initialPost?.fileMimeType) }
     var fileSizeBytes by remember(initialPost?.id) { mutableStateOf(initialPost?.fileSizeBytes) }
     var fileBase64 by remember(initialPost?.id) { mutableStateOf(initialPost?.fileBase64) }
+    var existingFileChunkCount by remember(initialPost?.id) { mutableStateOf(initialPost?.fileChunkCount ?: 0) }
     var fileStoredSizeKb by remember(initialPost?.id) {
         mutableStateOf(
             initialPost?.fileBase64?.let { b64 ->
@@ -1888,8 +1899,7 @@ fun DiscussionEditorDialog(
                 localError = null
                 val res = DiscussionFileUtils.readAndEncodeDocumentUri(
                     context = context,
-                    uri = uri,
-                    maxBase64Length = DISCUSSION_POST_FILE_MAX_B64
+                    uri = uri
                 )
                 isCompressing = false
                 res.onSuccess { encoded ->
@@ -1897,6 +1907,7 @@ fun DiscussionEditorDialog(
                     fileMimeType = encoded.fileMimeType
                     fileSizeBytes = encoded.originalSizeBytes
                     fileBase64 = encoded.encodedBase64
+                    existingFileChunkCount = 0
                     fileStoredSizeKb = encoded.storedSizeKb
                 }.onFailure { err ->
                     localError = err.localizedMessage ?: AppLanguageManager.tr(
@@ -1907,6 +1918,8 @@ fun DiscussionEditorDialog(
             }
         }
     }
+
+    val hasAttachedFile = (!fileBase64.isNullOrBlank() || existingFileChunkCount > 0) && !fileName.isNullOrBlank()
 
     AlertDialog(
         onDismissRequest = { if (!isBusy && !isCompressing) onDismiss() },
@@ -1930,10 +1943,8 @@ fun DiscussionEditorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = {
-                        if (it.length <= 160) {
-                            title = it
-                            localError = null
-                        }
+                        title = it
+                        localError = null
                     },
                     label = { Text(tr("Tajuk Perbincangan *", "Discussion Title *")) },
                     placeholder = {
@@ -1948,10 +1959,8 @@ fun DiscussionEditorDialog(
                 OutlinedTextField(
                     value = content,
                     onValueChange = {
-                        if (it.length <= 4000) {
-                            content = it
-                            localError = null
-                        }
+                        content = it
+                        localError = null
                     },
                     label = { Text(tr("Isi / Pautan (Link)", "Message / Links")) },
                     placeholder = {
@@ -2028,7 +2037,7 @@ fun DiscussionEditorDialog(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (fileBase64 == null) tr("Fail PDF/DOCX/TXT", "PDF/DOCX/TXT")
+                                text = if (!hasAttachedFile) tr("Fail PDF/DOCX/TXT", "PDF/DOCX/TXT")
                                 else tr("Tukar Fail", "Change File"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -2056,8 +2065,8 @@ fun DiscussionEditorDialog(
                                 ) {
                                     Text(
                                         text = tr(
-                                            "Gambar dimampatkan (~${compressedSizeKb ?: 50} KB)",
-                                            "Compressed image (~${compressedSizeKb ?: 50} KB)"
+                                            "Gambar (~${compressedSizeKb ?: 50} KB)",
+                                            "Image (~${compressedSizeKb ?: 50} KB)"
                                         ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
@@ -2078,9 +2087,10 @@ fun DiscussionEditorDialog(
                         }
                     }
 
-                    if (!fileBase64.isNullOrBlank() && !fileName.isNullOrBlank()) {
+                    if (hasAttachedFile) {
                         val badge = DiscussionFileUtils.fileTypeBadgeLabel(fileMimeType, fileName)
                         val origSize = DiscussionFileUtils.formatReadableFileSize(fileSizeBytes)
+                        val sizeSuffix = fileStoredSizeKb?.let { " (~${it} KB)" }.orEmpty()
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2108,7 +2118,7 @@ fun DiscussionEditorDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "$badge • $origSize (~${fileStoredSizeKb ?: 1} KB)",
+                                        text = "$badge • $origSize$sizeSuffix",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -2119,9 +2129,10 @@ fun DiscussionEditorDialog(
                                         fileMimeType = null
                                         fileSizeBytes = null
                                         fileBase64 = null
+                                        existingFileChunkCount = 0
                                         fileStoredSizeKb = null
                                     },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
@@ -2156,7 +2167,7 @@ fun DiscussionEditorDialog(
                                 "Title must be at least 3 characters."
                             )
                         }
-                        cleanContent.isEmpty() && imageBase64.isNullOrBlank() && fileBase64.isNullOrBlank() -> {
+                        cleanContent.isEmpty() && imageBase64.isNullOrBlank() && !hasAttachedFile -> {
                             localError = AppLanguageManager.tr(
                                 "Sila tulis mesej/pautan, pilih gambar, atau lampirkan fail.",
                                 "Please write a message/link, attach an image, or attach a file."
@@ -2169,7 +2180,8 @@ fun DiscussionEditorDialog(
                             fileName,
                             fileMimeType,
                             fileSizeBytes,
-                            fileBase64
+                            fileBase64,
+                            existingFileChunkCount
                         )
                     }
                 },
@@ -2205,7 +2217,8 @@ fun DiscussionReplyEditDialog(
         fileName: String?,
         fileMimeType: String?,
         fileSizeBytes: Long?,
-        fileBase64: String?
+        fileBase64: String?,
+        existingFileChunkCount: Int
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -2224,6 +2237,7 @@ fun DiscussionReplyEditDialog(
     var fileMimeType by remember(reply.id) { mutableStateOf(reply.fileMimeType) }
     var fileSizeBytes by remember(reply.id) { mutableStateOf(reply.fileSizeBytes) }
     var fileBase64 by remember(reply.id) { mutableStateOf(reply.fileBase64) }
+    var existingFileChunkCount by remember(reply.id) { mutableStateOf(reply.fileChunkCount) }
     var fileStoredSizeKb by remember(reply.id) {
         mutableStateOf(
             reply.fileBase64?.let { b64 ->
@@ -2270,8 +2284,7 @@ fun DiscussionReplyEditDialog(
                 localError = null
                 val res = DiscussionFileUtils.readAndEncodeDocumentUri(
                     context = context,
-                    uri = uri,
-                    maxBase64Length = DISCUSSION_REPLY_FILE_MAX_B64
+                    uri = uri
                 )
                 isCompressing = false
                 res.onSuccess { encoded ->
@@ -2279,6 +2292,7 @@ fun DiscussionReplyEditDialog(
                     fileMimeType = encoded.fileMimeType
                     fileSizeBytes = encoded.originalSizeBytes
                     fileBase64 = encoded.encodedBase64
+                    existingFileChunkCount = 0
                     fileStoredSizeKb = encoded.storedSizeKb
                 }.onFailure { err ->
                     localError = err.localizedMessage ?: AppLanguageManager.tr(
@@ -2289,6 +2303,8 @@ fun DiscussionReplyEditDialog(
             }
         }
     }
+
+    val hasAttachedFile = (!fileBase64.isNullOrBlank() || existingFileChunkCount > 0) && !fileName.isNullOrBlank()
 
     AlertDialog(
         onDismissRequest = { if (!isBusy && !isCompressing) onDismiss() },
@@ -2308,10 +2324,8 @@ fun DiscussionReplyEditDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
-                        if (it.length <= 2000) {
-                            text = it
-                            localError = null
-                        }
+                        text = it
+                        localError = null
                     },
                     label = { Text(tr("Teks Balasan / Pautan", "Reply Text / Links")) },
                     minLines = 3,
@@ -2372,7 +2386,7 @@ fun DiscussionReplyEditDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (fileBase64 == null) tr("PDF/DOCX/TXT", "PDF/DOCX/TXT")
+                            text = if (!hasAttachedFile) tr("PDF/DOCX/TXT", "PDF/DOCX/TXT")
                             else tr("Tukar Fail", "Change File"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2400,8 +2414,8 @@ fun DiscussionReplyEditDialog(
                             ) {
                                 Text(
                                     text = tr(
-                                        "Dimampatkan (~${compressedSizeKb ?: 40} KB)",
-                                        "Compressed (~${compressedSizeKb ?: 40} KB)"
+                                        "Gambar (~${compressedSizeKb ?: 40} KB)",
+                                        "Image (~${compressedSizeKb ?: 40} KB)"
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
@@ -2422,9 +2436,10 @@ fun DiscussionReplyEditDialog(
                     }
                 }
 
-                if (!fileBase64.isNullOrBlank() && !fileName.isNullOrBlank()) {
+                if (hasAttachedFile) {
                     val badge = DiscussionFileUtils.fileTypeBadgeLabel(fileMimeType, fileName)
                     val origSize = DiscussionFileUtils.formatReadableFileSize(fileSizeBytes)
+                    val sizeSuffix = fileStoredSizeKb?.let { " (~${it} KB)" }.orEmpty()
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2452,7 +2467,7 @@ fun DiscussionReplyEditDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$badge • $origSize (~${fileStoredSizeKb ?: 1} KB)",
+                                    text = "$badge • $origSize$sizeSuffix",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -2463,9 +2478,10 @@ fun DiscussionReplyEditDialog(
                                     fileMimeType = null
                                     fileSizeBytes = null
                                     fileBase64 = null
+                                    existingFileChunkCount = 0
                                     fileStoredSizeKb = null
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
@@ -2491,7 +2507,7 @@ fun DiscussionReplyEditDialog(
             Button(
                 onClick = {
                     val clean = text.trim()
-                    if (clean.isEmpty() && imageBase64.isNullOrBlank() && fileBase64.isNullOrBlank()) {
+                    if (clean.isEmpty() && imageBase64.isNullOrBlank() && !hasAttachedFile) {
                         localError = AppLanguageManager.tr(
                             "Balasan tidak boleh kosong tanpa gambar atau fail.",
                             "Reply cannot be empty without an image or file."
@@ -2503,7 +2519,8 @@ fun DiscussionReplyEditDialog(
                             fileName,
                             fileMimeType,
                             fileSizeBytes,
-                            fileBase64
+                            fileBase64,
+                            existingFileChunkCount
                         )
                     }
                 },

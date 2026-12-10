@@ -194,7 +194,7 @@ object PedomanKuchingClock {
 }
 
 object PedomanHarianCache {
-    private const val PREFS_NAME = "pedoman_harian_cache_v2"
+    private const val PREFS_NAME = "pedoman_harian_cache_v4"
     private const val KEY_DEVOTIONALS_MAP = "devotionals_by_date_json"
     private const val KEY_LAST_AUTO_CYCLE = "last_auto_refresh_cycle"
     private const val KEY_LAST_AUTO_REFRESH_MILLIS = "last_auto_refresh_millis"
@@ -840,10 +840,11 @@ object PedomanHarianRepository {
             ?: extractTagAttribute(html, """<time[^>]*datetime\s*=\s*["']([^"']+)["']""")
         val pubDateKey = extractIsoDateKey(publishedMeta.orEmpty())
 
-        val author = extractMetaContent(html, "name", "author")
+        val rawAuthor = extractMetaContent(html, "name", "author")
             ?: extractTagText(html, """<a[^>]*rel\s*=\s*["']author["'][^>]*>(.*?)</a>""")
             ?: extractTagText(html, """<span[^>]*class\s*=\s*["'][^"']*author[^"']*["'][^>]*>(.*?)</span>""")
             ?: ""
+        val author = decodeHtmlEntities(stripHtmlTags(rawAuthor)).trim().takeUnless { isAuthorNoise(it) }.orEmpty()
 
         val ogImage = extractMetaContent(html, "property", "og:image")
             ?.takeIf { it.startsWith("http") }
@@ -880,10 +881,12 @@ object PedomanHarianRepository {
 
     private fun stripChromeBlocks(html: String): String {
         var result = html
+            .replace(Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<script\b[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<style\b[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<noscript\b[^>]*>.*?</noscript>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<svg\b[^>]*>.*?</svg>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
+            .replace(Regex("""<audio\b[^>]*>.*?</audio>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<nav\b[^>]*>.*?</nav>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<footer\b[^>]*>.*?</footer>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<form\b[^>]*>.*?</form>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
@@ -973,9 +976,11 @@ object PedomanHarianRepository {
         val cleaned = htmlFragment
             .replace("\r\n", "\n")
             .replace("\r", "\n")
+            .replace(Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<script\b[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<style\b[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<noscript\b[^>]*>.*?</noscript>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
+            .replace(Regex("""<audio\b[^>]*>.*?</audio>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             .replace(Regex("""<div[^>]*class=["'][^"']*(?:sharedaddy|jp-relatedposts|addtoany|social|share-buttons|post-share)[^"']*["'][^>]*>.*?</div>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
             // Flatten whitespace *inside* HTML source formatting without merging block boundaries:
             .replace(Regex("""[ \t]*\n+[ \t]*"""), " ")
@@ -988,6 +993,11 @@ object PedomanHarianRepository {
             .split('\n')
             .map { rawLine ->
                 decodeHtmlEntities(stripHtmlTags(rawLine))
+                    .replace(Regex("""^[<\-!\s>]*--?>\s*"""), "")
+                    .replace(
+                        Regex("""^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?:\s*[|•·\-–]?\s*(?:[SMTWTFAISRKJ](?:\s+[SMTWTFAISRKJ]){5,6}|[SMTWTFAISRKJ]{6,7}))\s*"""),
+                        ""
+                    )
                     .replace(Regex("""[ \t\u00A0]+"""), " ")
                     .trim()
             }
@@ -1004,7 +1014,10 @@ object PedomanHarianRepository {
         val blockQuotes = mutableListOf<String>()
         val quoteRegex = Regex("""<blockquote\b[^>]*>(.*?)</blockquote>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         quoteRegex.findAll(entry.htmlContent).forEach { m ->
-            val q = htmlToCleanLines(m.groupValues[1]).joinToString("\n").trim()
+            val q = htmlToCleanLines(m.groupValues[1])
+                .filterNot { isUnwantedArtifactLine(it) }
+                .joinToString("\n")
+                .trim()
             if (q.isNotBlank()) blockQuotes.add(q)
         }
 
@@ -1031,7 +1044,14 @@ object PedomanHarianRepository {
             "emel",
             "email",
             "baca lagi",
-            "read more"
+            "read more",
+            "lihat penulis lain",
+            "lihat semua penulis",
+            "see other authors",
+            "muat turun mp3",
+            "download mp3",
+            "-->",
+            "<!--"
         )
 
         val allLines = mutableListOf<String>()
@@ -1040,17 +1060,18 @@ object PedomanHarianRepository {
             if (footerStopWords.any { lower.startsWith(it) }) break
             if (lower in noiseExactLines ||
                 lower.startsWith("© our daily bread") ||
-                lower.startsWith("© pedoman harian")
+                lower.startsWith("© pedoman harian") ||
+                isUnwantedArtifactLine(line)
             ) {
                 continue
             }
             allLines.add(line)
         }
 
-        var bibleReading = ""
+        val bibleReading = ""
         var bibleVerseQuote = ""
-        var bibleInAYear = ""
-        var resolvedAuthor = entry.author
+        val bibleInAYear = ""
+        var resolvedAuthor = entry.author.trim().takeUnless { isAuthorNoise(it) }.orEmpty()
         var ilhamHeading = "ILHAM"
         val bodyParagraphs = mutableListOf<String>()
         val prayerCandidates = mutableListOf<String>()
@@ -1078,7 +1099,7 @@ object PedomanHarianRepository {
                     "ILHAM"
                 }
                 val afterColon = if (":" in line) line.substringAfter(":").trim() else ""
-                if (afterColon.isNotBlank()) {
+                if (afterColon.isNotBlank() && !isUnwantedArtifactLine(afterColon)) {
                     ilhamRawParagraphs.add(afterColon)
                 }
                 continue
@@ -1090,22 +1111,8 @@ object PedomanHarianRepository {
             }
 
             when {
-                bibleReading.isEmpty() && (
-                    lower.startsWith("bacaan alkitab:") ||
-                        lower.startsWith("bacaan:") ||
-                        lower.startsWith("pembacaan:") ||
-                        lower.startsWith("nas:")
-                    ) -> {
-                    bibleReading = line.substringAfter(":").trim().ifBlank { line }
-                }
-                bibleInAYear.isEmpty() && (
-                    lower.startsWith("alkitab dalam setahun:") ||
-                        lower.startsWith("alkitab setahun:") ||
-                        lower.startsWith("bacaan setahun:") ||
-                        lower.startsWith("bacaan 1 tahun:") ||
-                        lower.startsWith("bible in a year:")
-                    ) -> {
-                    bibleInAYear = line
+                isReadingMetadataLine(lower) -> {
+                    // Intentionally omitted from devotional card (shortcode / Baca / Bacaan Alkitab Setahun / MP3 chrome)
                 }
                 bibleVerseQuote.isEmpty() && (
                     lower.startsWith("ayat kunci:") ||
@@ -1123,7 +1130,10 @@ object PedomanHarianRepository {
                     prayerCandidates.add(line)
                 }
                 resolvedAuthor.isBlank() && lower.startsWith("oleh ") && line.length <= 60 -> {
-                    resolvedAuthor = line.removePrefix("Oleh ").removePrefix("oleh ").trim()
+                    val candidate = line.removePrefix("Oleh ").removePrefix("oleh ").trim()
+                    if (!isAuthorNoise(candidate)) {
+                        resolvedAuthor = candidate
+                    }
                 }
                 else -> {
                     bodyParagraphs.add(line)
@@ -1131,26 +1141,48 @@ object PedomanHarianRepository {
             }
         }
 
-        // Check if the last line of ILHAM (or end of body when ILHAM is absent) is the author signature (e.g. "Monica Brands")
+        // Remove any trailing author signature from ILHAM or from bodyParagraphs
         if (ilhamRawParagraphs.size >= 2) {
             val maybeAuthor = ilhamRawParagraphs.last()
             if (looksLikeAuthorSignature(maybeAuthor)) {
                 resolvedAuthor = maybeAuthor.removePrefix("Oleh ").removePrefix("oleh ").trim()
                 ilhamRawParagraphs.removeAt(ilhamRawParagraphs.lastIndex)
             }
-        } else if (bodyParagraphs.size >= 2 && looksLikeAuthorSignature(bodyParagraphs.last())) {
+        }
+        if (bodyParagraphs.size >= 2 &&
+            looksLikeAuthorSignature(bodyParagraphs.last()) &&
+            !looksLikeClosingPrayer(bodyParagraphs.last())
+        ) {
             val maybeAuthor = bodyParagraphs.last()
-            resolvedAuthor = maybeAuthor.removePrefix("Oleh ").removePrefix("oleh ").trim()
+            if (resolvedAuthor.isBlank()) {
+                resolvedAuthor = maybeAuthor.removePrefix("Oleh ").removePrefix("oleh ").trim()
+            }
             bodyParagraphs.removeAt(bodyParagraphs.lastIndex)
         }
 
-        // Detect closing prayer quote right at the end of bodyParagraphs (e.g. ”Bapa, semoga ... mengenal-Mu.”)
-        // when it did not have an explicit "Doa:" label prefix.
+        // Detect closing prayer right at the end of bodyParagraphs (even when it does not start with "Doa:")
         if (prayerCandidates.isEmpty() && bodyParagraphs.size >= 2) {
             val lastBody = bodyParagraphs.last()
-            if (looksLikeClosingPrayer(lastBody)) {
+            if ((lastBody.equals("Amin.", ignoreCase = true) || lastBody.equals("Amen.", ignoreCase = true) ||
+                    lastBody.equals("Amin", ignoreCase = true) || lastBody.equals("Amen", ignoreCase = true)) &&
+                bodyParagraphs.size >= 3 &&
+                looksLikeClosingPrayer(bodyParagraphs[bodyParagraphs.lastIndex - 1])
+            ) {
+                val combinedPrayer = "${bodyParagraphs[bodyParagraphs.lastIndex - 1]} $lastBody"
+                prayerCandidates.add(combinedPrayer)
+                bodyParagraphs.removeAt(bodyParagraphs.lastIndex)
+                bodyParagraphs.removeAt(bodyParagraphs.lastIndex)
+            } else if (looksLikeClosingPrayer(lastBody)) {
                 prayerCandidates.add(lastBody)
                 bodyParagraphs.removeAt(bodyParagraphs.lastIndex)
+            }
+        }
+
+        // Fallback: check blockquotes for an explicit closing prayer
+        if (prayerCandidates.isEmpty()) {
+            val quotePrayer = blockQuotes.lastOrNull { looksLikeClosingPrayer(it) }
+            if (quotePrayer != null) {
+                prayerCandidates.add(quotePrayer)
             }
         }
 
@@ -1214,33 +1246,134 @@ object PedomanHarianRepository {
         )
     }
 
+    private fun isReadingMetadataLine(lower: String): Boolean {
+        return lower.startsWith("baca:") ||
+            lower.startsWith("baca :") ||
+            lower.startsWith("bacaan alkitab") ||
+            lower.startsWith("bacaan:") ||
+            lower.startsWith("bacaan :") ||
+            lower.startsWith("pembacaan:") ||
+            lower.startsWith("nas:") ||
+            lower.startsWith("alkitab dalam setahun") ||
+            lower.startsWith("alkitab setahun") ||
+            lower.startsWith("bacaan setahun") ||
+            lower.startsWith("bacaan 1 tahun") ||
+            lower.startsWith("bible in a year") ||
+            lower.contains("| bacaan alkitab setahun") ||
+            lower.contains("bacaan alkitab setahun:")
+    }
+
+    private fun isUnwantedArtifactLine(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return true
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (trimmed.startsWith("-->") || trimmed.startsWith("<!--") || trimmed == "->") return true
+        if (lower.contains("muat turun mp3") ||
+            lower.contains("download mp3") ||
+            lower.contains("muat turun audio") ||
+            lower.contains("download audio")
+        ) {
+            return true
+        }
+        if (lower.contains("lihat penulis lain") ||
+            lower.contains("lihat penulis-penulis lain") ||
+            lower.contains("lihat semua penulis") ||
+            lower.contains("see other authors") ||
+            lower.contains("more from this author")
+        ) {
+            return true
+        }
+        if (isReadingMetadataLine(lower)) return true
+        // Strip date + weekday strip bars from pedomanharian.org (e.g. "10/12/2026 S M T W T F S", "10/12/2026", "S M T W T F S", "AISRKJS")
+        if (Regex("""^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?:\s*[|•·\-–]?\s*(?:[SMTWTFAISRKJ](?:\s+[SMTWTFAISRKJ]){5,6}|[SMTWTFAISRKJ]{6,7}))?$""").matches(trimmed)) {
+            return true
+        }
+        if (Regex("""^[SMTWTFAISRKJ](?:\s+[SMTWTFAISRKJ]){5,6}$""").matches(trimmed)) {
+            return true
+        }
+        // Strip short uppercase alphanumeric template codes (e.g., "AISRKJS", "SMTWTFS") without touching "ILHAM" / "INSIGHT"
+        if (!trimmed.equals("ILHAM", ignoreCase = true) &&
+            !trimmed.equals("INSIGHT", ignoreCase = true) &&
+            Regex("""^[A-Z0-9_-]{3,16}$""").matches(trimmed)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun isAuthorNoise(author: String): Boolean {
+        val trimmed = author.trim()
+        if (trimmed.isEmpty()) return true
+        val lower = trimmed.lowercase(Locale.ROOT)
+        return lower.contains("lihat penulis") ||
+            lower.contains("other author") ||
+            lower.contains("muat turun") ||
+            lower.contains("mp3") ||
+            lower.contains("-->") ||
+            lower.contains("<!--") ||
+            Regex("""^[A-Z0-9_-]{3,16}$""").matches(trimmed)
+    }
+
     private fun looksLikeClosingPrayer(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || trimmed.length > 500) return false
+        if (trimmed.isEmpty() || trimmed.length > 550) return false
+        // Exclude Bible verse quotes ending with a reference bracket like "[ Imamat 19:34 ]"
+        if (Regex("""\[\s*[^\]]*\d+:\d+[^\]]*\]\s*$""").containsMatchIn(trimmed)) return false
+
         val unquoted = trimmed
             .trimStart('"', '“', '”', '‘', '’', '\'')
             .trim()
         val lower = unquoted.lowercase(Locale.ROOT)
-        val prayerStarters = listOf(
-            "bapa,", "bapa ", "ya bapa",
-            "tuhan,", "tuhan yesus", "ya tuhan",
-            "allah,", "ya allah", "yesus,",
-            "terima kasih tuhan", "terima kasih bapa",
+
+        val directVocativeStarters = listOf(
+            "bapa,", "ya bapa",
+            "tuhan,", "tuhan yesus,", "tuhan yesus yang", "ya tuhan",
+            "allah,", "ya allah", "yesus,", "ya yesus", "roh kudus,",
+            "terima kasih tuhan", "terima kasih bapa", "terima kasih, bapa", "terima kasih, tuhan",
+            "terima kasih ya", "syukur kepada-mu", "segala syukur",
             "dear god", "father,", "lord,", "heavenly father"
         )
-        return prayerStarters.any { lower.startsWith(it) } ||
-            ((trimmed.startsWith("”") || trimmed.startsWith("“") || trimmed.startsWith("\"")) &&
-                (lower.contains("bapa") || lower.contains("tuhan") || lower.contains("yesus") || lower.contains("lord") || lower.contains("father")))
+        if (directVocativeStarters.any { lower.startsWith(it) }) return true
+
+        val addressesGodSecondPerson = lower.contains("-mu") ||
+            lower.contains("engkau") ||
+            lower.contains("tuhan") ||
+            lower.contains("bapa") ||
+            lower.contains("yesus") ||
+            lower.contains("allah") ||
+            lower.contains("lord") ||
+            lower.contains("father") ||
+            lower.contains("god")
+
+        val imperativePrayerStarters = listOf(
+            "bapa ", "tuhan ", "allah ",
+            "tolonglah ", "bantulah ", "ajarlah ", "pimpinlah ", "bimbinglah ",
+            "kuatkanlah ", "jadikanlah ", "bukalah ", "berkatilah ", "ampunilah ",
+            "pakailah ", "kurniakanlah ", "ingatkanlah ", "tunjukkanlah ",
+            "mampukanlah ", "gerakkanlah ", "sentuhlah ", "lindungilah ",
+            "terima kasih ", "semoga ", "kiranya ",
+            "help me ", "help us ", "teach me ", "teach us ", "thank you "
+        )
+        if (imperativePrayerStarters.any { lower.startsWith(it) } && addressesGodSecondPerson) {
+            return true
+        }
+
+        val isQuoted = trimmed.startsWith("”") || trimmed.startsWith("“") || trimmed.startsWith("\"")
+        val endsWithAmen = lower.endsWith("amin.") || lower.endsWith("amin") ||
+            lower.endsWith("amen.") || lower.endsWith("amen")
+
+        return (isQuoted || endsWithAmen) && addressesGodSecondPerson
     }
 
     private fun looksLikeAuthorSignature(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.length !in 3..55) return false
+        if (isAuthorNoise(trimmed) || isUnwantedArtifactLine(trimmed)) return false
         if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?") || trimmed.endsWith(",")) {
             return false
         }
         val words = trimmed.split(Regex("""\s+""")).filter { it.isNotBlank() }
-        if (words.size !in 1..6) return false
+        if (words.size !in 1..5) return false
         val lower = trimmed.lowercase(Locale.ROOT)
         if (lower.startsWith("http") || lower.contains(":")) return false
         return true

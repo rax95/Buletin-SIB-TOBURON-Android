@@ -37,8 +37,10 @@ object ImageUtils {
     const val MAX_GALLERY_PHOTOS_PER_UPLOAD = 8
     const val MAX_GALLERY_TOTAL_BASE64_LENGTH = 760_000
     private const val INITIAL_MAX_DIMENSION_PX = 960
+    private const val MAX_EXTENDED_DIMENSION_PX = 2048
     private const val MIN_DIMENSION_PX = 320
     private const val MAX_BASE64_LENGTH = 240_000
+    private const val MAX_EXTENDED_BASE64_LENGTH = 850_000
 
     fun createCameraTempImageFile(context: Context): File {
         val dir = File(context.cacheDir, "camera_photos").apply {
@@ -82,8 +84,8 @@ object ImageUtils {
     ): Result<EncodedPhoto> =
         withContext(Dispatchers.IO) {
             try {
-                val safeMaxBase64 = maxBase64Length.coerceIn(45_000, MAX_BASE64_LENGTH)
-                val safeInitialDim = initialMaxDimensionPx.coerceIn(MIN_DIMENSION_PX, INITIAL_MAX_DIMENSION_PX)
+                val safeMaxBase64 = maxBase64Length.coerceIn(45_000, MAX_EXTENDED_BASE64_LENGTH)
+                val safeInitialDim = initialMaxDimensionPx.coerceIn(MIN_DIMENSION_PX, MAX_EXTENDED_DIMENSION_PX)
                 val decoded = decodeBitmapSafely(context, uri, safeInitialDim)
                     ?: return@withContext Result.failure(
                         IllegalArgumentException(

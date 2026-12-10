@@ -524,6 +524,7 @@ private fun BuletinMainShell(
     val geminiStreamState by geminiViewModel.chatStreamState.collectAsStateWithLifecycle()
     val articleAiState by geminiViewModel.articleAiState.collectAsStateWithLifecycle()
     val discussionAiState by geminiViewModel.discussionAiState.collectAsStateWithLifecycle()
+    val pedomanAiState by geminiViewModel.pedomanAiState.collectAsStateWithLifecycle()
 
     val newsState by viewModel.newsState.collectAsStateWithLifecycle()
     val schedulesState by viewModel.schedulesState.collectAsStateWithLifecycle()
@@ -1419,9 +1420,12 @@ private fun BuletinMainShell(
                                     showNewsEditor = true
                                 },
                                 articleAiState = articleAiState,
+                                pedomanAiState = pedomanAiState,
                                 onOpenGeminiAssistant = { showGeminiAssistant = true },
                                 onRunArticleAi = geminiViewModel::runArticleAiHelper,
                                 onClearArticleAi = geminiViewModel::clearArticleAiState,
+                                onSummarizePedoman = geminiViewModel::summarizePedoman,
+                                onClearPedomanAi = geminiViewModel::clearPedomanAiState,
                                 onOpenPedomanTab = { currentTab = BulletinTab.PEDOMAN },
                                 onShowMessage = viewModel::showSnackbar
                             )
@@ -1429,6 +1433,9 @@ private fun BuletinMainShell(
 
                         BulletinTab.PEDOMAN -> {
                             PedomanHarianScreen(
+                                pedomanAiState = pedomanAiState,
+                                onSummarizePedoman = geminiViewModel::summarizePedoman,
+                                onClearPedomanAi = geminiViewModel::clearPedomanAiState,
                                 onShowMessage = viewModel::showSnackbar
                             )
                         }
@@ -1630,6 +1637,7 @@ private fun BuletinMainShell(
                                 onPostReply = viewModel::postDiscussionReply,
                                 onUpdateReply = viewModel::updateDiscussionReply,
                                 onDeleteReply = viewModel::deleteDiscussionReply,
+                                onLoadFileBase64 = viewModel::loadDiscussionFileBase64,
                                 onShowMessage = viewModel::showSnackbar,
                                 discussionAiState = discussionAiState,
                                 onSummarizeDiscussion = geminiViewModel::summarizeDiscussion,

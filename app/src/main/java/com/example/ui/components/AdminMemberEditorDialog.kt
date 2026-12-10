@@ -55,8 +55,6 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -67,11 +65,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -1152,39 +1148,20 @@ fun AdminMemberEditorDialog(
         val currentYear = remember {
             Calendar.getInstance().get(Calendar.YEAR)
         }
-        val datePickerState = rememberDatePickerState(
+        ExpressiveCalendarDatePickerDialog(
+            title = tr("Pilih Tarikh Lahir", "Select Birth Date"),
             initialSelectedDateMillis = isoDateToEpochMillis(birthDateIso),
             yearRange = 1900..currentYear,
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    return utcTimeMillis <= todayMillis
-                }
-            }
-        )
-
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            birthDateIso = epochMillisToIsoDate(millis)
-                            validationError = null
-                        }
-                        showDatePicker = false
-                    }
-                ) {
-                    Text(tr("Pilih", "Select"))
-                }
+            maxUtcMillis = todayMillis,
+            isSelectableDate = { utcTimeMillis -> utcTimeMillis <= todayMillis },
+            confirmLabel = tr("Pilih", "Select"),
+            onConfirm = { millis ->
+                birthDateIso = epochMillisToIsoDate(millis)
+                validationError = null
+                showDatePicker = false
             },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text(tr("Batal", "Cancel"))
-                }
-            }
-        ) {
-            DatePicker(state = datePickerState)
-        }
+            onDismiss = { showDatePicker = false }
+        )
     }
 
     if (showPhotoSourceDialog) {

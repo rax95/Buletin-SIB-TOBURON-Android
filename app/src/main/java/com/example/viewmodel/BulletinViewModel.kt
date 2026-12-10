@@ -2227,6 +2227,11 @@ class BulletinViewModel(
         }
     }
 
+    suspend fun loadDiscussionFileBase64(
+        discussionId: String,
+        replyId: String? = null
+    ): Result<String> = repository.loadDiscussionFileBase64(discussionId, replyId)
+
     fun saveDiscussionPost(
         existingId: String?,
         title: String,
@@ -2236,6 +2241,7 @@ class BulletinViewModel(
         fileMimeType: String? = null,
         fileSizeBytes: Long? = null,
         fileBase64: String? = null,
+        existingFileChunkCount: Int = 0,
         onComplete: (String?) -> Unit = {}
     ) {
         if (isGuest) {
@@ -2287,7 +2293,8 @@ class BulletinViewModel(
                         fileName = fileName,
                         fileMimeType = fileMimeType,
                         fileSizeBytes = fileSizeBytes,
-                        fileBase64 = fileBase64
+                        fileBase64 = fileBase64,
+                        existingFileChunkCount = existingFileChunkCount
                     )
                     result.onSuccess {
                         _snackbarMessage.tryEmit(
@@ -2397,6 +2404,7 @@ class BulletinViewModel(
         fileMimeType: String? = null,
         fileSizeBytes: Long? = null,
         fileBase64: String? = null,
+        existingFileChunkCount: Int = 0,
         onComplete: () -> Unit = {}
     ) {
         if (isGuest) return
@@ -2411,7 +2419,8 @@ class BulletinViewModel(
                     fileName = fileName,
                     fileMimeType = fileMimeType,
                     fileSizeBytes = fileSizeBytes,
-                    fileBase64 = fileBase64
+                    fileBase64 = fileBase64,
+                    existingFileChunkCount = existingFileChunkCount
                 )
                 result.onSuccess {
                     _snackbarMessage.tryEmit(

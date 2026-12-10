@@ -317,7 +317,7 @@ fun DiscussionAiSummarySection(
                         }
                     } else if (aiState.text.isNotBlank()) {
                         SelectionContainer(modifier = Modifier.padding(end = 8.dp)) {
-                            Text(
+                            LinkifiedText(
                                 text = aiState.text,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface

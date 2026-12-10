@@ -71,4 +71,12 @@
     <string name="notif_permission_granted">Notification Permission Active</string>
     <string name="notif_news_toggle">Latest Church News</string>
     <string name="notif_schedules_toggle">Church Event Schedules</string>
+
+    <!-- Gemini AI Assistant -->
+    <string name="ai_assistant_title">SIB Smart Assistant</string>
+    <string name="ai_assistant_subtitle">Powered by Gemini</string>
+    <string name="ai_ask_button">Ask AI</string>
+    <string name="ai_input_placeholder">Ask about church news, schedules, or anything…</string>
+    <string name="ai_summary_button">AI Summary</string>
+    <string name="ai_translate_button">AI Translate</string>
 </resources>

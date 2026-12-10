@@ -31,10 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.FormatSize
@@ -44,8 +47,6 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -56,11 +57,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +80,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,16 +94,22 @@ import com.example.data.PedomanFetchResult
 import com.example.data.PedomanHarianCache
 import com.example.data.PedomanHarianRepository
 import com.example.data.PedomanKuchingClock
+import com.example.ui.components.ExpressiveCalendarDatePickerDialog
 import com.example.ui.components.ExpressivePageHeader
+import com.example.ui.components.LinkifiedText
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.expressivePressScale
+import com.example.viewmodel.PedomanAiUiState
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PedomanHarianScreen(
+    pedomanAiState: PedomanAiUiState = PedomanAiUiState(),
+    onSummarizePedoman: (PedomanDevotional) -> Unit = {},
+    onClearPedomanAi: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -241,10 +247,6 @@ fun PedomanHarianScreen(
                     ),
                     eyebrowIcon = Icons.Filled.AutoStories,
                     title = tr("Pedoman Harian", "Pedoman Harian"),
-                    subtitle = tr(
-                        "Renungan harian percuma daripada pedomanharian.org, dimuat semula automatik jam 6:00 pagi (GMT+8 Kuching).",
-                        "Free daily devotional from pedomanharian.org, refreshed daily at 6:00 AM (GMT+8 Kuching)."
-                    ),
                     trailing = {
                         IconButton(
                             onClick = { forceRefreshNonce++ },
@@ -516,11 +518,27 @@ fun PedomanHarianScreen(
                                     .size(48.dp)
                                     .testTag("pedoman_font_bold_toggle")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FormatBold,
-                                    contentDescription = tr("Teks tebal", "Bold text"),
-                                    tint = if (isBoldText) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isBoldText) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.FormatBold,
+                                            contentDescription = tr("Teks tebal", "Bold text"),
+                                            tint = if (isBoldText) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
                             }
                             if (devotional != null) {
                                 IconButton(
@@ -594,6 +612,23 @@ fun PedomanHarianScreen(
 
                 devotional != null -> {
                     val active = devotional!!
+                    item(key = "pedoman_ai_summary_${active.dateKey}") {
+                        PedomanAiSummarySection(
+                            devotional = active,
+                            aiState = pedomanAiState,
+                            onSummarize = { onSummarizePedoman(active) },
+                            onClear = onClearPedomanAi,
+                            onCopyResult = { text ->
+                                clipboard.setText(AnnotatedString(text))
+                                onShowMessage(
+                                    AppLanguageManager.tr(
+                                        "Ringkasan AI disalin ke papan klip.",
+                                        "AI summary copied to clipboard."
+                                    )
+                                )
+                            }
+                        )
+                    }
                     item(key = "pedoman_article_${active.dateKey}") {
                         PedomanDevotionalContentCard(
                             devotional = active,
@@ -709,74 +744,35 @@ fun PedomanHarianScreen(
             PedomanKuchingClock.todayMaxUtcPickerMillis()
         }
         val currentYear = remember { PedomanKuchingClock.currentYearKuching() }
-        val datePickerState = rememberDatePickerState(
+
+        ExpressiveCalendarDatePickerDialog(
+            title = tr("Pilih Tarikh Renungan", "Select Devotional Date"),
             initialSelectedDateMillis = initialMillis,
             yearRange = 2015..currentYear,
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
-                    utcTimeMillis <= maxSelectableUtcMillis
-
-                override fun isSelectableYear(year: Int): Boolean =
-                    year in 2015..currentYear
-            }
-        )
-
-        DatePickerDialog(
-            onDismissRequest = { showCalendarDialog = false },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val picked = datePickerState.selectedDateMillis
-                        if (picked != null) {
-                            val pickedKey = PedomanKuchingClock.utcPickerMillisToDateKey(picked)
-                            selectedDateKey = if (pickedKey > todayKey) todayKey else pickedKey
-                        }
-                        showCalendarDialog = false
-                    },
-                    modifier = Modifier.testTag("pedoman_calendar_confirm_button")
-                ) {
-                    Text(tr("Baca Tarikh Ini", "Read This Date"))
-                }
+            maxUtcMillis = maxSelectableUtcMillis,
+            isSelectableDate = { utcTimeMillis -> utcTimeMillis <= maxSelectableUtcMillis },
+            confirmLabel = tr("Baca Tarikh Ini", "Read This Date"),
+            onConfirm = { picked ->
+                val pickedKey = PedomanKuchingClock.utcPickerMillisToDateKey(picked)
+                selectedDateKey = if (pickedKey > todayKey) todayKey else pickedKey
+                showCalendarDialog = false
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!isViewingToday) {
-                        TextButton(
-                            onClick = {
-                                selectedDateKey = todayKey
-                                showCalendarDialog = false
-                            }
-                        ) {
-                            Text(tr("Hari Ini", "Today"))
-                        }
-                    }
-                    TextButton(onClick = { showCalendarDialog = false }) {
-                        Text(tr("Batal", "Cancel"))
-                    }
+            onDismiss = { showCalendarDialog = false },
+            secondaryActionLabel = if (!isViewingToday) tr("Hari Ini", "Today") else null,
+            onSecondaryAction = if (!isViewingToday) {
+                {
+                    selectedDateKey = todayKey
+                    showCalendarDialog = false
                 }
-            }
-        ) {
-            DatePicker(
-                state = datePickerState,
-                title = {
-                    Text(
-                        text = tr("Pilih Tarikh Renungan", "Select Devotional Date"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 24.dp, top = 16.dp, end = 24.dp)
-                    )
-                }
-            )
-        }
+            } else null,
+            confirmTestTag = "pedoman_calendar_confirm_button"
+        )
     }
 }
 
 internal fun buildPedomanCopyText(item: PedomanDevotional): String = buildString {
     appendLine(item.title)
     appendLine(item.displayDate)
-    if (item.bibleReading.isNotBlank()) {
-        appendLine("${AppLanguageManager.tr("Bacaan", "Reading")}: ${item.bibleReading}")
-    }
     if (item.bibleVerseQuote.isNotBlank()) {
         appendLine("\"${item.bibleVerseQuote}\"")
     }
@@ -788,10 +784,13 @@ internal fun buildPedomanCopyText(item: PedomanDevotional): String = buildString
     if (item.prayerOrInsight.isNotBlank()) {
         appendLine("--------------------------------")
         appendLine(item.prayerOrInsight)
+        appendLine("--------------------------------")
         appendLine()
     }
     if (item.ilhamParagraphs.isNotEmpty()) {
-        appendLine("--------------------------------")
+        if (item.prayerOrInsight.isBlank()) {
+            appendLine("--------------------------------")
+        }
         appendLine(item.ilhamHeading.ifBlank { "ILHAM" })
         appendLine()
         item.ilhamParagraphs.forEach { p ->
@@ -818,7 +817,7 @@ internal fun PedomanDevotionalContentCard(
     val context = LocalContext.current
     val bodyFontSize = (16f * fontScale).sp
     val bodyLineHeight = (26f * fontScale).sp
-    val bodyWeight = if (isBoldText) FontWeight.SemiBold else FontWeight.Normal
+    val bodyWeight = if (isBoldText) FontWeight.Bold else FontWeight.Normal
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(
@@ -940,42 +939,6 @@ internal fun PedomanDevotionalContentCard(
                         }
                     }
 
-                    if (devotional.bibleReading.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MenuBook,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = tr("Bacaan Alkitab", "Bible Reading"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = devotional.bibleReading,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     if (devotional.bibleVerseQuote.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -1013,14 +976,15 @@ internal fun PedomanDevotionalContentCard(
                                         )
                                     }
                                     SelectionContainer {
-                                        Text(
+                                        LinkifiedText(
                                             text = devotional.bibleVerseQuote,
                                             style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = FontFamily.SansSerif,
                                                 fontSize = bodyFontSize,
                                                 lineHeight = bodyLineHeight,
-                                                fontStyle = FontStyle.Italic
+                                                fontStyle = FontStyle.Italic,
+                                                fontWeight = if (isBoldText) FontWeight.Bold else FontWeight.Medium
                                             ),
-                                            fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
@@ -1031,19 +995,41 @@ internal fun PedomanDevotionalContentCard(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+                    val bodyPrefixContexts = remember(devotional.bibleVerseQuote, devotional.bodyParagraphs) {
+                        val list = ArrayList<String>(devotional.bodyParagraphs.size)
+                        val sb = StringBuilder()
+                        if (devotional.bibleVerseQuote.isNotBlank()) {
+                            sb.appendLine(devotional.bibleVerseQuote)
+                        }
+                        devotional.bodyParagraphs.forEach { p ->
+                            list.add(sb.toString())
+                            sb.appendLine(p)
+                        }
+                        list
+                    }
+
                     SelectionContainer {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            devotional.bodyParagraphs.forEach { paragraph ->
-                                Text(
+                            devotional.bodyParagraphs.forEachIndexed { index, paragraph ->
+                                LinkifiedText(
                                     text = paragraph,
+                                    bibleContextHint = bodyPrefixContexts.getOrNull(index),
                                     style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontFamily = FontFamily.SansSerif,
                                         fontSize = bodyFontSize,
-                                        lineHeight = bodyLineHeight
+                                        lineHeight = bodyLineHeight,
+                                        fontWeight = bodyWeight
                                     ),
-                                    fontWeight = bodyWeight,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
+                        }
+                    }
+
+                    val fullBodyContext = remember(devotional.bibleVerseQuote, devotional.bodyParagraphs) {
+                        buildString {
+                            if (devotional.bibleVerseQuote.isNotBlank()) appendLine(devotional.bibleVerseQuote)
+                            devotional.bodyParagraphs.forEach { appendLine(it) }
                         }
                     }
 
@@ -1068,18 +1054,30 @@ internal fun PedomanDevotionalContentCard(
                                 .testTag("pedoman_prayer_section")
                         ) {
                             SelectionContainer {
-                                Text(
+                                LinkifiedText(
                                     text = devotional.prayerOrInsight,
+                                    bibleContextHint = fullBodyContext,
                                     style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = FontFamily.SansSerif,
                                         fontSize = bodyFontSize,
                                         lineHeight = bodyLineHeight,
-                                        fontStyle = FontStyle.Italic
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = if (isBoldText) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(16.dp)
                                 )
                             }
+                        }
+
+                        if (devotional.ilhamParagraphs.isEmpty()) {
+                            DashedHorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .testTag("pedoman_prayer_bottom_dashed_divider")
+                            )
                         }
                     }
 
@@ -1121,16 +1119,28 @@ internal fun PedomanDevotionalContentCard(
                                     )
                                 }
 
+                                val ilhamPrefixContexts = remember(fullBodyContext, devotional.ilhamParagraphs) {
+                                    val list = ArrayList<String>(devotional.ilhamParagraphs.size)
+                                    val sb = StringBuilder(fullBodyContext)
+                                    devotional.ilhamParagraphs.forEach { p ->
+                                        list.add(sb.toString())
+                                        sb.appendLine(p)
+                                    }
+                                    list
+                                }
+
                                 SelectionContainer {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        devotional.ilhamParagraphs.forEach { paragraph ->
-                                            Text(
+                                        devotional.ilhamParagraphs.forEachIndexed { index, paragraph ->
+                                            LinkifiedText(
                                                 text = paragraph,
+                                                bibleContextHint = ilhamPrefixContexts.getOrNull(index),
                                                 style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = FontFamily.SansSerif,
                                                     fontSize = bodyFontSize,
-                                                    lineHeight = bodyLineHeight
+                                                    lineHeight = bodyLineHeight,
+                                                    fontWeight = bodyWeight
                                                 ),
-                                                fontWeight = bodyWeight,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
@@ -1150,15 +1160,9 @@ internal fun PedomanDevotionalContentCard(
                         }
                     }
 
-                    if (devotional.bibleInAYear.isNotBlank()) {
-                        Text(
-                            text = devotional.bibleInAYear,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    if (devotional.prayerOrInsight.isBlank() || devotional.ilhamParagraphs.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1221,3 +1225,218 @@ private fun DashedHorizontalDivider(
         )
     }
 }
+
+@Composable
+internal fun PedomanAiSummarySection(
+    devotional: PedomanDevotional,
+    aiState: PedomanAiUiState,
+    onSummarize: () -> Unit,
+    onClear: () -> Unit,
+    onCopyResult: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isActiveForThisDate = aiState.dateKey == devotional.dateKey
+    val isLoadingThisDate = isActiveForThisDate && aiState.isLoading
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (isActiveForThisDate && aiState.errorMessage == null) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+            border = BorderStroke(
+                1.dp,
+                if (isActiveForThisDate && aiState.errorMessage == null) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .expressivePressScale(pressedScale = 0.98f)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(enabled = !isLoadingThisDate, onClick = onSummarize)
+                .testTag("pedoman_ai_summary_button")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        isLoadingThisDate -> tr("Meringkaskan Renungan…", "Summarizing Devotional…")
+                        isActiveForThisDate && aiState.text.isNotBlank() -> tr("Jana Semula Ringkasan AI", "Regenerate AI Summary")
+                        else -> tr("Ringkasan AI", "AI Summary")
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = isActiveForThisDate) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (aiState.errorMessage != null) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (aiState.errorMessage != null) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pedoman_ai_result_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (aiState.errorMessage != null) {
+                                    Icons.Filled.ErrorOutline
+                                } else {
+                                    Icons.Filled.AutoAwesome
+                                },
+                                contentDescription = null,
+                                tint = if (aiState.errorMessage != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = tr("Ringkasan Gemini AI", "Gemini AI Summary"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (aiState.errorMessage != null) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (aiState.text.isNotBlank() && !aiState.isLoading) {
+                                IconButton(
+                                    onClick = { onCopyResult(aiState.text) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("pedoman_ai_copy_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = tr("Salin ringkasan AI", "Copy AI summary"),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onClear,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("pedoman_ai_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = tr("Tutup ringkasan AI", "Close AI summary"),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (aiState.isLoading && aiState.text.isBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "Menyediakan ringkasan renungan dengan Gemini…",
+                                    "Summarizing devotional with Gemini…"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (aiState.errorMessage != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = aiState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            TextButton(
+                                onClick = onSummarize,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(tr("Cuba Lagi", "Retry"))
+                            }
+                        }
+                    } else if (aiState.text.isNotBlank()) {
+                        if (aiState.isLoading) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(50))
+                            )
+                        }
+                        SelectionContainer {
+                            LinkifiedText(
+                                text = aiState.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

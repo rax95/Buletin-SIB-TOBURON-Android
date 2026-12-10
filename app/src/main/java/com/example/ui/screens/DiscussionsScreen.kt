@@ -138,6 +138,7 @@ fun DiscussionsScreen(
         fileMimeType: String?,
         fileSizeBytes: Long?,
         fileBase64: String?,
+        existingFileChunkCount: Int,
         onComplete: (String?) -> Unit
     ) -> Unit,
     onDeleteDiscussion: (discussionId: String, onComplete: () -> Unit) -> Unit,
@@ -162,9 +163,11 @@ fun DiscussionsScreen(
         fileMimeType: String?,
         fileSizeBytes: Long?,
         fileBase64: String?,
+        existingFileChunkCount: Int,
         onComplete: () -> Unit
     ) -> Unit,
     onDeleteReply: (discussionId: String, replyId: String) -> Unit,
+    onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     discussionAiState: DiscussionAiUiState = DiscussionAiUiState(),
     onSummarizeDiscussion: (DiscussionPost, List<DiscussionReply>) -> Unit = { _, _ -> },
@@ -234,6 +237,7 @@ fun DiscussionsScreen(
             onEditReply = { editingReply = it },
             onDeleteReply = { pendingDeleteReply = it },
             onPreviewImage = { fullScreenImageBase64 = it },
+            onLoadFileBase64 = onLoadFileBase64,
             onShowMessage = onShowMessage,
             discussionAiState = discussionAiState,
             onSummarizeDiscussion = onSummarizeDiscussion,
@@ -266,6 +270,7 @@ fun DiscussionsScreen(
                 },
                 onDeletePost = { post -> pendingDeleteDiscussion = post },
                 onPreviewImage = { fullScreenImageBase64 = it },
+                onLoadFileBase64 = onLoadFileBase64,
                 onShowMessage = onShowMessage,
                 modifier = Modifier
                     .weight(0.45f)
@@ -306,6 +311,7 @@ fun DiscussionsScreen(
                         onEditReply = { editingReply = it },
                         onDeleteReply = { pendingDeleteReply = it },
                         onPreviewImage = { fullScreenImageBase64 = it },
+                        onLoadFileBase64 = onLoadFileBase64,
                         onShowMessage = onShowMessage,
                         discussionAiState = discussionAiState,
                         onSummarizeDiscussion = onSummarizeDiscussion,
@@ -355,6 +361,7 @@ fun DiscussionsScreen(
             },
             onDeletePost = { post -> pendingDeleteDiscussion = post },
             onPreviewImage = { fullScreenImageBase64 = it },
+            onLoadFileBase64 = onLoadFileBase64,
             onShowMessage = onShowMessage,
             modifier = modifier.fillMaxSize()
         )
@@ -368,7 +375,7 @@ fun DiscussionsScreen(
                 showDiscussionEditor = false
                 editingDiscussion = null
             },
-            onSave = { title, content, imageBase64, fileName, fileMimeType, fileSizeBytes, fileBase64 ->
+            onSave = { title, content, imageBase64, fileName, fileMimeType, fileSizeBytes, fileBase64, existingFileChunkCount ->
                 onSaveDiscussion(
                     editingDiscussion?.id,
                     title,
@@ -377,7 +384,8 @@ fun DiscussionsScreen(
                     fileName,
                     fileMimeType,
                     fileSizeBytes,
-                    fileBase64
+                    fileBase64,
+                    existingFileChunkCount
                 ) { savedId ->
                     showDiscussionEditor = false
                     editingDiscussion = null
@@ -394,16 +402,17 @@ fun DiscussionsScreen(
             reply = replyToEdit,
             isBusy = isPostingReply,
             onDismiss = { editingReply = null },
-            onSave = { newText, newImageBase64, newFileName, newFileMimeType, newFileSizeBytes, newFileBase64 ->
+            onSave = { newText, newImageBase64, newFileName, newFileMimeType, newFileSizeBytes, newFileBase64, existingFileChunkCount ->
                 onUpdateReply(
-                    replyToEdit.discussionId,
+                    replyToEdit.discussionId.ifBlank { selectedDiscussion?.id ?: selectedDiscussionId.orEmpty() },
                     replyToEdit.id,
                     newText,
                     newImageBase64,
                     newFileName,
                     newFileMimeType,
                     newFileSizeBytes,
-                    newFileBase64
+                    newFileBase64,
+                    existingFileChunkCount
                 ) {
                     editingReply = null
                 }
@@ -470,7 +479,10 @@ fun DiscussionsScreen(
                     ),
                     onClick = {
                         pendingDeleteReply = null
-                        onDeleteReply(replyToDelete.discussionId, replyToDelete.id)
+                        onDeleteReply(
+                            replyToDelete.discussionId.ifBlank { selectedDiscussion?.id ?: selectedDiscussionId.orEmpty() },
+                            replyToDelete.id
+                        )
                     }
                 ) {
                     Text(tr("Padam", "Delete"))
@@ -511,6 +523,7 @@ private fun DiscussionFeedPane(
     onEditPost: (DiscussionPost) -> Unit,
     onDeletePost: (DiscussionPost) -> Unit,
     onPreviewImage: (String) -> Unit,
+    onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -653,6 +666,7 @@ private fun DiscussionFeedPane(
                                     onEdit = { onEditPost(post) },
                                     onDelete = { onDeletePost(post) },
                                     onPreviewImage = onPreviewImage,
+                                    onLoadFileBase64 = onLoadFileBase64,
                                     onShowMessage = onShowMessage
                                 )
                             }
@@ -698,6 +712,7 @@ private fun DiscussionFeedCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onPreviewImage: (String) -> Unit,
+    onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit
 ) {
     val lang = LocalAppLanguage.current
@@ -826,7 +841,7 @@ private fun DiscussionFeedCard(
                         IconButton(
                             onClick = { cardMenuExpanded = true },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .testTag("discussion_card_menu_button_${post.id}")
                         ) {
                             Icon(
@@ -915,13 +930,17 @@ private fun DiscussionFeedCard(
                 )
             }
 
-            if (!post.fileBase64.isNullOrBlank() && !post.fileName.isNullOrBlank()) {
+            if ((!post.fileBase64.isNullOrBlank() || post.fileChunkCount > 0) && !post.fileName.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
                 DiscussionFileAttachmentCard(
                     fileName = post.fileName,
                     fileMimeType = post.fileMimeType,
                     fileSizeBytes = post.fileSizeBytes,
                     fileBase64 = post.fileBase64,
+                    fileChunkCount = post.fileChunkCount,
+                    onResolveFileBase64 = onLoadFileBase64?.let { loader ->
+                        { loader(post.id, null) }
+                    },
                     onShowMessage = onShowMessage,
                     compact = true
                 )
@@ -1050,6 +1069,7 @@ private fun DiscussionDetailPane(
     onEditReply: (DiscussionReply) -> Unit,
     onDeleteReply: (DiscussionReply) -> Unit,
     onPreviewImage: (String) -> Unit,
+    onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     discussionAiState: DiscussionAiUiState,
     onSummarizeDiscussion: (DiscussionPost, List<DiscussionReply>) -> Unit,
@@ -1207,7 +1227,7 @@ private fun DiscussionDetailPane(
                                 IconButton(
                                     onClick = { detailMenuExpanded = true },
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(48.dp)
                                         .testTag("discussion_detail_menu_button")
                                 ) {
                                     Icon(
@@ -1300,13 +1320,17 @@ private fun DiscussionDetailPane(
                         )
                     }
 
-                    if (!post.fileBase64.isNullOrBlank() && !post.fileName.isNullOrBlank()) {
+                    if ((!post.fileBase64.isNullOrBlank() || post.fileChunkCount > 0) && !post.fileName.isNullOrBlank()) {
                         Spacer(Modifier.height(12.dp))
                         DiscussionFileAttachmentCard(
                             fileName = post.fileName,
                             fileMimeType = post.fileMimeType,
                             fileSizeBytes = post.fileSizeBytes,
                             fileBase64 = post.fileBase64,
+                            fileChunkCount = post.fileChunkCount,
+                            onResolveFileBase64 = onLoadFileBase64?.let { loader ->
+                                { loader(post.id, null) }
+                            },
                             onShowMessage = onShowMessage,
                             compact = false
                         )
@@ -1430,6 +1454,7 @@ private fun DiscussionDetailPane(
                 onEditReply = onEditReply,
                 onDeleteReply = onDeleteReply,
                 onPreviewImage = onPreviewImage,
+                onLoadFileBase64 = onLoadFileBase64,
                 onShowMessage = onShowMessage
             )
 

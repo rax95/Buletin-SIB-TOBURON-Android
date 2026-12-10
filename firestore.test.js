@@ -2518,20 +2518,22 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
     })
   );
 
-  // Reject oversized imageBase64 (> 120000 chars) on discussion post
-  await assertFails(
-    bobDb.collection("discussions").doc("disc_too_big").set({
-      title: "Gambar Terlalu Besar",
-      content: "Ujian had saiz storan.",
+  // Signed-in user CAN create a discussion post with long title (>160 chars), long content (>4000 chars), and large imageBase64 (>120000 chars)
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_unlimited").set({
+      title: "T".repeat(220),
+      content: "Kandungan panjang ".repeat(350),
       authorId: JEMAAT_BOB,
       authorName: "Bob Toburon",
-      imageBase64: "x".repeat(120001),
+      imageBase64: "x".repeat(250000),
+      fileChunkCount: 0,
       edited: false,
       published: true,
       createdAt: ts,
       updatedAt: ts,
     })
   );
+  await assertSucceeds(bobDb.collection("discussions").doc("disc_unlimited").delete());
 
   // Guest & signed-in users CAN read published discussions via filtered query; unfiltered query fails for non-bootstrapped
   await assertSucceeds(guestDb.collection("discussions").where("published", "==", true).get());
@@ -2597,7 +2599,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
     })
   );
 
-  // Reject reply pointing to missing parentReplyId, oversized reply image (> 100000), or Guest reply
+  // Reject reply pointing to missing parentReplyId or Guest reply; ALLOW large reply text (>2000) and large reply image (>100000)
   await assertFails(
     aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_bad_parent").set({
       discussionId: "disc_001",
@@ -2610,17 +2612,21 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       updatedAt: pastDate(1200),
     })
   );
-  await assertFails(
+  await assertSucceeds(
     aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_big_img").set({
       discussionId: "disc_001",
       authorId: JEMAAT_ALICE,
       authorName: "Alice Toburon",
-      text: "",
-      imageBase64: "y".repeat(100001),
+      text: "Balasan panjang ".repeat(200),
+      imageBase64: "y".repeat(200000),
+      fileChunkCount: 0,
       edited: false,
       createdAt: pastDate(1200),
       updatedAt: pastDate(1200),
     })
+  );
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_big_img").delete()
   );
   await assertFails(
     guestDb.collection("discussions").doc("disc_001").collection("replies").doc("rep_guest").set({
@@ -2694,6 +2700,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       fileMimeType: "application/pdf",
       fileSizeBytes: 20480,
       fileBase64: "gz:H4sIAAAAAAAA/ytJLS4BAA==",
+      fileChunkCount: 0,
       edited: false,
       published: true,
       createdAt: ts,
@@ -2701,7 +2708,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
     })
   );
 
-  // Alice can attach DOCX / TXT replies (even with empty text)
+  // Bob & Alice can attach large inline/chunked DOCX / TXT replies (even > 20 MB original fileSizeBytes)
   await assertSucceeds(
     bobDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_docx").set({
       discussionId: "disc_doc_pdf",
@@ -2712,6 +2719,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       fileMimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       fileSizeBytes: 15360,
       fileBase64: "dGVzdF9kb2N4",
+      fileChunkCount: 0,
       edited: false,
       createdAt: pastDate(1800),
       updatedAt: pastDate(1800),
@@ -2727,6 +2735,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       fileMimeType: "text/plain",
       fileSizeBytes: 512,
       fileBase64: "Tm90YSBJa2xhcyBTaUIgVG9idXJvbg==",
+      fileChunkCount: 0,
       parentReplyId: "rep_docx",
       replyToAuthorName: "Bob Toburon",
       edited: false,
@@ -2735,7 +2744,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
     })
   );
 
-  // Author can update text & clear file attachment (setting file fields to null)
+  // Author can update text & clear file attachment (setting file fields to null and fileChunkCount: 0)
   await assertSucceeds(
     aliceDb.collection("discussions").doc("disc_doc_pdf").update({
       title: "Minit Mesyuarat PDF (Dikemas Kini)",
@@ -2744,6 +2753,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       fileMimeType: null,
       fileSizeBytes: null,
       fileBase64: null,
+      fileChunkCount: 0,
       edited: true,
       updatedAt: pastDate(1200),
     })
@@ -2760,6 +2770,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       fileMimeType: "application/zip",
       fileSizeBytes: 1024,
       fileBase64: "UEsDBBQ=",
+      fileChunkCount: 0,
       edited: false,
       published: true,
       createdAt: ts,
@@ -2767,24 +2778,89 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
     })
   );
 
-  // Reject oversized fileBase64 on post (> 450000) and reply (> 350000)
-  await assertFails(
+  // Allow large inline fileBase64 (> 450000) and large >10MB metadata, plus chunked attachments via file_chunks subcollection
+  await assertSucceeds(
     bobDb.collection("discussions").doc("disc_big_file").set({
-      title: "Fail Terlalu Besar",
+      title: "Fail Besar Tanpa Had",
       content: "",
       authorId: JEMAAT_BOB,
       authorName: "Bob Toburon",
-      fileName: "terlalu_besar.pdf",
+      fileName: "fail_besar.pdf",
       fileMimeType: "application/pdf",
-      fileSizeBytes: 500000,
-      fileBase64: "A".repeat(450001),
+      fileSizeBytes: 25 * 1024 * 1024,
+      fileBase64: "A".repeat(520000),
+      fileChunkCount: 0,
       edited: false,
       published: true,
       createdAt: ts,
       updatedAt: ts,
     })
   );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_chunked_post").set({
+      title: "Dokumen Berpecah Tanpa Had",
+      content: "",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      fileName: "laporan_tahunan.pdf",
+      fileMimeType: "application/pdf",
+      fileSizeBytes: 30 * 1024 * 1024,
+      fileChunkCount: 2,
+      edited: false,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").doc("0").set({
+      index: 0,
+      data: "A".repeat(650000),
+      authorId: JEMAAT_BOB,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").doc("1").set({
+      index: 1,
+      data: "B".repeat(120000),
+      authorId: JEMAAT_BOB,
+      createdAt: ts,
+    })
+  );
+  // Signed-in/Guest readers CAN read chunks of a published discussion; Alice CANNOT overwrite/forge Bob's chunks
+  await assertSucceeds(
+    aliceDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").get()
+  );
+  await assertSucceeds(
+    guestDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").doc("0").get()
+  );
   await assertFails(
+    aliceDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").doc("2").set({
+      index: 2,
+      data: "FORGED",
+      authorId: JEMAAT_ALICE,
+      createdAt: ts,
+    })
+  );
+  // Editing text on a chunked post preserves fileChunkCount & metadata
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_chunked_post").update({
+      title: "Dokumen Berpecah (Disunting)",
+      content: "Ringkasan ditambah.",
+      imageBase64: null,
+      fileName: "laporan_tahunan.pdf",
+      fileMimeType: "application/pdf",
+      fileSizeBytes: 30 * 1024 * 1024,
+      fileBase64: null,
+      fileChunkCount: 2,
+      edited: true,
+      updatedAt: pastDate(1100),
+    })
+  );
+
+  // Large & chunked file attachment in reply + security boundary on reply file_chunks
+  await assertSucceeds(
     bobDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file").set({
       discussionId: "disc_doc_pdf",
       authorId: JEMAAT_BOB,
@@ -2792,18 +2868,43 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       text: "",
       fileName: "terlalu_besar.txt",
       fileMimeType: "text/plain",
-      fileSizeBytes: 400000,
-      fileBase64: "B".repeat(350001),
+      fileSizeBytes: 18 * 1024 * 1024,
+      fileChunkCount: 1,
       edited: false,
       createdAt: pastDate(1000),
       updatedAt: pastDate(1000),
     })
   );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file").collection("file_chunks").doc("0").set({
+      index: 0,
+      data: "C".repeat(450000),
+      authorId: JEMAAT_BOB,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file").collection("file_chunks").doc("1").set({
+      index: 1,
+      data: "FORGED",
+      authorId: JEMAAT_ALICE,
+      createdAt: pastDate(1000),
+    })
+  );
 
-  // Clean up remaining doc test records
+  // Clean up remaining doc test records including chunked posts/replies
+  await assertSucceeds(bobDb.collection("discussions").doc("disc_big_file").delete());
+  const chunkPostCleanup = bobDb.batch();
+  chunkPostCleanup.delete(bobDb.collection("discussions").doc("disc_chunked_post"));
+  chunkPostCleanup.delete(bobDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").doc("0"));
+  chunkPostCleanup.delete(bobDb.collection("discussions").doc("disc_chunked_post").collection("file_chunks").doc("1"));
+  await assertSucceeds(chunkPostCleanup.commit());
+
   const docCleanup = aliceDb.batch();
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_docx"));
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_txt"));
+  docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file").collection("file_chunks").doc("0"));
+  docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file"));
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf"));
   await assertSucceeds(docCleanup.commit());
 });

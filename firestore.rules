@@ -74,18 +74,31 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    function isValidDiscussionAttachment(data, maxBase64Len) {
-      return (!('fileBase64' in data) || data.fileBase64 == null || (
+    function isValidDiscussionAttachment(data) {
+      return (!('fileChunkCount' in data) || data.fileChunkCount == null || (data.fileChunkCount is int && data.fileChunkCount >= 0)) &&
+        (!('fileBase64' in data) || data.fileBase64 == null || (
           data.fileBase64 is string &&
           data.fileBase64.size() >= 1 &&
-          data.fileBase64.size() <= maxBase64Len &&
+          (!('fileChunkCount' in data) || data.fileChunkCount == null || data.fileChunkCount == 0) &&
           'fileName' in data && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
           'fileMimeType' in data && data.fileMimeType in [
             'application/pdf',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             'text/plain'
           ] &&
-          (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 10485760))
+          (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1))
+        )) &&
+        (!('fileChunkCount' in data) || data.fileChunkCount == null || data.fileChunkCount == 0 || (
+          data.fileChunkCount is int &&
+          data.fileChunkCount >= 1 &&
+          (!('fileBase64' in data) || data.fileBase64 == null) &&
+          'fileName' in data && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+          'fileMimeType' in data && data.fileMimeType in [
+            'application/pdf',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'text/plain'
+          ] &&
+          (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1))
         )) &&
         (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 180)) &&
         (!('fileMimeType' in data) || data.fileMimeType == null || data.fileMimeType in [
@@ -93,25 +106,38 @@ service cloud.firestore {
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           'text/plain'
         ]) &&
-        (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 10485760));
+        (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1));
+    }
+
+    function isValidChunkId(chunkId) {
+      return chunkId is string && chunkId.size() >= 1 && chunkId.size() <= 6 && chunkId.matches('^[0-9]+$');
+    }
+
+    function isValidDiscussionFileChunk(data) {
+      return data.index is int &&
+        data.index >= 0 &&
+        data.data is string &&
+        data.data.size() >= 1 &&
+        data.data.size() <= 700000 &&
+        isValidId(data.authorId) &&
+        isValidTimestamp(data.createdAt);
     }
 
     function isValidDiscussionPost(data) {
       return data.title is string &&
         data.title.size() >= 3 &&
-        data.title.size() <= 160 &&
         data.content is string &&
-        data.content.size() <= 4000 &&
         isValidId(data.authorId) &&
         data.authorName is string &&
         data.authorName.size() >= 1 &&
         data.authorName.size() <= 80 &&
-        (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 120000)) &&
-        isValidDiscussionAttachment(data, 450000) &&
+        (!('imageBase64' in data) || data.imageBase64 == null || data.imageBase64 is string) &&
+        isValidDiscussionAttachment(data) &&
         (
           data.content.size() >= 1 ||
-          ('imageBase64' in data && data.imageBase64 != null && data.imageBase64.size() >= 1) ||
-          ('fileBase64' in data && data.fileBase64 != null && data.fileBase64.size() >= 1)
+          ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 1) ||
+          ('fileBase64' in data && data.fileBase64 is string && data.fileBase64.size() >= 1) ||
+          ('fileChunkCount' in data && data.fileChunkCount is int && data.fileChunkCount >= 1)
         ) &&
         (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000)) &&
         data.edited is bool &&
@@ -128,13 +154,13 @@ service cloud.firestore {
         data.authorName.size() >= 1 &&
         data.authorName.size() <= 80 &&
         data.text is string &&
-        data.text.size() <= 2000 &&
-        (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 100000)) &&
-        isValidDiscussionAttachment(data, 350000) &&
+        (!('imageBase64' in data) || data.imageBase64 == null || data.imageBase64 is string) &&
+        isValidDiscussionAttachment(data) &&
         (
           data.text.size() >= 1 ||
-          ('imageBase64' in data && data.imageBase64 != null && data.imageBase64.size() >= 1) ||
-          ('fileBase64' in data && data.fileBase64 != null && data.fileBase64.size() >= 1)
+          ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() >= 1) ||
+          ('fileBase64' in data && data.fileBase64 is string && data.fileBase64.size() >= 1) ||
+          ('fileChunkCount' in data && data.fileChunkCount is int && data.fileChunkCount >= 1)
         ) &&
         (!('parentReplyId' in data) || data.parentReplyId == null || isValidId(data.parentReplyId)) &&
         (!('replyToAuthorName' in data) || data.replyToAuthorName == null || (
@@ -1255,7 +1281,7 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'title', 'content', 'authorId', 'authorName', 'imageBase64',
-          'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+          'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64', 'fileChunkCount',
           'likesCount', 'edited', 'published', 'createdAt', 'updatedAt'
         ]);
 
@@ -1270,7 +1296,7 @@ service cloud.firestore {
             incoming().edited == true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'content', 'imageBase64',
-              'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+              'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64', 'fileChunkCount',
               'edited', 'updatedAt'
             ])) ||
           ((existing().published == true || existing().authorId == request.auth.uid || isAdmin()) &&
@@ -1293,6 +1319,40 @@ service cloud.firestore {
           existing().authorId == request.auth.uid || isAdmin()
         );
 
+      // 20a. Serpihan Fail Lampiran Perbincangan (/discussions/{discussionId}/file_chunks/{chunkId})
+      match /file_chunks/{chunkId} {
+        allow get: if isValidChunkId(chunkId) && canReadDiscussion(discussionId);
+        allow list: if canReadDiscussion(discussionId);
+
+        allow create: if isSignedIn() &&
+          isValidId(discussionId) &&
+          isValidChunkId(chunkId) &&
+          exists(/databases/$(database)/documents/discussions/$(discussionId)) &&
+          get(/databases/$(database)/documents/discussions/$(discussionId)).data.authorId == request.auth.uid &&
+          isValidDiscussionFileChunk(incoming()) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().keys().hasAll(['index', 'data', 'authorId', 'createdAt']) &&
+          incoming().keys().hasOnly(['index', 'data', 'authorId', 'createdAt']);
+
+        allow update: if isSignedIn() &&
+          isValidId(discussionId) &&
+          isValidChunkId(chunkId) &&
+          exists(/databases/$(database)/documents/discussions/$(discussionId)) &&
+          get(/databases/$(database)/documents/discussions/$(discussionId)).data.authorId == request.auth.uid &&
+          isValidDiscussionFileChunk(incoming()) &&
+          incoming().authorId == existing().authorId &&
+          incoming().authorId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['index', 'data', 'createdAt']);
+
+        allow delete: if isSignedIn() &&
+          isValidId(discussionId) &&
+          isValidChunkId(chunkId) && (
+            existing().authorId == request.auth.uid ||
+            isAdmin() ||
+            !existsAfter(/databases/$(database)/documents/discussions/$(discussionId))
+          );
+      }
+
       // 20b. Balasan Berbilang Lapisan (/discussions/{discussionId}/replies/{replyId})
       match /replies/{replyId} {
         allow get: if isValidId(replyId) && canReadDiscussion(discussionId);
@@ -1313,7 +1373,7 @@ service cloud.firestore {
           ]) &&
           incoming().keys().hasOnly([
             'discussionId', 'authorId', 'authorName', 'text', 'imageBase64',
-            'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+            'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64', 'fileChunkCount',
             'parentReplyId', 'replyToAuthorName', 'likesCount', 'edited', 'createdAt', 'updatedAt'
           ]);
 
@@ -1330,7 +1390,7 @@ service cloud.firestore {
               incoming().edited == true &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'text', 'imageBase64',
-                'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64',
+                'fileName', 'fileMimeType', 'fileSizeBytes', 'fileBase64', 'fileChunkCount',
                 'edited', 'updatedAt'
               ])) ||
             (incoming().edited == existing().edited &&
@@ -1353,6 +1413,44 @@ service cloud.firestore {
             isAdmin() ||
             !existsAfter(/databases/$(database)/documents/discussions/$(discussionId))
           );
+
+        // 20c. Serpihan Fail Lampiran Balasan (/discussions/{discussionId}/replies/{replyId}/file_chunks/{chunkId})
+        match /file_chunks/{chunkId} {
+          allow get: if isValidChunkId(chunkId) && canReadDiscussion(discussionId);
+          allow list: if canReadDiscussion(discussionId);
+
+          allow create: if isSignedIn() &&
+            isValidId(discussionId) &&
+            isValidId(replyId) &&
+            isValidChunkId(chunkId) &&
+            exists(/databases/$(database)/documents/discussions/$(discussionId)/replies/$(replyId)) &&
+            get(/databases/$(database)/documents/discussions/$(discussionId)/replies/$(replyId)).data.authorId == request.auth.uid &&
+            isValidDiscussionFileChunk(incoming()) &&
+            incoming().authorId == request.auth.uid &&
+            incoming().keys().hasAll(['index', 'data', 'authorId', 'createdAt']) &&
+            incoming().keys().hasOnly(['index', 'data', 'authorId', 'createdAt']);
+
+          allow update: if isSignedIn() &&
+            isValidId(discussionId) &&
+            isValidId(replyId) &&
+            isValidChunkId(chunkId) &&
+            exists(/databases/$(database)/documents/discussions/$(discussionId)/replies/$(replyId)) &&
+            get(/databases/$(database)/documents/discussions/$(discussionId)/replies/$(replyId)).data.authorId == request.auth.uid &&
+            isValidDiscussionFileChunk(incoming()) &&
+            incoming().authorId == existing().authorId &&
+            incoming().authorId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['index', 'data', 'createdAt']);
+
+          allow delete: if isSignedIn() &&
+            isValidId(discussionId) &&
+            isValidId(replyId) &&
+            isValidChunkId(chunkId) && (
+              existing().authorId == request.auth.uid ||
+              isAdmin() ||
+              !existsAfter(/databases/$(database)/documents/discussions/$(discussionId)) ||
+              !existsAfter(/databases/$(database)/documents/discussions/$(discussionId)/replies/$(replyId))
+            );
+        }
       }
     }
   }

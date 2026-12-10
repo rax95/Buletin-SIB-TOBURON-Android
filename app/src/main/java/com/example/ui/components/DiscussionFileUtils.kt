@@ -69,8 +69,7 @@ import java.util.Locale
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-const val DISCUSSION_POST_FILE_MAX_B64 = 420_000
-const val DISCUSSION_REPLY_FILE_MAX_B64 = 320_000
+const val DISCUSSION_INLINE_FILE_MAX_B64 = 550_000
 
 val DISCUSSION_ALLOWED_DOCUMENT_MIMES = arrayOf(
     "application/pdf",
@@ -78,7 +77,6 @@ val DISCUSSION_ALLOWED_DOCUMENT_MIMES = arrayOf(
     "text/plain"
 )
 
-private const val MAX_RAW_READ_BYTES = 3 * 1024 * 1024
 private const val GZIP_PREFIX = "gz:"
 
 data class EncodedDiscussionFile(
@@ -131,16 +129,15 @@ object DiscussionFileUtils {
     suspend fun readAndEncodeDocumentUri(
         context: Context,
         uri: Uri,
-        maxBase64Length: Int
+        maxBase64Length: Int = Int.MAX_VALUE
     ): Result<EncodedDiscussionFile> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
             var displayName = "document"
-            var reportedSize = -1L
 
             resolver.query(
                 uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                arrayOf(OpenableColumns.DISPLAY_NAME),
                 null,
                 null,
                 null
@@ -151,10 +148,6 @@ object DiscussionFileUtils {
                         cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let {
                             displayName = it
                         }
-                    }
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                        reportedSize = cursor.getLong(sizeIdx)
                     }
                 }
             }
@@ -186,37 +179,27 @@ object DiscussionFileUtils {
                     }
                 }
 
-            if (reportedSize > MAX_RAW_READ_BYTES) {
+            val rawBytes = try {
+                resolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16_384)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                } ?: throw IllegalStateException(
+                    AppLanguageManager.tr("Tidak dapat membaca fail yang dipilih.", "Unable to read the selected file.")
+                )
+            } catch (_: OutOfMemoryError) {
                 throw IllegalArgumentException(
                     AppLanguageManager.tr(
-                        "Fail terlalu besar (${formatReadableFileSize(reportedSize)}). Sila pilih fail yang lebih kecil (maksimum ~300 KB selepas mampatan).",
-                        "File is too large (${formatReadableFileSize(reportedSize)}). Please choose a smaller file (max ~300 KB after compression)."
+                        "Memori peranti tidak mencukupi untuk membaca fail ini.",
+                        "Insufficient device memory to read this file."
                     )
                 )
             }
-
-            val rawBytes = resolver.openInputStream(uri)?.use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    total += read
-                    if (total > MAX_RAW_READ_BYTES) {
-                        throw IllegalArgumentException(
-                            AppLanguageManager.tr(
-                                "Fail melebihi had saiz maksimum untuk perkongsian terus.",
-                                "File exceeds the maximum size limit for direct sharing."
-                            )
-                        )
-                    }
-                    out.write(buf, 0, read)
-                }
-                out.toByteArray()
-            } ?: throw IllegalStateException(
-                AppLanguageManager.tr("Tidak dapat membaca fail yang dipilih.", "Unable to read the selected file.")
-            )
 
             if (rawBytes.isEmpty()) {
                 throw IllegalArgumentException(
@@ -224,19 +207,32 @@ object DiscussionFileUtils {
                 )
             }
 
-            val rawBase64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
-            val gzippedBytes = ByteArrayOutputStream().use { baos ->
-                GZIPOutputStream(baos).use { gzip ->
-                    gzip.write(rawBytes)
+            val chosenEncoded = try {
+                val gzippedBytes = ByteArrayOutputStream().use { baos ->
+                    GZIPOutputStream(baos).use { gzip ->
+                        gzip.write(rawBytes)
+                    }
+                    baos.toByteArray()
                 }
-                baos.toByteArray()
+                // Compare final encoded lengths without holding both Base64 strings simultaneously
+                val estimatedGzipLen = GZIP_PREFIX.length + ((gzippedBytes.size + 2) / 3) * 4
+                val estimatedRawLen = ((rawBytes.size + 2) / 3) * 4
+                if (estimatedGzipLen < estimatedRawLen) {
+                    GZIP_PREFIX + Base64.encodeToString(gzippedBytes, Base64.NO_WRAP)
+                } else {
+                    Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+                }
+            } catch (_: OutOfMemoryError) {
+                throw IllegalArgumentException(
+                    AppLanguageManager.tr(
+                        "Memori peranti tidak mencukupi untuk memproses fail ini.",
+                        "Insufficient device memory to process this file."
+                    )
+                )
             }
-            val gzippedEncoded = GZIP_PREFIX + Base64.encodeToString(gzippedBytes, Base64.NO_WRAP)
 
-            val useCompressed = gzippedEncoded.length < rawBase64.length
-            val chosenEncoded = if (useCompressed) gzippedEncoded else rawBase64
-
-            if (chosenEncoded.length > maxBase64Length) {
+            val isCompressed = chosenEncoded.startsWith(GZIP_PREFIX)
+            if (maxBase64Length < Int.MAX_VALUE && chosenEncoded.length > maxBase64Length) {
                 val maxOriginalApproxKb = (maxBase64Length * 3) / 4 / 1024
                 throw IllegalArgumentException(
                     AppLanguageManager.tr(
@@ -246,14 +242,14 @@ object DiscussionFileUtils {
                 )
             }
 
-            val storedKb = ((chosenEncoded.length * 3) / 4 / 1024).coerceAtLeast(1)
+            val storedKb = ((chosenEncoded.length * 3L) / 4L / 1024L).coerceAtLeast(1L).toInt()
             EncodedDiscussionFile(
                 fileName = safeName,
                 fileMimeType = resolvedMime,
                 originalSizeBytes = rawBytes.size.toLong(),
                 encodedBase64 = chosenEncoded,
                 storedSizeKb = storedKb,
-                isCompressed = useCompressed
+                isCompressed = isCompressed
             )
         }
     }
@@ -261,7 +257,7 @@ object DiscussionFileUtils {
     fun decodeDiscussionFileBytes(encodedBase64: String): ByteArray? {
         return runCatching {
             if (encodedBase64.startsWith(GZIP_PREFIX)) {
-                val compressed = Base64.decode(encodedBase64.removePrefix(GZIP_PREFIX), Base64.DEFAULT)
+                val compressed = Base64.decode(encodedBase64.substring(GZIP_PREFIX.length), Base64.DEFAULT)
                 GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
             } else {
                 Base64.decode(encodedBase64, Base64.DEFAULT)
@@ -313,7 +309,9 @@ fun DiscussionFileAttachmentCard(
     fileName: String,
     fileMimeType: String?,
     fileSizeBytes: Long?,
-    fileBase64: String,
+    fileBase64: String?,
+    fileChunkCount: Int = 0,
+    onResolveFileBase64: (suspend () -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false
@@ -322,6 +320,9 @@ fun DiscussionFileAttachmentCard(
     val scope = rememberCoroutineScope()
     var isProcessing by remember { mutableStateOf(false) }
     var txtPreviewContent by remember { mutableStateOf<String?>(null) }
+    var cachedResolvedBase64 by remember(fileBase64, fileChunkCount, fileName) {
+        mutableStateOf(fileBase64?.takeIf { it.isNotBlank() })
+    }
 
     val resolvedMime = remember(fileMimeType, fileName) {
         DiscussionFileUtils.resolveDocumentMimeType(fileMimeType, fileName) ?: "application/octet-stream"
@@ -330,8 +331,25 @@ fun DiscussionFileAttachmentCard(
         DiscussionFileUtils.fileTypeBadgeLabel(fileMimeType, fileName)
     }
     val readableSize = remember(fileSizeBytes, fileBase64) {
-        val approxBytes = fileSizeBytes ?: ((fileBase64.length * 3L) / 4L)
+        val approxBytes = fileSizeBytes ?: fileBase64?.takeIf { it.isNotBlank() }?.let { (it.length * 3L) / 4L }
         DiscussionFileUtils.formatReadableFileSize(approxBytes)
+    }
+
+    suspend fun resolveEncodedBase64(): Result<String> {
+        val cached = cachedResolvedBase64
+        if (!cached.isNullOrBlank()) return Result.success(cached)
+        val loader = onResolveFileBase64
+            ?: return Result.failure(
+                IllegalStateException(
+                    AppLanguageManager.tr(
+                        "Kandungan fail tidak tersedia.",
+                        "File content is unavailable."
+                    )
+                )
+            )
+        return loader().onSuccess { resolved ->
+            cachedResolvedBase64 = resolved
+        }
     }
 
     val saveLauncher = rememberLauncherForActivityResult(
@@ -340,7 +358,11 @@ fun DiscussionFileAttachmentCard(
         if (destUri != null) {
             scope.launch {
                 isProcessing = true
-                val res = DiscussionFileUtils.saveDecodedFileToUri(context, destUri, fileBase64)
+                val resolvedRes = resolveEncodedBase64()
+                val res = resolvedRes.fold(
+                    onSuccess = { b64 -> DiscussionFileUtils.saveDecodedFileToUri(context, destUri, b64) },
+                    onFailure = { err -> Result.failure(err) }
+                )
                 isProcessing = false
                 res.onSuccess {
                     onShowMessage(
@@ -361,10 +383,10 @@ fun DiscussionFileAttachmentCard(
         }
     }
 
-    val openExternalViewer: () -> Unit = {
+    val openExternalViewerWithBase64: (String) -> Unit = { resolvedB64 ->
         scope.launch {
             isProcessing = true
-            val res = DiscussionFileUtils.writeTempFileUri(context, fileName, fileBase64)
+            val res = DiscussionFileUtils.writeTempFileUri(context, fileName, resolvedB64)
             isProcessing = false
             res.onSuccess { uri ->
                 val viewIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -394,15 +416,29 @@ fun DiscussionFileAttachmentCard(
     }
 
     val openAction: () -> Unit = {
-        if (resolvedMime == "text/plain") {
-            val decoded = DiscussionFileUtils.decodeDiscussionFileBytes(fileBase64)
-            if (decoded != null) {
-                txtPreviewContent = String(decoded, StandardCharsets.UTF_8)
-            } else {
-                openExternalViewer()
+        scope.launch {
+            isProcessing = true
+            val resolvedRes = resolveEncodedBase64()
+            isProcessing = false
+            resolvedRes.onSuccess { resolvedB64 ->
+                if (resolvedMime == "text/plain") {
+                    val decoded = DiscussionFileUtils.decodeDiscussionFileBytes(resolvedB64)
+                    if (decoded != null && decoded.size <= 250_000) {
+                        txtPreviewContent = String(decoded, StandardCharsets.UTF_8)
+                    } else {
+                        openExternalViewerWithBase64(resolvedB64)
+                    }
+                } else {
+                    openExternalViewerWithBase64(resolvedB64)
+                }
+            }.onFailure { err ->
+                onShowMessage(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal memuat turun kandungan fail.",
+                        "Failed to download file contents."
+                    )
+                )
             }
-        } else {
-            openExternalViewer()
         }
     }
 
@@ -502,7 +538,7 @@ fun DiscussionFileAttachmentCard(
                 }
                 IconButton(
                     onClick = { saveLauncher.launch(fileName) },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Download,

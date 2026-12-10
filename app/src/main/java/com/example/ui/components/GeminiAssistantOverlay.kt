@@ -749,8 +749,13 @@ private fun GeminiChatBubble(
                 }
 
                 SelectionContainer {
-                    Text(
+                    LinkifiedText(
                         text = message.text,
+                        linkColor = if (message.isUser) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = textColor
                     )

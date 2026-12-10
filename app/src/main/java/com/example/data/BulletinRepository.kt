@@ -3972,6 +3972,114 @@ class BulletinRepository(
         "text/plain"
     )
 
+    private suspend fun writeDiscussionFileChunks(
+        chunksCollection: com.google.firebase.firestore.CollectionReference,
+        authorId: String,
+        chunks: List<String>
+    ) {
+        if (chunks.isEmpty()) return
+        // Commit small batches (~6 chunks x 650 KB ≈ 3.9 MB) to stay safely under Firestore's 10 MiB WriteBatch HTTP limit
+        chunks.chunked(DISCUSSION_CHUNK_WRITE_BATCH_DOCS).forEachIndexed { batchIdx, group ->
+            val batch = db.batch()
+            group.forEachIndexed { offset, chunkData ->
+                val chunkIndex = batchIdx * DISCUSSION_CHUNK_WRITE_BATCH_DOCS + offset
+                val docRef = chunksCollection.document(chunkIndex.toString())
+                batch.set(
+                    docRef,
+                    mapOf(
+                        "index" to chunkIndex,
+                        "data" to chunkData,
+                        "authorId" to authorId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+        }
+    }
+
+    private suspend fun deleteDocRefsInBatches(
+        refs: List<com.google.firebase.firestore.DocumentReference>
+    ) {
+        if (refs.isEmpty()) return
+        refs.chunked(450).forEach { group ->
+            val batch = db.batch()
+            group.forEach { batch.delete(it) }
+            batch.commit().await()
+        }
+    }
+
+    private suspend fun clearStaleDiscussionFileChunks(
+        chunksCollection: com.google.firebase.firestore.CollectionReference,
+        keepCount: Int = 0
+    ) {
+        val docs = runCatching { chunksCollection.get().await().documents }.getOrDefault(emptyList())
+        if (docs.isEmpty()) return
+        val toDelete = docs.mapNotNull { doc ->
+            val idx = doc.getLong("index")?.toInt() ?: doc.id.toIntOrNull()
+            if (keepCount <= 0 || idx == null || idx >= keepCount) doc.reference else null
+        }
+        deleteDocRefsInBatches(toDelete)
+    }
+
+    suspend fun loadDiscussionFileBase64(
+        discussionId: String,
+        replyId: String? = null
+    ): Result<String> {
+        val cleanDiscussionId = discussionId.trim()
+        val cleanReplyId = replyId?.trim()?.takeIf { it.isNotBlank() }
+        val chunksPath = if (cleanReplyId == null) {
+            "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/file_chunks"
+        } else {
+            "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies/$cleanReplyId/file_chunks"
+        }
+        return try {
+            require(cleanDiscussionId.isNotBlank()) {
+                AppLanguageManager.tr("ID perbincangan tidak sah.", "Invalid discussion ID.")
+            }
+            val discussionRef = db.collection(COLLECTION_DISCUSSIONS).document(cleanDiscussionId)
+            val chunksCollection = if (cleanReplyId == null) {
+                discussionRef.collection("file_chunks")
+            } else {
+                discussionRef.collection("replies").document(cleanReplyId).collection("file_chunks")
+            }
+            val snapshots = chunksCollection.get().await().documents
+            if (snapshots.isEmpty()) {
+                return Result.failure(
+                    IllegalStateException(
+                        AppLanguageManager.tr(
+                            "Kandungan fail lampiran tidak dijumpai.",
+                            "Attached file content not found."
+                        )
+                    )
+                )
+            }
+            val ordered = snapshots
+                .mapNotNull { doc ->
+                    val idx = doc.getLong("index")?.toInt() ?: doc.id.toIntOrNull() ?: return@mapNotNull null
+                    val data = doc.getString("data") ?: return@mapNotNull null
+                    idx to data
+                }
+                .sortedBy { it.first }
+            val combined = buildString {
+                ordered.forEach { append(it.second) }
+            }
+            if (combined.isBlank()) {
+                return Result.failure(
+                    IllegalStateException(
+                        AppLanguageManager.tr("Fail lampiran kosong.", "Attached file is empty.")
+                    )
+                )
+            }
+            Result.success(combined)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, chunksPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createDiscussionPost(
         title: String,
         content: String,
@@ -3992,18 +4100,12 @@ class BulletinRepository(
             val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
             val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
             val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
-            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it > 0L } else null
 
-            require(cleanTitle.length in 3..160) {
+            require(cleanTitle.length >= 3) {
                 AppLanguageManager.tr(
-                    "Tajuk perbincangan mestilah antara 3 hingga 160 aksara.",
-                    "Discussion title must be 3 to 160 characters."
-                )
-            }
-            require(cleanContent.length <= 4000) {
-                AppLanguageManager.tr(
-                    "Kandungan perbincangan maksimum 4000 aksara.",
-                    "Discussion content maximum 4000 characters."
+                    "Tajuk perbincangan mestilah sekurang-kurangnya 3 aksara.",
+                    "Discussion title must be at least 3 characters."
                 )
             }
             if (cleanFileBase64 != null) {
@@ -4013,12 +4115,6 @@ class BulletinRepository(
                         "Only PDF, DOCX, or TXT files are allowed."
                     )
                 }
-                require(cleanFileBase64.length <= 450_000) {
-                    AppLanguageManager.tr(
-                        "Saiz fail melebihi had storan yang dibenarkan.",
-                        "File size exceeds the allowed storage limit."
-                    )
-                }
             }
             require(cleanContent.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
                 AppLanguageManager.tr(
@@ -4026,13 +4122,23 @@ class BulletinRepository(
                     "Please enter text, a link, an image, or a PDF/DOCX/TXT file."
                 )
             }
-            if (cleanBase64 != null) {
-                require(cleanBase64.length <= 120_000) {
-                    AppLanguageManager.tr(
-                        "Saiz gambar terlalu besar selepas pemampatan.",
-                        "Image size is too large after compression."
-                    )
-                }
+
+            val baseInlineBytes = cleanTitle.toByteArray(Charsets.UTF_8).size +
+                cleanContent.toByteArray(Charsets.UTF_8).size +
+                (cleanBase64?.length ?: 0)
+            val shouldChunkFile = cleanFileBase64 != null &&
+                (baseInlineBytes + cleanFileBase64.length) > DISCUSSION_INLINE_PAYLOAD_LIMIT
+            val fileChunks = if (shouldChunkFile && cleanFileBase64 != null) {
+                cleanFileBase64.chunked(DISCUSSION_FILE_CHUNK_SIZE)
+            } else {
+                emptyList()
+            }
+            val inlineFileBase64 = if (shouldChunkFile) null else cleanFileBase64
+            require(baseInlineBytes + (inlineFileBase64?.length ?: 0) <= DISCUSSION_MAX_SINGLE_DOC_BYTES) {
+                AppLanguageManager.tr(
+                    "Teks dan gambar terlalu besar untuk satu mesej. Sila pendekkan teks atau gunakan gambar lebih kecil.",
+                    "Text and image are too large for a single post. Please shorten the text or use a smaller image."
+                )
             }
 
             val docRef = db.collection(COLLECTION_DISCUSSIONS).document()
@@ -4046,7 +4152,8 @@ class BulletinRepository(
                 "fileName" to cleanFileName,
                 "fileMimeType" to cleanFileMime,
                 "fileSizeBytes" to cleanFileSize,
-                "fileBase64" to cleanFileBase64,
+                "fileBase64" to inlineFileBase64,
+                "fileChunkCount" to fileChunks.size,
                 "likesCount" to 0L,
                 "edited" to false,
                 "published" to true,
@@ -4055,6 +4162,17 @@ class BulletinRepository(
             ).filterValues { it != null }
 
             docRef.set(payload).await()
+            if (fileChunks.isNotEmpty()) {
+                try {
+                    writeDiscussionFileChunks(docRef.collection("file_chunks"), uid, fileChunks)
+                } catch (chunkErr: Exception) {
+                    runCatching {
+                        clearStaleDiscussionFileChunks(docRef.collection("file_chunks"), 0)
+                        docRef.delete().await()
+                    }
+                    throw chunkErr
+                }
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -4072,12 +4190,13 @@ class BulletinRepository(
         fileName: String? = null,
         fileMimeType: String? = null,
         fileSizeBytes: Long? = null,
-        fileBase64: String? = null
+        fileBase64: String? = null,
+        existingFileChunkCount: Int = 0
     ): Result<Unit> {
         val cleanId = discussionId.trim()
         val docPath = "$COLLECTION_DISCUSSIONS/$cleanId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(cleanId.isNotBlank()) {
                 AppLanguageManager.tr("ID perbincangan tidak sah.", "Invalid discussion ID.")
             }
@@ -4085,66 +4204,84 @@ class BulletinRepository(
             val cleanContent = content.trim()
             val cleanBase64 = imageBase64?.takeIf { it.isNotBlank() }
             val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
-            val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
-            val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
-            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+            val keepingExistingChunks = cleanFileBase64 == null &&
+                existingFileChunkCount > 0 &&
+                !fileName.isNullOrBlank() &&
+                fileMimeType?.trim() in allowedDiscussionFileMimes
+            val hasFile = cleanFileBase64 != null || keepingExistingChunks
+            val cleanFileName = if (hasFile) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
+            val cleanFileMime = if (hasFile) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
+            val cleanFileSize = if (hasFile) fileSizeBytes?.takeIf { it > 0L } else null
 
-            require(cleanTitle.length in 3..160) {
+            require(cleanTitle.length >= 3) {
                 AppLanguageManager.tr(
-                    "Tajuk perbincangan mestilah antara 3 hingga 160 aksara.",
-                    "Discussion title must be 3 to 160 characters."
+                    "Tajuk perbincangan mestilah sekurang-kurangnya 3 aksara.",
+                    "Discussion title must be at least 3 characters."
                 )
             }
-            require(cleanContent.length <= 4000) {
-                AppLanguageManager.tr(
-                    "Kandungan perbincangan maksimum 4000 aksara.",
-                    "Discussion content maximum 4000 characters."
-                )
-            }
-            if (cleanFileBase64 != null) {
+            if (hasFile) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
                         "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
                         "Only PDF, DOCX, or TXT files are allowed."
                     )
                 }
-                require(cleanFileBase64.length <= 450_000) {
-                    AppLanguageManager.tr(
-                        "Saiz fail melebihi had storan yang dibenarkan.",
-                        "File size exceeds the allowed storage limit."
-                    )
-                }
             }
-            require(cleanContent.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
+            require(cleanContent.isNotEmpty() || cleanBase64 != null || hasFile) {
                 AppLanguageManager.tr(
                     "Perbincangan mesti mempunyai teks, gambar, atau fail.",
                     "Discussion must contain text, an image, or a file."
                 )
             }
-            if (cleanBase64 != null) {
-                require(cleanBase64.length <= 120_000) {
-                    AppLanguageManager.tr(
-                        "Saiz gambar terlalu besar selepas pemampatan.",
-                        "Image size is too large after compression."
-                    )
+
+            val baseInlineBytes = cleanTitle.toByteArray(Charsets.UTF_8).size +
+                cleanContent.toByteArray(Charsets.UTF_8).size +
+                (cleanBase64?.length ?: 0)
+            val shouldChunkNewFile = cleanFileBase64 != null &&
+                (baseInlineBytes + cleanFileBase64.length) > DISCUSSION_INLINE_PAYLOAD_LIMIT
+            require(baseInlineBytes + (if (cleanFileBase64 != null && !shouldChunkNewFile) cleanFileBase64.length else 0) <= DISCUSSION_MAX_SINGLE_DOC_BYTES) {
+                AppLanguageManager.tr(
+                    "Teks dan gambar terlalu besar untuk satu mesej. Sila pendekkan teks atau gunakan gambar lebih kecil.",
+                    "Text and image are too large for a single post. Please shorten the text or use a smaller image."
+                )
+            }
+
+            val docRef = db.collection(COLLECTION_DISCUSSIONS).document(cleanId)
+            val chunksCollection = docRef.collection("file_chunks")
+
+            val (inlineFileBase64, newChunkCount) = when {
+                cleanFileBase64 != null -> {
+                    if (shouldChunkNewFile) {
+                        val fileChunks = cleanFileBase64.chunked(DISCUSSION_FILE_CHUNK_SIZE)
+                        writeDiscussionFileChunks(chunksCollection, uid, fileChunks)
+                        clearStaleDiscussionFileChunks(chunksCollection, fileChunks.size)
+                        null to fileChunks.size
+                    } else {
+                        clearStaleDiscussionFileChunks(chunksCollection, 0)
+                        cleanFileBase64 to 0
+                    }
+                }
+                keepingExistingChunks -> null to existingFileChunkCount
+                else -> {
+                    clearStaleDiscussionFileChunks(chunksCollection, 0)
+                    null to 0
                 }
             }
 
-            db.collection(COLLECTION_DISCUSSIONS).document(cleanId)
-                .update(
-                    mapOf(
-                        "title" to cleanTitle,
-                        "content" to cleanContent,
-                        "imageBase64" to cleanBase64,
-                        "fileName" to cleanFileName,
-                        "fileMimeType" to cleanFileMime,
-                        "fileSizeBytes" to cleanFileSize,
-                        "fileBase64" to cleanFileBase64,
-                        "edited" to true,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            docRef.update(
+                mapOf(
+                    "title" to cleanTitle,
+                    "content" to cleanContent,
+                    "imageBase64" to cleanBase64,
+                    "fileName" to cleanFileName,
+                    "fileMimeType" to cleanFileMime,
+                    "fileSizeBytes" to cleanFileSize,
+                    "fileBase64" to inlineFileBase64,
+                    "fileChunkCount" to newChunkCount,
+                    "edited" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                .await()
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4166,14 +4303,37 @@ class BulletinRepository(
             val replyDocs = runCatching {
                 discussionRef.collection("replies").get().await().documents
             }.getOrDefault(emptyList())
-
-            val batch = db.batch()
-            // Firestore batch limit is 500 writes; reserve 1 slot for deleting the parent discussion doc
-            replyDocs.take(499).forEach { replyDoc ->
-                batch.delete(replyDoc.reference)
+            val postChunkDocs = runCatching {
+                discussionRef.collection("file_chunks").get().await().documents
+            }.getOrDefault(emptyList())
+            val replyChunkDocs = buildList {
+                replyDocs.forEach { replyDoc ->
+                    val chunkCount = replyDoc.getLong("fileChunkCount") ?: 0L
+                    if (chunkCount > 0L) {
+                        val chunks = runCatching {
+                            replyDoc.reference.collection("file_chunks").get().await().documents
+                        }.getOrDefault(emptyList())
+                        addAll(chunks)
+                    }
+                }
             }
-            batch.delete(discussionRef)
-            batch.commit().await()
+
+            val subRefs = buildList {
+                addAll(replyChunkDocs.map { it.reference })
+                addAll(replyDocs.map { it.reference })
+                addAll(postChunkDocs.map { it.reference })
+            }
+
+            // Delete parent discussion + first chunk of subdocs together so !existsAfter(discussion) covers all batches
+            val firstGroup = subRefs.take(450)
+            val firstBatch = db.batch()
+            firstBatch.delete(discussionRef)
+            firstGroup.forEach { firstBatch.delete(it) }
+            firstBatch.commit().await()
+
+            if (subRefs.size > 450) {
+                deleteDocRefsInBatches(subRefs.drop(450))
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4236,27 +4396,15 @@ class BulletinRepository(
             val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
             val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
             val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
-            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it > 0L } else null
             val cleanParentId = parentReplyId?.trim()?.takeIf { it.isNotBlank() }
             val cleanReplyTo = replyToAuthorName?.trim()?.takeIf { it.isNotBlank() }?.take(80)
 
-            require(cleanText.length <= 2000) {
-                AppLanguageManager.tr(
-                    "Balasan maksimum 2000 aksara.",
-                    "Reply maximum 2000 characters."
-                )
-            }
             if (cleanFileBase64 != null) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
                         "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
                         "Only PDF, DOCX, or TXT files are allowed."
-                    )
-                }
-                require(cleanFileBase64.length <= 350_000) {
-                    AppLanguageManager.tr(
-                        "Saiz fail melebihi had storan yang dibenarkan.",
-                        "File size exceeds the allowed storage limit."
                     )
                 }
             }
@@ -4266,13 +4414,22 @@ class BulletinRepository(
                     "Please enter a reply or attach an image / PDF, DOCX, TXT file."
                 )
             }
-            if (cleanBase64 != null) {
-                require(cleanBase64.length <= 100_000) {
-                    AppLanguageManager.tr(
-                        "Saiz gambar terlalu besar selepas pemampatan.",
-                        "Image size is too large after compression."
-                    )
-                }
+
+            val baseInlineBytes = cleanText.toByteArray(Charsets.UTF_8).size +
+                (cleanBase64?.length ?: 0)
+            val shouldChunkFile = cleanFileBase64 != null &&
+                (baseInlineBytes + cleanFileBase64.length) > DISCUSSION_INLINE_PAYLOAD_LIMIT
+            val fileChunks = if (shouldChunkFile && cleanFileBase64 != null) {
+                cleanFileBase64.chunked(DISCUSSION_FILE_CHUNK_SIZE)
+            } else {
+                emptyList()
+            }
+            val inlineFileBase64 = if (shouldChunkFile) null else cleanFileBase64
+            require(baseInlineBytes + (inlineFileBase64?.length ?: 0) <= DISCUSSION_MAX_SINGLE_DOC_BYTES) {
+                AppLanguageManager.tr(
+                    "Teks dan gambar terlalu besar untuk satu balasan. Sila pendekkan teks atau gunakan gambar lebih kecil.",
+                    "Text and image are too large for a single reply. Please shorten the text or use a smaller image."
+                )
             }
 
             val docRef = db.collection(COLLECTION_DISCUSSIONS)
@@ -4290,7 +4447,8 @@ class BulletinRepository(
                 "fileName" to cleanFileName,
                 "fileMimeType" to cleanFileMime,
                 "fileSizeBytes" to cleanFileSize,
-                "fileBase64" to cleanFileBase64,
+                "fileBase64" to inlineFileBase64,
+                "fileChunkCount" to fileChunks.size,
                 "parentReplyId" to cleanParentId,
                 "replyToAuthorName" to cleanReplyTo,
                 "likesCount" to 0L,
@@ -4300,6 +4458,17 @@ class BulletinRepository(
             ).filterValues { it != null }
 
             docRef.set(payload).await()
+            if (fileChunks.isNotEmpty()) {
+                try {
+                    writeDiscussionFileChunks(docRef.collection("file_chunks"), uid, fileChunks)
+                } catch (chunkErr: Exception) {
+                    runCatching {
+                        clearStaleDiscussionFileChunks(docRef.collection("file_chunks"), 0)
+                        docRef.delete().await()
+                    }
+                    throw chunkErr
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4317,75 +4486,93 @@ class BulletinRepository(
         fileName: String? = null,
         fileMimeType: String? = null,
         fileSizeBytes: Long? = null,
-        fileBase64: String? = null
+        fileBase64: String? = null,
+        existingFileChunkCount: Int = 0
     ): Result<Unit> {
         val cleanDiscussionId = discussionId.trim()
         val cleanReplyId = replyId.trim()
         val docPath = "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies/$cleanReplyId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(cleanDiscussionId.isNotBlank() && cleanReplyId.isNotBlank()) {
                 AppLanguageManager.tr("ID balasan tidak sah.", "Invalid reply ID.")
             }
             val cleanText = text.trim()
             val cleanBase64 = imageBase64?.takeIf { it.isNotBlank() }
             val cleanFileBase64 = fileBase64?.takeIf { it.isNotBlank() }
-            val cleanFileName = if (cleanFileBase64 != null) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
-            val cleanFileMime = if (cleanFileBase64 != null) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
-            val cleanFileSize = if (cleanFileBase64 != null) fileSizeBytes?.takeIf { it in 1L..10_485_760L } else null
+            val keepingExistingChunks = cleanFileBase64 == null &&
+                existingFileChunkCount > 0 &&
+                !fileName.isNullOrBlank() &&
+                fileMimeType?.trim() in allowedDiscussionFileMimes
+            val hasFile = cleanFileBase64 != null || keepingExistingChunks
+            val cleanFileName = if (hasFile) fileName?.trim()?.take(180)?.takeIf { it.isNotBlank() } else null
+            val cleanFileMime = if (hasFile) fileMimeType?.trim()?.takeIf { it in allowedDiscussionFileMimes } else null
+            val cleanFileSize = if (hasFile) fileSizeBytes?.takeIf { it > 0L } else null
 
-            require(cleanText.length <= 2000) {
-                AppLanguageManager.tr(
-                    "Balasan maksimum 2000 aksara.",
-                    "Reply maximum 2000 characters."
-                )
-            }
-            if (cleanFileBase64 != null) {
+            if (hasFile) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
                         "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
                         "Only PDF, DOCX, or TXT files are allowed."
                     )
                 }
-                require(cleanFileBase64.length <= 350_000) {
-                    AppLanguageManager.tr(
-                        "Saiz fail melebihi had storan yang dibenarkan.",
-                        "File size exceeds the allowed storage limit."
-                    )
-                }
             }
-            require(cleanText.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
+            require(cleanText.isNotEmpty() || cleanBase64 != null || hasFile) {
                 AppLanguageManager.tr(
                     "Balasan mesti mempunyai teks, gambar, atau fail.",
                     "Reply must contain text, an image, or a file."
                 )
             }
-            if (cleanBase64 != null) {
-                require(cleanBase64.length <= 100_000) {
-                    AppLanguageManager.tr(
-                        "Saiz gambar terlalu besar selepas pemampatan.",
-                        "Image size is too large after compression."
-                    )
-                }
+
+            val baseInlineBytes = cleanText.toByteArray(Charsets.UTF_8).size +
+                (cleanBase64?.length ?: 0)
+            val shouldChunkNewFile = cleanFileBase64 != null &&
+                (baseInlineBytes + cleanFileBase64.length) > DISCUSSION_INLINE_PAYLOAD_LIMIT
+            require(baseInlineBytes + (if (cleanFileBase64 != null && !shouldChunkNewFile) cleanFileBase64.length else 0) <= DISCUSSION_MAX_SINGLE_DOC_BYTES) {
+                AppLanguageManager.tr(
+                    "Teks dan gambar terlalu besar untuk satu balasan. Sila pendekkan teks atau gunakan gambar lebih kecil.",
+                    "Text and image are too large for a single reply. Please shorten the text or use a smaller image."
+                )
             }
 
-            db.collection(COLLECTION_DISCUSSIONS)
+            val replyRef = db.collection(COLLECTION_DISCUSSIONS)
                 .document(cleanDiscussionId)
                 .collection("replies")
                 .document(cleanReplyId)
-                .update(
-                    mapOf(
-                        "text" to cleanText,
-                        "imageBase64" to cleanBase64,
-                        "fileName" to cleanFileName,
-                        "fileMimeType" to cleanFileMime,
-                        "fileSizeBytes" to cleanFileSize,
-                        "fileBase64" to cleanFileBase64,
-                        "edited" to true,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            val chunksCollection = replyRef.collection("file_chunks")
+
+            val (inlineFileBase64, newChunkCount) = when {
+                cleanFileBase64 != null -> {
+                    if (shouldChunkNewFile) {
+                        val fileChunks = cleanFileBase64.chunked(DISCUSSION_FILE_CHUNK_SIZE)
+                        writeDiscussionFileChunks(chunksCollection, uid, fileChunks)
+                        clearStaleDiscussionFileChunks(chunksCollection, fileChunks.size)
+                        null to fileChunks.size
+                    } else {
+                        clearStaleDiscussionFileChunks(chunksCollection, 0)
+                        cleanFileBase64 to 0
+                    }
+                }
+                keepingExistingChunks -> null to existingFileChunkCount
+                else -> {
+                    clearStaleDiscussionFileChunks(chunksCollection, 0)
+                    null to 0
+                }
+            }
+
+            replyRef.update(
+                mapOf(
+                    "text" to cleanText,
+                    "imageBase64" to cleanBase64,
+                    "fileName" to cleanFileName,
+                    "fileMimeType" to cleanFileMime,
+                    "fileSizeBytes" to cleanFileSize,
+                    "fileBase64" to inlineFileBase64,
+                    "fileChunkCount" to newChunkCount,
+                    "edited" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                .await()
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4404,12 +4591,20 @@ class BulletinRepository(
             require(cleanDiscussionId.isNotBlank() && cleanReplyId.isNotBlank()) {
                 AppLanguageManager.tr("ID balasan tidak sah.", "Invalid reply ID.")
             }
-            db.collection(COLLECTION_DISCUSSIONS)
+            val replyRef = db.collection(COLLECTION_DISCUSSIONS)
                 .document(cleanDiscussionId)
                 .collection("replies")
                 .document(cleanReplyId)
-                .delete()
-                .await()
+            val chunkDocs = runCatching {
+                replyRef.collection("file_chunks").get().await().documents
+            }.getOrDefault(emptyList())
+            val firstBatch = db.batch()
+            firstBatch.delete(replyRef)
+            chunkDocs.take(450).forEach { firstBatch.delete(it.reference) }
+            firstBatch.commit().await()
+            if (chunkDocs.size > 450) {
+                deleteDocRefsInBatches(chunkDocs.drop(450).map { it.reference })
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4553,5 +4748,9 @@ class BulletinRepository(
         const val COLLECTION_INFO_ENTRIES = "info_entries"
         const val COLLECTION_INFO_CHECKLIST_ITEMS = "info_checklist_items"
         const val COLLECTION_DISCUSSIONS = "discussions"
+        private const val DISCUSSION_FILE_CHUNK_SIZE = 650_000
+        private const val DISCUSSION_INLINE_PAYLOAD_LIMIT = 700_000
+        private const val DISCUSSION_MAX_SINGLE_DOC_BYTES = 920_000
+        private const val DISCUSSION_CHUNK_WRITE_BATCH_DOCS = 6
     }
 }

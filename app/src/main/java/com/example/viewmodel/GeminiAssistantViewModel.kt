@@ -10,6 +10,7 @@ import com.example.data.DiscussionPost
 import com.example.data.DiscussionReply
 import com.example.data.InfoEntry
 import com.example.data.NewsArticle
+import com.example.data.PedomanDevotional
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.google.firebase.Firebase
@@ -82,6 +83,13 @@ data class DiscussionAiUiState(
     val errorMessage: String? = null
 )
 
+data class PedomanAiUiState(
+    val dateKey: String? = null,
+    val isLoading: Boolean = false,
+    val text: String = "",
+    val errorMessage: String? = null
+)
+
 data class GeminiChatMessage(
     val id: String,
     val isUser: Boolean,
@@ -125,6 +133,18 @@ class GeminiAssistantViewModel : ViewModel() {
                 Summarize community discussion threads clearly, neutrally, and concisely without inventing facts or opinions.
                 Capture the main question or topic, key points or perspectives shared in replies, and any conclusions or action items.
                 Use clean, readable bullet formatting.
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val pedomanSystemInstruction: Content by lazy {
+        content {
+            text(
+                """
+                You are a warm, respectful devotional summary assistant for the Gereja SIB Toburon app.
+                Summarize Christian daily devotionals accurately and concisely without inventing Bible verses, facts, or doctrine not present in the provided text.
+                Use clean, plain readable formatting with clear headings and concise bullet points.
                 """.trimIndent()
             )
         }
@@ -192,6 +212,22 @@ class GeminiAssistantViewModel : ViewModel() {
         )
     }
 
+    private val primaryPedomanModel by lazy {
+        createModel(
+            modelName = PRIMARY_MODEL_NAME,
+            level = ThinkingLevel.LOW,
+            systemInstruction = pedomanSystemInstruction
+        )
+    }
+
+    private val fallbackPedomanModel by lazy {
+        createModel(
+            modelName = FALLBACK_MODEL_NAME,
+            level = ThinkingLevel.MINIMAL,
+            systemInstruction = pedomanSystemInstruction
+        )
+    }
+
     private val _messages = MutableStateFlow<List<GeminiChatMessage>>(emptyList())
     val messages: StateFlow<List<GeminiChatMessage>> = _messages.asStateFlow()
 
@@ -203,6 +239,9 @@ class GeminiAssistantViewModel : ViewModel() {
 
     private val _discussionAiState = MutableStateFlow(DiscussionAiUiState())
     val discussionAiState: StateFlow<DiscussionAiUiState> = _discussionAiState.asStateFlow()
+
+    private val _pedomanAiState = MutableStateFlow(PedomanAiUiState())
+    val pedomanAiState: StateFlow<PedomanAiUiState> = _pedomanAiState.asStateFlow()
 
     // Explicit multi-turn history sent to Gemini (excludes transient error states)
     private val modelHistory = mutableListOf<Content>()
@@ -663,6 +702,138 @@ class GeminiAssistantViewModel : ViewModel() {
 
     fun clearDiscussionAiState() {
         _discussionAiState.value = DiscussionAiUiState()
+    }
+
+    fun summarizePedoman(devotional: PedomanDevotional) {
+        val currentState = _pedomanAiState.value
+        if (currentState.dateKey == devotional.dateKey && currentState.isLoading) {
+            return
+        }
+
+        val appLang = AppLanguageManager.current()
+        val devotionalText = buildString {
+            appendLine("Title: ${devotional.title}")
+            appendLine("Date: ${devotional.displayDate}")
+            if (devotional.bibleReading.isNotBlank()) {
+                appendLine("Bible Reading: ${devotional.bibleReading}")
+            }
+            if (devotional.bibleVerseQuote.isNotBlank()) {
+                appendLine("Key Verse: ${devotional.bibleVerseQuote}")
+            }
+            if (devotional.bodyParagraphs.isNotEmpty()) {
+                appendLine("\n[Main Devotional]")
+                devotional.bodyParagraphs.forEach { appendLine(it) }
+            }
+            if (devotional.prayerOrInsight.isNotBlank()) {
+                appendLine("\n[Closing Prayer]")
+                appendLine(devotional.prayerOrInsight)
+            }
+            if (devotional.ilhamParagraphs.isNotEmpty()) {
+                appendLine("\n[${devotional.ilhamHeading.ifBlank { "ILHAM" }}]")
+                devotional.ilhamParagraphs.forEach { appendLine(it) }
+            }
+            if (devotional.author.isNotBlank()) {
+                appendLine("Author: ${devotional.author}")
+            }
+        }.trim()
+
+        val prompt = if (appLang == AppLanguage.EN) {
+            """
+            Summarize the following Pedoman Harian daily devotional clearly and concisely in English:
+            1. Core Theme (1-2 sentences capturing the main message)
+            2. Key Takeaways (3 concise bullet points including insight from ILHAM if present)
+            3. Daily Reflection / Application (1 brief practical takeaway aligned with the closing prayer)
+
+            $devotionalText
+            """.trimIndent()
+        } else {
+            """
+            Ringkaskan renungan Pedoman Harian berikut secara jelas, padat dan mudah difahami dalam Bahasa Melayu:
+            1. Inti Renungan (1-2 ayat tentang mesej utama)
+            2. Poin Utama (3 poin ringkas termasuk pengajaran daripada bahagian ILHAM jika ada)
+            3. Aplikasi Harian (1 langkah atau renungan praktikal selaras dengan doa penutup)
+
+            $devotionalText
+            """.trimIndent()
+        }
+
+        viewModelScope.launch {
+            _pedomanAiState.value = PedomanAiUiState(
+                dateKey = devotional.dateKey,
+                isLoading = true,
+                text = "",
+                errorMessage = null
+            )
+            try {
+                val resultText = runWithFallback(
+                    primary = primaryPedomanModel,
+                    fallback = fallbackPedomanModel
+                ) { model ->
+                    val buffer = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                            _pedomanAiState.value = PedomanAiUiState(
+                                dateKey = devotional.dateKey,
+                                isLoading = true,
+                                text = buffer.toString(),
+                                errorMessage = null
+                            )
+                        }
+                    }
+                    buffer.toString()
+                }
+
+                if (resultText.isNotBlank()) {
+                    _pedomanAiState.value = PedomanAiUiState(
+                        dateKey = devotional.dateKey,
+                        isLoading = false,
+                        text = resultText,
+                        errorMessage = null
+                    )
+                } else {
+                    _pedomanAiState.value = PedomanAiUiState(
+                        dateKey = devotional.dateKey,
+                        isLoading = false,
+                        text = "",
+                        errorMessage = AppLanguageManager.tr(
+                            "Gemini mengembalikan jawapan kosong.",
+                            "Gemini returned an empty response."
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Pedoman AI summary timed out after fallback attempt", e)
+                _pedomanAiState.value = PedomanAiUiState(
+                    dateKey = devotional.dateKey,
+                    isLoading = false,
+                    text = "",
+                    errorMessage = AppLanguageManager.tr(
+                        "Permintaan AI tamat masa. Sila cuba lagi.",
+                        "AI request timed out. Please try again."
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Pedoman AI summary failed", e)
+                _pedomanAiState.value = PedomanAiUiState(
+                    dateKey = devotional.dateKey,
+                    isLoading = false,
+                    text = "",
+                    errorMessage = formatGeminiErrorMessage(
+                        e = e,
+                        fallbackBm = "Gagal meringkaskan renungan dengan Gemini AI.",
+                        fallbackEn = "Failed to summarize devotional with Gemini AI."
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearPedomanAiState() {
+        _pedomanAiState.value = PedomanAiUiState()
     }
 
     private fun buildDiscussionTranscript(

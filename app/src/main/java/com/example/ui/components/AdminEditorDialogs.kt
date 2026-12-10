@@ -49,8 +49,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -65,7 +63,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -1294,31 +1291,20 @@ fun AdminScheduleEditorDialog(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = selectedDateMillis
-        )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            selectedDateMillis = millis
-                            dateLabel = formatScheduleDateLabel(millis, lang)
-                            validationError = null
-                        }
-                        showDatePicker = false
-                    }
-                ) {
-                    Text(tr("Pilih", "Select"))
-                }
+        val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+        ExpressiveCalendarDatePickerDialog(
+            title = tr("Pilih Tarikh Jadual", "Select Schedule Date"),
+            initialSelectedDateMillis = selectedDateMillis,
+            yearRange = (currentYear - 2)..(currentYear + 5),
+            confirmLabel = tr("Pilih", "Select"),
+            onConfirm = { millis ->
+                selectedDateMillis = millis
+                dateLabel = formatScheduleDateLabel(millis, lang)
+                validationError = null
+                showDatePicker = false
             },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text(tr("Batal", "Cancel")) }
-            }
-        ) {
-            DatePicker(state = datePickerState)
-        }
+            onDismiss = { showDatePicker = false }
+        )
     }
 
     if (showStartTimePicker) {

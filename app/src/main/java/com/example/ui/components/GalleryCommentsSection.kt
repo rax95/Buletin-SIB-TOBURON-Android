@@ -328,8 +328,9 @@ private fun GalleryCommentCard(
                 }
             }
 
-            Text(
+            LinkifiedText(
                 text = comment.text,
+                linkColor = Color(0xFFF2B86B),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.92f)
             )
