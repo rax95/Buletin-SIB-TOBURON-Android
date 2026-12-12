@@ -309,7 +309,7 @@ private fun NewsCommentCard(
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("delete_news_comment_${comment.id}")
                     ) {
                         Icon(

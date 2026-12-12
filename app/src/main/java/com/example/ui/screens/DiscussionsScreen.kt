@@ -166,7 +166,7 @@ fun DiscussionsScreen(
         existingFileChunkCount: Int,
         onComplete: () -> Unit
     ) -> Unit,
-    onDeleteReply: (discussionId: String, replyId: String) -> Unit,
+    onDeleteReply: (discussionId: String, replyId: String, onDone: () -> Unit) -> Unit,
     onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     discussionAiState: DiscussionAiUiState = DiscussionAiUiState(),
@@ -422,7 +422,7 @@ fun DiscussionsScreen(
 
     pendingDeleteDiscussion?.let { postToDelete ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteDiscussion = null },
+            onDismissRequest = { if (!isBusy) pendingDeleteDiscussion = null },
             title = { Text(tr("Padam Perbincangan?", "Delete Discussion?")) },
             text = {
                 Text(
@@ -438,21 +438,27 @@ fun DiscussionsScreen(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
+                    enabled = !isBusy,
                     onClick = {
                         val targetId = postToDelete.id
-                        pendingDeleteDiscussion = null
                         onDeleteDiscussion(targetId) {
+                            pendingDeleteDiscussion = null
                             if (selectedDiscussionId == targetId) {
                                 selectedDiscussionId = null
                             }
                         }
-                    }
+                    },
+                    modifier = Modifier.testTag("confirm_delete_discussion_button")
                 ) {
                     Text(tr("Padam", "Delete"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteDiscussion = null }) {
+                TextButton(
+                    onClick = { pendingDeleteDiscussion = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_discussion_button")
+                ) {
                     Text(tr("Batal", "Cancel"))
                 }
             }
@@ -461,7 +467,7 @@ fun DiscussionsScreen(
 
     pendingDeleteReply?.let { replyToDelete ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteReply = null },
+            onDismissRequest = { if (!isBusy) pendingDeleteReply = null },
             title = { Text(tr("Padam Balasan?", "Delete Reply?")) },
             text = {
                 Text(
@@ -477,19 +483,26 @@ fun DiscussionsScreen(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
+                    enabled = !isBusy,
                     onClick = {
-                        pendingDeleteReply = null
                         onDeleteReply(
                             replyToDelete.discussionId.ifBlank { selectedDiscussion?.id ?: selectedDiscussionId.orEmpty() },
                             replyToDelete.id
-                        )
-                    }
+                        ) {
+                            pendingDeleteReply = null
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_delete_reply_button")
                 ) {
                     Text(tr("Padam", "Delete"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteReply = null }) {
+                TextButton(
+                    onClick = { pendingDeleteReply = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_reply_button")
+                ) {
                     Text(tr("Batal", "Cancel"))
                 }
             }

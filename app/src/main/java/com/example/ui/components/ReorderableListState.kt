@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.os.SystemClock
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -15,6 +16,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
@@ -80,6 +82,7 @@ class ReorderableListState<T, K : Any>(
     }
 
     fun startDrag(key: K) {
+        if (draggingKey != null) return
         if (displayItems.none { keySelector(it) == key }) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         draggingKey = key
@@ -218,16 +221,19 @@ fun <T, K : Any> rememberReorderableListState(
     val autoScrollEdgePx = with(density) { 64.dp.toPx() }
     val maxAutoScrollSpeedPx = with(density) { 14.dp.toPx() }
 
+    val currentCanSwap by rememberUpdatedState(canSwap)
+    val currentOnReorderCommitted by rememberUpdatedState(onReorderCommitted)
+
     val state = remember(lazyListState, haptic, coroutineScope, autoScrollEdgePx, maxAutoScrollSpeedPx) {
         ReorderableListState(
             lazyListState = lazyListState,
             keySelector = keySelector,
-            canSwap = canSwap,
+            canSwap = { from, to -> currentCanSwap(from, to) },
             haptic = haptic,
             coroutineScope = coroutineScope,
             autoScrollEdgePx = autoScrollEdgePx,
             maxAutoScrollSpeedPx = maxAutoScrollSpeedPx,
-            onReorderCommitted = onReorderCommitted
+            onReorderCommitted = { reordered -> currentOnReorderCommitted(reordered) }
         )
     }
 
@@ -267,6 +273,32 @@ fun <T, K : Any> Modifier.longPressDragToReorder(
             onDrag = { change, dragAmount ->
                 change.consume()
                 state.onDragBy(dragAmount.y)
+            },
+            onDragEnd = {
+                state.endDrag(cancelled = false)
+            },
+            onDragCancel = {
+                state.endDrag(cancelled = true)
+            }
+        )
+    }
+}
+
+fun <T, K : Any> Modifier.dragHandleToReorder(
+    state: ReorderableListState<T, K>,
+    key: K,
+    enabled: Boolean
+): Modifier = if (!enabled) {
+    this
+} else {
+    this.pointerInput(key, enabled) {
+        detectVerticalDragGestures(
+            onDragStart = {
+                state.startDrag(key)
+            },
+            onVerticalDrag = { change, dragAmount ->
+                change.consume()
+                state.onDragBy(dragAmount)
             },
             onDragEnd = {
                 state.endDrag(cancelled = false)

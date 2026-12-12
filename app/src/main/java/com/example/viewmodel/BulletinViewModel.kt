@@ -969,8 +969,17 @@ class BulletinViewModel(
         }
     }
 
-    fun deleteNews(newsId: String) {
-        runMutation(AppLanguageManager.tr("Berita telah dipadam.", "News item deleted.")) {
+    fun deleteNews(newsId: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Berita telah dipadam.", "News item deleted."),
+            onComplete = {
+                if (_activeNewsArticleId.value == newsId) {
+                    _activeNewsArticleId.value = null
+                }
+                onComplete()
+            }
+        ) {
             repository.deleteNews(newsId)
         }
     }
@@ -1047,22 +1056,13 @@ class BulletinViewModel(
         }
     }
 
-    fun deleteNewsComment(newsId: String, commentId: String) {
+    fun deleteNewsComment(newsId: String, commentId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
-        viewModelScope.launch {
-            val result = repository.deleteNewsComment(newsId, commentId)
-            result.onSuccess {
-                _snackbarMessage.tryEmit(
-                    AppLanguageManager.tr("Komen telah dipadam.", "Comment deleted.")
-                )
-            }.onFailure { err ->
-                _snackbarMessage.tryEmit(
-                    err.localizedMessage ?: AppLanguageManager.tr(
-                        "Gagal memadam komen.",
-                        "Failed to delete comment."
-                    )
-                )
-            }
+        runMutation(
+            successMessage = AppLanguageManager.tr("Komen telah dipadam.", "Comment deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteNewsComment(newsId, commentId)
         }
     }
 
@@ -1127,8 +1127,12 @@ class BulletinViewModel(
         }
     }
 
-    fun deleteSchedule(scheduleId: String) {
-        runMutation(AppLanguageManager.tr("Jadual kegiatan telah dipadam.", "Activity schedule deleted.")) {
+    fun deleteSchedule(scheduleId: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Jadual kegiatan telah dipadam.", "Activity schedule deleted."),
+            onComplete = onComplete
+        ) {
             repository.deleteSchedule(scheduleId)
         }
     }
@@ -1152,7 +1156,7 @@ class BulletinViewModel(
         }
     }
 
-    fun toggleScheduleFeaturedInNews(schedule: ChurchSchedule) {
+    fun toggleScheduleFeaturedInNews(schedule: ChurchSchedule, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
         val nextFeatured = !schedule.featuredInNews
         val message = if (nextFeatured) {
@@ -1166,7 +1170,7 @@ class BulletinViewModel(
                 "Activity removed from the Main tab."
             )
         }
-        runMutation(message) {
+        runMutation(message, onComplete = onComplete) {
             repository.setScheduleFeaturedInNews(schedule.id, nextFeatured)
         }
     }
@@ -1235,8 +1239,17 @@ class BulletinViewModel(
         }
     }
 
-    fun deleteGalleryPhoto(photoId: String) {
-        runMutation(AppLanguageManager.tr("Foto telah dipadam daripada galeri.", "Photo deleted from gallery.")) {
+    fun deleteGalleryPhoto(photoId: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Foto telah dipadam daripada galeri.", "Photo deleted from gallery."),
+            onComplete = {
+                if (_activeGalleryPhotoId.value == photoId) {
+                    _activeGalleryPhotoId.value = null
+                }
+                onComplete()
+            }
+        ) {
             repository.deleteGalleryPhoto(photoId)
         }
     }
@@ -1318,26 +1331,22 @@ class BulletinViewModel(
         }
     }
 
-    fun deleteGalleryComment(photoId: String, commentId: String) {
+    fun deleteGalleryComment(photoId: String, commentId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
-        viewModelScope.launch {
-            val result = repository.deleteGalleryComment(photoId, commentId)
-            result.onSuccess {
-                _snackbarMessage.tryEmit(
-                    AppLanguageManager.tr("Komen telah dipadam.", "Comment deleted.")
-                )
-            }.onFailure { err ->
-                _snackbarMessage.tryEmit(
-                    err.localizedMessage ?: AppLanguageManager.tr(
-                        "Gagal memadam komen.",
-                        "Failed to delete comment."
-                    )
-                )
-            }
+        runMutation(
+            successMessage = AppLanguageManager.tr("Komen telah dipadam.", "Comment deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteGalleryComment(photoId, commentId)
         }
     }
 
-    fun toggleBookmark(itemId: String, itemType: String, title: String) {
+    fun toggleBookmark(
+        itemId: String,
+        itemType: String,
+        title: String,
+        onComplete: () -> Unit = {}
+    ) {
         if (isGuest) {
             _snackbarMessage.tryEmit(
                 AppLanguageManager.tr(
@@ -1364,6 +1373,7 @@ class BulletinViewModel(
                         )
                     }
                 )
+                onComplete()
             }.onFailure { err ->
                 _snackbarMessage.tryEmit(
                     err.localizedMessage ?: AppLanguageManager.tr(
@@ -1432,8 +1442,12 @@ class BulletinViewModel(
         }
     }
 
-    fun removeAdminMember(targetUid: String) {
-        runMutation(AppLanguageManager.tr("Akses admin pengurus telah ditarik balik.", "Admin access revoked.")) {
+    fun removeAdminMember(targetUid: String, onComplete: () -> Unit = {}) {
+        if (!isAdmin.value) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Akses admin pengurus telah ditarik balik.", "Admin access revoked."),
+            onComplete = onComplete
+        ) {
             repository.removeAdminMember(targetUid)
         }
     }
@@ -1741,12 +1755,14 @@ class BulletinViewModel(
 
     fun deleteNewsCategory(code: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
-        if (_selectedNewsCategory.value.equals(code, ignoreCase = true)) {
-            _selectedNewsCategory.value = null
-        }
         runMutation(
             successMessage = AppLanguageManager.tr("Kategori berita dipadam.", "News category deleted."),
-            onComplete = onComplete
+            onComplete = {
+                if (_selectedNewsCategory.value.equals(code, ignoreCase = true)) {
+                    _selectedNewsCategory.value = null
+                }
+                onComplete()
+            }
         ) {
             repository.deleteCategoryItem(
                 collection = BulletinRepository.COLLECTION_NEWS_CATEGORIES,
@@ -1781,12 +1797,14 @@ class BulletinViewModel(
 
     fun deleteScheduleCategory(code: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
-        if (_selectedScheduleCategory.value.equals(code, ignoreCase = true)) {
-            _selectedScheduleCategory.value = null
-        }
         runMutation(
             successMessage = AppLanguageManager.tr("Kategori jadual dipadam.", "Schedule category deleted."),
-            onComplete = onComplete
+            onComplete = {
+                if (_selectedScheduleCategory.value.equals(code, ignoreCase = true)) {
+                    _selectedScheduleCategory.value = null
+                }
+                onComplete()
+            }
         ) {
             repository.deleteCategoryItem(
                 collection = BulletinRepository.COLLECTION_SCHEDULE_CATEGORIES,
@@ -1821,18 +1839,74 @@ class BulletinViewModel(
 
     fun deleteGalleryCategory(code: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
-        if (_selectedGalleryCategory.value.equals(code, ignoreCase = true)) {
-            _selectedGalleryCategory.value = null
-        }
         runMutation(
             successMessage = AppLanguageManager.tr("Kategori galeri dipadam.", "Photo gallery category deleted."),
-            onComplete = onComplete
+            onComplete = {
+                if (_selectedGalleryCategory.value.equals(code, ignoreCase = true)) {
+                    _selectedGalleryCategory.value = null
+                }
+                onComplete()
+            }
         ) {
             repository.deleteCategoryItem(
                 collection = BulletinRepository.COLLECTION_GALLERY_CATEGORIES,
                 defaults = GalleryCategory.defaultCategoryItems(),
                 code = code
             )
+        }
+    }
+
+    fun reorderNewsCategories(orderedCodes: List<String>) {
+        if (!isAdmin.value || orderedCodes.isEmpty()) return
+        viewModelScope.launch {
+            repository.reorderCategories(
+                collection = BulletinRepository.COLLECTION_NEWS_CATEGORIES,
+                defaults = NewsCategory.defaultCategoryItems(),
+                orderedCodes = orderedCodes
+            ).onFailure { err ->
+                _snackbarMessage.tryEmit(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal mengemas kini susunan kategori Utama.",
+                        "Failed to update Main category order."
+                    )
+                )
+            }
+        }
+    }
+
+    fun reorderScheduleCategories(orderedCodes: List<String>) {
+        if (!isAdmin.value || orderedCodes.isEmpty()) return
+        viewModelScope.launch {
+            repository.reorderCategories(
+                collection = BulletinRepository.COLLECTION_SCHEDULE_CATEGORIES,
+                defaults = ScheduleCategory.defaultCategoryItems(),
+                orderedCodes = orderedCodes
+            ).onFailure { err ->
+                _snackbarMessage.tryEmit(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal mengemas kini susunan kategori Jadual.",
+                        "Failed to update Schedule category order."
+                    )
+                )
+            }
+        }
+    }
+
+    fun reorderGalleryCategories(orderedCodes: List<String>) {
+        if (!isAdmin.value || orderedCodes.isEmpty()) return
+        viewModelScope.launch {
+            repository.reorderCategories(
+                collection = BulletinRepository.COLLECTION_GALLERY_CATEGORIES,
+                defaults = GalleryCategory.defaultCategoryItems(),
+                orderedCodes = orderedCodes
+            ).onFailure { err ->
+                _snackbarMessage.tryEmit(
+                    err.localizedMessage ?: AppLanguageManager.tr(
+                        "Gagal mengemas kini susunan kategori Galeri.",
+                        "Failed to update Gallery category order."
+                    )
+                )
+            }
         }
     }
 
@@ -2173,13 +2247,14 @@ class BulletinViewModel(
         }
     }
 
-    fun resetChecklistSection(sectionId: String) {
+    fun resetChecklistSection(sectionId: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr(
                 "Semua tanda checklist telah ditetapkan semula.",
                 "All checklist marks have been reset."
-            )
+            ),
+            onComplete = onComplete
         ) {
             repository.resetChecklistSection(sectionId)
         }
@@ -2444,22 +2519,13 @@ class BulletinViewModel(
         }
     }
 
-    fun deleteDiscussionReply(discussionId: String, replyId: String) {
+    fun deleteDiscussionReply(discussionId: String, replyId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
-        viewModelScope.launch {
-            val result = repository.deleteDiscussionReply(discussionId, replyId)
-            result.onSuccess {
-                _snackbarMessage.tryEmit(
-                    AppLanguageManager.tr("Balasan telah dipadam.", "Reply deleted.")
-                )
-            }.onFailure { err ->
-                _snackbarMessage.tryEmit(
-                    err.localizedMessage ?: AppLanguageManager.tr(
-                        "Gagal memadam balasan.",
-                        "Failed to delete reply."
-                    )
-                )
-            }
+        runMutation(
+            successMessage = AppLanguageManager.tr("Balasan telah dipadam.", "Reply deleted."),
+            onComplete = onComplete
+        ) {
+            repository.deleteDiscussionReply(discussionId, replyId)
         }
     }
 

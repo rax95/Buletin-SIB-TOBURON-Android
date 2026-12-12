@@ -98,7 +98,7 @@ fun AdminMainThemeView(
         christmasMode: Boolean
     ) -> Unit,
     onToggleChristmasMode: (Boolean) -> Unit,
-    onResetTheme: () -> Unit,
+    onResetTheme: (onDone: () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -123,6 +123,7 @@ fun AdminMainThemeView(
     var isEncodingPhoto by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var pendingConfirmResetTheme by remember { mutableStateOf(false) }
 
     fun handlePickedUri(uri: Uri?) {
         if (uri == null) return
@@ -636,14 +637,7 @@ fun AdminMainThemeView(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                imageBase64 = null
-                                imageUrl = ""
-                                taglineMs = ""
-                                taglineEn = ""
-                                christmasMode = false
-                                statusNote = null
-                                validationError = null
-                                onResetTheme()
+                                pendingConfirmResetTheme = true
                             },
                             enabled = !isBusy && !isEncodingPhoto,
                             shape = RoundedCornerShape(14.dp),
@@ -679,7 +673,7 @@ fun AdminMainThemeView(
                                     return@Button
                                 }
                                 if (!hasDraftCustomTheme) {
-                                    onResetTheme()
+                                    onResetTheme {}
                                 } else {
                                     onSaveTheme(
                                         trimmedUrl.takeIf { it.isNotEmpty() },
@@ -705,6 +699,54 @@ fun AdminMainThemeView(
 
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (pendingConfirmResetTheme) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingConfirmResetTheme = false },
+            title = { Text(tr("Tetapkan Semula Tema?", "Reset Theme to Default?")) },
+            text = {
+                Text(
+                    tr(
+                        "Tindakan ini akan memadam gambar tema tersuai, teks tema, dan mod Krismas kepada tetapan asal gereja.",
+                        "This will clear the custom theme image, theme text, and Christmas mode back to default church settings."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResetTheme {
+                            imageBase64 = null
+                            imageUrl = ""
+                            taglineMs = ""
+                            taglineEn = ""
+                            christmasMode = false
+                            statusNote = null
+                            validationError = null
+                            pendingConfirmResetTheme = false
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_reset_main_theme_button")
+                ) {
+                    Text(tr("Tetap Semula", "Reset"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingConfirmResetTheme = false },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_reset_main_theme_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
     }
 }
 
@@ -963,8 +1005,9 @@ fun AdminNewsPresetsView(
                 Button(
                     onClick = {
                         val code = toDelete.resolvedCode()
-                        pendingDeletePreset = null
-                        onDeletePreset(code) {}
+                        onDeletePreset(code) {
+                            pendingDeletePreset = null
+                        }
                     },
                     enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(

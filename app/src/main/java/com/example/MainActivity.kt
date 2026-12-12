@@ -1391,6 +1391,7 @@ private fun BuletinMainShell(
                                 onSelectCategory = viewModel::selectNewsCategory,
                                 onSaveCategory = viewModel::saveNewsCategory,
                                 onDeleteCategory = viewModel::deleteNewsCategory,
+                                onReorderCategories = viewModel::reorderNewsCategories,
                                 onToggleBookmark = { article ->
                                     viewModel.toggleBookmark(article.id, "NEWS", article.title)
                                 },
@@ -1398,7 +1399,9 @@ private fun BuletinMainShell(
                                 onPostComment = { newsId, text, parentId, replyToName, onDone ->
                                     viewModel.postNewsComment(newsId, text, parentId, replyToName, onDone)
                                 },
-                                onDeleteComment = viewModel::deleteNewsComment,
+                                onDeleteComment = { newsId, commentId, onDone ->
+                                    viewModel.deleteNewsComment(newsId, commentId, onDone)
+                                },
                                 onDetailVisibilityChange = { visible ->
                                     isViewingNewsDetail = visible
                                 },
@@ -1406,14 +1409,16 @@ private fun BuletinMainShell(
                                     focusedScheduleId = schedule.id
                                     currentTab = BulletinTab.SCHEDULES
                                 },
-                                onRemoveFeaturedSchedule = viewModel::toggleScheduleFeaturedInNews,
+                                onRemoveFeaturedSchedule = { schedule, onDone ->
+                                    viewModel.toggleScheduleFeaturedInNews(schedule, onDone)
+                                },
                                 onTogglePinNews = viewModel::toggleNewsPinned,
                                 onEditNews = { article ->
                                     editingNews = article
                                     showNewsEditor = true
                                 },
-                                onDeleteNews = { article ->
-                                    viewModel.deleteNews(article.id)
+                                onDeleteNews = { article, onDone ->
+                                    viewModel.deleteNews(article.id, onDone)
                                 },
                                 onAddNews = {
                                     editingNews = null
@@ -1454,6 +1459,7 @@ private fun BuletinMainShell(
                                 onSelectCategory = viewModel::selectScheduleCategory,
                                 onSaveCategory = viewModel::saveScheduleCategory,
                                 onDeleteCategory = viewModel::deleteScheduleCategory,
+                                onReorderCategories = viewModel::reorderScheduleCategories,
                                 onToggleBookmark = { schedule ->
                                     viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
                                 },
@@ -1472,8 +1478,8 @@ private fun BuletinMainShell(
                                     editingSchedule = schedule
                                     showScheduleEditor = true
                                 },
-                                onDeleteSchedule = { schedule ->
-                                    viewModel.deleteSchedule(schedule.id)
+                                onDeleteSchedule = { schedule, onDone ->
+                                    viewModel.deleteSchedule(schedule.id, onDone)
                                 },
                                 onAddSchedule = {
                                     editingSchedule = null
@@ -1515,8 +1521,8 @@ private fun BuletinMainShell(
                                         infoSectionTypeToCreate = section.resolvedSectionType()
                                         showInfoSectionEditor = true
                                     },
-                                    onDeleteSection = { section ->
-                                        viewModel.deleteInfoSection(section.resolvedCode())
+                                    onDeleteSection = { section, onDone ->
+                                        viewModel.deleteInfoSection(section.resolvedCode(), onDone)
                                     },
                                     onAddEntry = { sectionId ->
                                         editingInfoEntry = null
@@ -1529,8 +1535,8 @@ private fun BuletinMainShell(
                                         showInfoEntryEditor = true
                                     },
                                     onTogglePinEntry = viewModel::toggleInfoEntryPinned,
-                                    onDeleteEntry = { entry ->
-                                        viewModel.deleteInfoEntry(entry.id)
+                                    onDeleteEntry = { entry, onDone ->
+                                        viewModel.deleteInfoEntry(entry.id, onDone)
                                     },
                                     onAddChecklistItem = { sectionId ->
                                         editingChecklistItem = null
@@ -1553,9 +1559,11 @@ private fun BuletinMainShell(
                                         showChecklistItemEditor = true
                                     },
                                     onToggleChecklistItem = viewModel::toggleChecklistItemChecked,
-                                    onResetChecklistSection = viewModel::resetChecklistSection,
-                                    onDeleteChecklistItem = { item ->
-                                        viewModel.deleteChecklistItem(item.id)
+                                    onResetChecklistSection = { sectionId, onDone ->
+                                        viewModel.resetChecklistSection(sectionId, onDone)
+                                    },
+                                    onDeleteChecklistItem = { item, onDone ->
+                                        viewModel.deleteChecklistItem(item.id, onDone)
                                     },
                                     onReorderSections = viewModel::reorderInfoSections,
                                     onReorderEntries = viewModel::reorderInfoEntries,
@@ -1582,6 +1590,7 @@ private fun BuletinMainShell(
                                 onSelectCategory = viewModel::selectGalleryCategory,
                                 onSaveCategory = viewModel::saveGalleryCategory,
                                 onDeleteCategory = viewModel::deleteGalleryCategory,
+                                onReorderCategories = viewModel::reorderGalleryCategories,
                                 onToggleLike = { photo ->
                                     viewModel.togglePhotoLike(photo.id)
                                 },
@@ -1589,7 +1598,9 @@ private fun BuletinMainShell(
                                 onPostComment = { photoId, text, parentId, replyToName, onDone ->
                                     viewModel.postGalleryComment(photoId, text, parentId, replyToName, onDone)
                                 },
-                                onDeleteComment = viewModel::deleteGalleryComment,
+                                onDeleteComment = { photoId, commentId, onDone ->
+                                    viewModel.deleteGalleryComment(photoId, commentId, onDone)
+                                },
                                 onDetailVisibilityChange = { visible ->
                                     isViewingGalleryDetail = visible
                                 },
@@ -1597,8 +1608,8 @@ private fun BuletinMainShell(
                                     editingPhoto = photo
                                     showPhotoEditor = true
                                 },
-                                onDeletePhoto = { photo ->
-                                    viewModel.deleteGalleryPhoto(photo.id)
+                                onDeletePhoto = { photo, onDone ->
+                                    viewModel.deleteGalleryPhoto(photo.id, onDone)
                                 },
                                 onAddPhoto = {
                                     editingPhoto = null
@@ -1701,15 +1712,17 @@ private fun BuletinMainShell(
                                         )
                                     },
                                     onToggleChristmasMode = viewModel::setChristmasThemeMode,
-                                    onResetMainTheme = {
-                                        viewModel.resetMainThemeConfig()
+                                    onResetMainTheme = { onDone ->
+                                        viewModel.resetMainThemeConfig(onDone)
                                     },
                                     onSaveNewsCoverPreset = viewModel::saveNewsCoverPreset,
                                     onDeleteNewsCoverPreset = viewModel::deleteNewsCoverPreset,
                                     onOpenAddAdminDialog = {
                                         showAddAdminDialog = true
                                     },
-                                    onRemoveAdminMember = viewModel::removeAdminMember,
+                                    onRemoveAdminMember = { uid, onDone ->
+                                        viewModel.removeAdminMember(uid, onDone)
+                                    },
                                     onCopyUid = { targetUid ->
                                         clipboard.setText(AnnotatedString(targetUid))
                                         viewModel.showSnackbar(
@@ -1793,8 +1806,8 @@ private fun BuletinMainShell(
                                         currentTab = BulletinTab.NEWS
                                     }
                                 },
-                                onRemoveBookmark = { bm ->
-                                    viewModel.toggleBookmark(bm.itemId, bm.itemType, bm.title)
+                                onRemoveBookmark = { bm, onDone ->
+                                    viewModel.toggleBookmark(bm.itemId, bm.itemType, bm.title, onDone)
                                 },
                                 onOpenUpdateNotice = { forceShowUpdateDialog = true },
                                 onUidCopied = {

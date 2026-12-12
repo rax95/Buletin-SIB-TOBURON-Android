@@ -49,6 +49,9 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -127,6 +131,7 @@ fun GalleryScreen(
     onSelectCategory: (String?) -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
+    onReorderCategories: (orderedCodes: List<String>) -> Unit = {},
     onToggleLike: (GalleryPhoto) -> Unit,
     onObserveComments: (String?) -> Unit,
     onPostComment: (
@@ -136,10 +141,10 @@ fun GalleryScreen(
         replyToAuthorName: String?,
         onComplete: () -> Unit
     ) -> Unit,
-    onDeleteComment: (photoId: String, commentId: String) -> Unit,
+    onDeleteComment: (photoId: String, commentId: String, onDone: () -> Unit) -> Unit,
     onDetailVisibilityChange: (Boolean) -> Unit = {},
     onEditPhoto: (GalleryPhoto) -> Unit,
-    onDeletePhoto: (GalleryPhoto) -> Unit,
+    onDeletePhoto: (GalleryPhoto, onDone: () -> Unit) -> Unit,
     onAddPhoto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -152,6 +157,8 @@ fun GalleryScreen(
 
     var activePhotoId by remember { mutableStateOf<String?>(null) }
     var showCategoryManagerDialog by remember { mutableStateOf(false) }
+    var pendingDeletePhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
+    var pendingDeleteComment by remember { mutableStateOf<Pair<String, GalleryComment>?>(null) }
     val selectedPhoto = activePhotoId?.let { id -> filteredPhotos.firstOrNull { it.id == id } }
 
     LaunchedEffect(selectedPhoto?.id) {
@@ -180,23 +187,20 @@ fun GalleryScreen(
             onPostComment = { text, parentId, replyToName, onDone ->
                 onPostComment(selectedPhoto.id, text, parentId, replyToName, onDone)
             },
-            onDeleteComment = { commentId ->
-                onDeleteComment(selectedPhoto.id, commentId)
+            onDeleteComment = { comment ->
+                pendingDeleteComment = selectedPhoto.id to comment
             },
             onEditPhoto = {
                 activePhotoId = null
                 onEditPhoto(selectedPhoto)
             },
             onDeletePhoto = {
-                activePhotoId = null
-                onDeletePhoto(selectedPhoto)
+                pendingDeletePhoto = selectedPhoto
             },
             modifier = modifier.fillMaxSize()
         )
-        return
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    } else {
+        BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columnCount = when {
             maxWidth >= 900.dp -> 4
             maxWidth >= 600.dp -> 3
@@ -325,9 +329,96 @@ fun GalleryScreen(
                 dialogTestTag = "gallery_category_manager_dialog",
                 onDismiss = { showCategoryManagerDialog = false },
                 onSaveCategory = onSaveCategory,
-                onDeleteCategory = onDeleteCategory
+                onDeleteCategory = onDeleteCategory,
+                onReorderCategories = onReorderCategories
             )
         }
+        }
+    }
+
+    pendingDeletePhoto?.let { photoToDelete ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingDeletePhoto = null },
+            title = { Text(tr("Padam Foto Galeri?", "Delete Gallery Photo?")) },
+            text = {
+                Text(
+                    tr(
+                        "Adakah anda pasti mahu memadam \"${photoToDelete.title}\" beserta semua komennya daripada galeri? Tindakan ini tidak boleh dibatalkan.",
+                        "Are you sure you want to delete \"${photoToDelete.title}\" and all its comments from the gallery? This action cannot be undone."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePhoto(photoToDelete) {
+                            pendingDeletePhoto = null
+                            if (activePhotoId == photoToDelete.id) {
+                                activePhotoId = null
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_gallery_photo_button")
+                ) {
+                    Text(tr("Padam", "Delete"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeletePhoto = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_gallery_photo_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
+    }
+
+    pendingDeleteComment?.let { (photoId, commentToDelete) ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingDeleteComment = null },
+            title = { Text(tr("Padam Komen?", "Delete Comment?")) },
+            text = {
+                Text(
+                    tr(
+                        "Anda pasti mahu memadam komen oleh ${commentToDelete.authorName.ifBlank { "Jemaat" }} ini?",
+                        "Are you sure you want to delete this comment by ${commentToDelete.authorName.ifBlank { "Member" }}?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteComment(photoId, commentToDelete.id) {
+                            pendingDeleteComment = null
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_gallery_comment_button")
+                ) {
+                    Text(tr("Padam", "Delete"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteComment = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_gallery_comment_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
     }
 }
 
@@ -504,7 +595,7 @@ private fun InteractivePhotoDetailPane(
         replyToAuthorName: String?,
         onComplete: () -> Unit
     ) -> Unit,
-    onDeleteComment: (String) -> Unit,
+    onDeleteComment: (GalleryComment) -> Unit,
     onEditPhoto: () -> Unit,
     onDeletePhoto: () -> Unit,
     modifier: Modifier = Modifier
@@ -539,6 +630,22 @@ private fun InteractivePhotoDetailPane(
     var replyTarget by remember(photo.id) { mutableStateOf<CommentReplyTarget?>(null) }
     val commentInputFocusRequester = remember(photo.id) { FocusRequester() }
     val commentsCount = (commentsState as? UiState.Success)?.data?.size ?: 0
+
+    LaunchedEffect(commentsState) {
+        val currentTargetId = replyTarget?.rootParentCommentId ?: return@LaunchedEffect
+        val comments = (commentsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (comments.none { it.id == currentTargetId }) {
+            replyTarget = null
+        }
+    }
+
+    LaunchedEffect(commentsState) {
+        val currentTargetId = replyTarget?.rootParentCommentId ?: return@LaunchedEffect
+        val comments = (commentsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (comments.none { it.id == currentTargetId }) {
+            replyTarget = null
+        }
+    }
 
     Column(
         modifier = modifier
@@ -1077,10 +1184,7 @@ private fun InteractivePhotoDetailPane(
                                     runCatching { commentInputFocusRequester.requestFocus() }
                                 },
                                 onDeleteComment = { comment ->
-                                    onDeleteComment(comment.id)
-                                    if (replyTarget?.rootParentCommentId == comment.id) {
-                                        replyTarget = null
-                                    }
+                                    onDeleteComment(comment)
                                 }
                             )
 

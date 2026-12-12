@@ -171,7 +171,7 @@ fun AdminScreen(
     onExportMembersClick: () -> Unit,
     onSaveMainTheme: (imageUrl: String?, imageBase64: String?, taglineMs: String?, taglineEn: String?, christmasMode: Boolean) -> Unit,
     onToggleChristmasMode: (Boolean) -> Unit,
-    onResetMainTheme: () -> Unit,
+    onResetMainTheme: (onDone: () -> Unit) -> Unit,
     onSaveNewsCoverPreset: (
         existingCode: String?,
         labelMs: String,
@@ -183,7 +183,7 @@ fun AdminScreen(
     ) -> Unit,
     onDeleteNewsCoverPreset: (code: String, onDone: () -> Unit) -> Unit,
     onOpenAddAdminDialog: () -> Unit,
-    onRemoveAdminMember: (String) -> Unit,
+    onRemoveAdminMember: (String, onDone: () -> Unit) -> Unit,
     onCopyUid: (String) -> Unit,
     onManageAppVersionClick: () -> Unit,
     onEnsureMemberRegistrationConfig: () -> Unit,
@@ -637,6 +637,7 @@ fun AdminScreen(
             AdminSection.MANAGE_ADMINISTRATOR -> {
                 AdminManageAdministratorView(
                     adminMembers = adminMembers,
+                    isBusy = isBusy,
                     onBack = { activeSection = null },
                     onOpenAddAdminDialog = onOpenAddAdminDialog,
                     onRemoveAdminMember = onRemoveAdminMember,

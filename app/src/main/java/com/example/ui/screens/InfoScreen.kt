@@ -129,17 +129,17 @@ fun InfoScreen(
     onActiveContextChange: (sectionCode: String?, isChecklistSection: Boolean, isViewingDetail: Boolean) -> Unit,
     onShowMessage: (String) -> Unit,
     onEditSection: (InfoSection) -> Unit,
-    onDeleteSection: (InfoSection) -> Unit,
+    onDeleteSection: (InfoSection, onDone: () -> Unit) -> Unit,
     onAddEntry: (sectionId: String) -> Unit,
     onEditEntry: (InfoEntry) -> Unit,
     onTogglePinEntry: (InfoEntry) -> Unit,
-    onDeleteEntry: (InfoEntry) -> Unit,
+    onDeleteEntry: (InfoEntry, onDone: () -> Unit) -> Unit,
     onAddChecklistItem: (sectionId: String) -> Unit,
     onQuickAddChecklistItem: (sectionId: String, title: String, sortOrder: Int) -> Unit,
     onEditChecklistItem: (InfoChecklistItem) -> Unit,
     onToggleChecklistItem: (InfoChecklistItem) -> Unit,
-    onResetChecklistSection: (sectionId: String) -> Unit,
-    onDeleteChecklistItem: (InfoChecklistItem) -> Unit,
+    onResetChecklistSection: (sectionId: String, onDone: () -> Unit) -> Unit,
+    onDeleteChecklistItem: (InfoChecklistItem, onDone: () -> Unit) -> Unit,
     onReorderSections: (orderedCodes: List<String>) -> Unit = {},
     onReorderEntries: (sectionId: String, orderedEntryIds: List<String>) -> Unit = { _, _ -> },
     onImportEntries: (sectionId: String) -> Unit = {},
@@ -153,6 +153,7 @@ fun InfoScreen(
     var pendingDeleteSection by remember { mutableStateOf<InfoSection?>(null) }
     var pendingDeleteEntry by remember { mutableStateOf<InfoEntry?>(null) }
     var pendingDeleteChecklistItem by remember { mutableStateOf<InfoChecklistItem?>(null) }
+    var pendingResetChecklistSectionId by remember { mutableStateOf<String?>(null) }
 
     val allEntries = (entriesState as? UiState.Success)?.data ?: emptyList()
     val allChecklistItems = (checklistItemsState as? UiState.Success)?.data ?: emptyList()
@@ -280,7 +281,7 @@ fun InfoScreen(
                             },
                             onToggleItem = onToggleChecklistItem,
                             onEditItem = onEditChecklistItem,
-                            onResetAll = { onResetChecklistSection(section.resolvedCode()) },
+                            onResetAll = { pendingResetChecklistSectionId = section.resolvedCode() },
                             onRequestDeleteItem = { pendingDeleteChecklistItem = it }
                         )
                     } else {
@@ -341,7 +342,7 @@ fun InfoScreen(
     pendingDeleteSection?.let { section ->
         val sectionTitle = section.localizedTitle(appLang)
         AlertDialog(
-            onDismissRequest = { pendingDeleteSection = null },
+            onDismissRequest = { if (!isBusy) pendingDeleteSection = null },
             title = {
                 Text(
                     if (section.isChecklist()) tr("Padam Checklist?", "Delete Checklist?")
@@ -359,16 +360,31 @@ fun InfoScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteSection(section)
-                        pendingDeleteSection = null
+                        onDeleteSection(section) {
+                            pendingDeleteSection = null
+                            if (selectedSectionCode.equals(section.resolvedCode(), ignoreCase = true)) {
+                                selectedSectionCode = null
+                                selectedEntryId = null
+                                entrySearchQuery = ""
+                            }
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_info_section_button")
                 ) {
                     Text(tr("Padam", "Delete"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteSection = null }) {
+                TextButton(
+                    onClick = { pendingDeleteSection = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_info_section_button")
+                ) {
                     Text(tr("Batal", "Cancel"))
                 }
             }
@@ -377,7 +393,7 @@ fun InfoScreen(
 
     pendingDeleteEntry?.let { entry ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteEntry = null },
+            onDismissRequest = { if (!isBusy) pendingDeleteEntry = null },
             title = { Text(tr("Padam Kandungan?", "Delete Entry?")) },
             text = {
                 Text(
@@ -390,16 +406,29 @@ fun InfoScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteEntry(entry)
-                        pendingDeleteEntry = null
+                        onDeleteEntry(entry) {
+                            pendingDeleteEntry = null
+                            if (selectedEntryId == entry.id) {
+                                selectedEntryId = null
+                            }
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_info_entry_button")
                 ) {
                     Text(tr("Padam", "Delete"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteEntry = null }) {
+                TextButton(
+                    onClick = { pendingDeleteEntry = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_info_entry_button")
+                ) {
                     Text(tr("Batal", "Cancel"))
                 }
             }
@@ -408,7 +437,7 @@ fun InfoScreen(
 
     pendingDeleteChecklistItem?.let { item ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteChecklistItem = null },
+            onDismissRequest = { if (!isBusy) pendingDeleteChecklistItem = null },
             title = { Text(tr("Padam Item Checklist?", "Delete Checklist Item?")) },
             text = {
                 Text(
@@ -421,16 +450,67 @@ fun InfoScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteChecklistItem(item)
-                        pendingDeleteChecklistItem = null
+                        onDeleteChecklistItem(item) {
+                            pendingDeleteChecklistItem = null
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_checklist_item_button")
                 ) {
                     Text(tr("Padam", "Delete"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteChecklistItem = null }) {
+                TextButton(
+                    onClick = { pendingDeleteChecklistItem = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_checklist_item_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
+    }
+
+    pendingResetChecklistSectionId?.let { sectionId ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingResetChecklistSectionId = null },
+            title = { Text(tr("Tetap Semula Tanda Checklist?", "Reset Checklist Marks?")) },
+            text = {
+                Text(
+                    tr(
+                        "Semua tanda semak dalam senarai ini akan dinyahpilih. Teruskan?",
+                        "All checked marks in this checklist will be cleared. Continue?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResetChecklistSection(sectionId) {
+                            pendingResetChecklistSectionId = null
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_reset_checklist_button")
+                ) {
+                    Text(tr("Reset", "Reset"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingResetChecklistSectionId = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_reset_checklist_button")
+                ) {
                     Text(tr("Batal", "Cancel"))
                 }
             }

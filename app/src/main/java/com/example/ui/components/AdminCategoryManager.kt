@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,16 +16,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -49,16 +46,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +60,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.example.data.DynamicCategoryItem
+import com.example.data.moveListItem
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
@@ -83,18 +77,29 @@ fun AdminCategoryManagerView(
     onBack: () -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onReorderCategories: ((orderedCodes: List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val lang = LocalAppLanguage.current
     var showEditorDialog by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<DynamicCategoryItem?>(null) }
     var pendingDeleteCategory by remember { mutableStateOf<DynamicCategoryItem?>(null) }
+    val reorderState = rememberReorderableListState(
+        items = categories,
+        keySelector = { it.resolvedCode() },
+        onReorderCommitted = { reordered ->
+            onReorderCategories?.invoke(reordered.map { it.resolvedCode() })
+        }
+    )
+    val canReorderRows = onReorderCategories != null && reorderState.displayItems.size > 1
 
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
+            state = reorderState.lazyListState,
+            userScrollEnabled = reorderState.draggingKey == null,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -179,8 +184,16 @@ fun AdminCategoryManagerView(
                 }
             }
 
+            if (canReorderRows) {
+                item(key = "category_mgr_reorder_hint") {
+                    CategoryReorderHintBanner(
+                        modifier = Modifier.testTag("${pageTestTag}_reorder_hint")
+                    )
+                }
+            }
+
             itemsIndexed(
-                items = categories,
+                items = reorderState.displayItems,
                 key = { _, item -> item.resolvedCode() }
             ) { index, category ->
                 val code = category.resolvedCode()
@@ -190,61 +203,121 @@ fun AdminCategoryManagerView(
                 } else {
                     "${category.labelMs} / ${category.labelEn}"
                 }
-                val canDelete = categories.size > 1 && !isBusy
+                val canDelete = reorderState.displayItems.size > 1 && !isBusy
+                val isDragging = reorderState.draggingKey == code
+                val dragOffsetY = if (isDragging) reorderState.draggingOffsetY else 0f
+                val dragEnabled = canReorderRows && !isBusy && !showEditorDialog && pendingDeleteCategory == null
 
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    tonalElevation = 1.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    color = if (isDragging) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    },
+                    tonalElevation = if (isDragging) 6.dp else 1.dp,
+                    shadowElevation = if (isDragging) 6.dp else 0.dp,
+                    border = BorderStroke(
+                        width = if (isDragging) 1.5.dp else 1.dp,
+                        color = if (isDragging) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (isDragging) Modifier else Modifier.animateItem())
+                        .zIndex(if (isDragging) 2f else 0f)
+                        .graphicsLayer {
+                            translationY = dragOffsetY
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                        }
                         .testTag("admin_category_item_$index")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp)
+                            .padding(start = if (canReorderRows) 4.dp else 16.dp, top = 8.dp, bottom = 8.dp, end = 6.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "${index + 1}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                        if (canReorderRows) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .dragHandleToReorder(
+                                        state = reorderState,
+                                        key = code,
+                                        enabled = dragEnabled
+                                    )
+                                    .testTag("admin_drag_handle_$code")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DragIndicator,
+                                    contentDescription = tr("Seret untuk susun", "Drag to reorder"),
+                                    tint = if (isDragging) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    },
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = primaryLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = secondaryLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .longPressDragToReorder(
+                                    state = reorderState,
+                                    key = code,
+                                    enabled = dragEnabled
+                                )
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${index + 1}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = primaryLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = secondaryLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         IconButton(
                             onClick = {
-                                editingCategory = category
-                                showEditorDialog = true
+                                if (!reorderState.isClickSuppressed()) {
+                                    editingCategory = category
+                                    showEditorDialog = true
+                                }
                             },
-                            enabled = !isBusy,
+                            enabled = !isBusy && reorderState.draggingKey == null,
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("edit_category_$code")
@@ -256,8 +329,12 @@ fun AdminCategoryManagerView(
                             )
                         }
                         IconButton(
-                            onClick = { pendingDeleteCategory = category },
-                            enabled = canDelete,
+                            onClick = {
+                                if (!reorderState.isClickSuppressed()) {
+                                    pendingDeleteCategory = category
+                                }
+                            },
+                            enabled = canDelete && reorderState.draggingKey == null,
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("delete_category_$code")
@@ -453,15 +530,24 @@ fun AdminCategoryManagerDialog(
     onDismiss: () -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onReorderCategories: ((orderedCodes: List<String>) -> Unit)? = null,
     onOpenPersonalReorder: (() -> Unit)? = null
 ) {
     val lang = LocalAppLanguage.current
     var showEditorDialog by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<DynamicCategoryItem?>(null) }
     var pendingDeleteCategory by remember { mutableStateOf<DynamicCategoryItem?>(null) }
+    val reorderState = rememberReorderableListState(
+        items = categories,
+        keySelector = { it.resolvedCode() },
+        onReorderCommitted = { reordered ->
+            onReorderCategories?.invoke(reordered.map { it.resolvedCode() })
+        }
+    )
+    val canReorderRows = onReorderCategories != null && reorderState.displayItems.size > 1
 
     Dialog(
-        onDismissRequest = { if (!isBusy) onDismiss() },
+        onDismissRequest = { if (!isBusy && reorderState.draggingKey == null) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -535,6 +621,8 @@ fun AdminCategoryManagerDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
                 LazyColumn(
+                    state = reorderState.lazyListState,
+                    userScrollEnabled = reorderState.draggingKey == null,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
@@ -584,8 +672,16 @@ fun AdminCategoryManagerDialog(
                         }
                     }
 
+                    if (canReorderRows) {
+                        item(key = "dialog_reorder_hint") {
+                            CategoryReorderHintBanner(
+                                modifier = Modifier.testTag("${dialogTestTag}_reorder_hint")
+                            )
+                        }
+                    }
+
                     itemsIndexed(
-                        items = categories,
+                        items = reorderState.displayItems,
                         key = { _, item -> item.resolvedCode() }
                     ) { index, category ->
                         val code = category.resolvedCode()
@@ -595,61 +691,121 @@ fun AdminCategoryManagerDialog(
                         } else {
                             "${category.labelMs} / ${category.labelEn}"
                         }
-                        val canDelete = categories.size > 1 && !isBusy
+                        val canDelete = reorderState.displayItems.size > 1 && !isBusy
+                        val isDragging = reorderState.draggingKey == code
+                        val dragOffsetY = if (isDragging) reorderState.draggingOffsetY else 0f
+                        val dragEnabled = canReorderRows && !isBusy && !showEditorDialog && pendingDeleteCategory == null
 
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            tonalElevation = 1.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            color = if (isDragging) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                            tonalElevation = if (isDragging) 6.dp else 1.dp,
+                            shadowElevation = if (isDragging) 6.dp else 0.dp,
+                            border = BorderStroke(
+                                width = if (isDragging) 1.5.dp else 1.dp,
+                                color = if (isDragging) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                }
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(if (isDragging) Modifier else Modifier.animateItem())
+                                .zIndex(if (isDragging) 2f else 0f)
+                                .graphicsLayer {
+                                    translationY = dragOffsetY
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                }
                                 .testTag("admin_category_item_$index")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)
+                                    .padding(start = if (canReorderRows) 4.dp else 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "${index + 1}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                if (canReorderRows) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .dragHandleToReorder(
+                                                state = reorderState,
+                                                key = code,
+                                                enabled = dragEnabled
+                                            )
+                                            .testTag("admin_drag_handle_$code")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DragIndicator,
+                                            contentDescription = tr("Seret untuk susun", "Drag to reorder"),
+                                            tint = if (isDragging) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            },
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = primaryLabel,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = secondaryLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .longPressDragToReorder(
+                                            state = reorderState,
+                                            key = code,
+                                            enabled = dragEnabled
+                                        )
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "${index + 1}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = primaryLabel,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = secondaryLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = {
-                                        editingCategory = category
-                                        showEditorDialog = true
+                                        if (!reorderState.isClickSuppressed()) {
+                                            editingCategory = category
+                                            showEditorDialog = true
+                                        }
                                     },
-                                    enabled = !isBusy,
+                                    enabled = !isBusy && reorderState.draggingKey == null,
                                     modifier = Modifier
                                         .size(48.dp)
                                         .testTag("edit_category_$code")
@@ -661,8 +817,12 @@ fun AdminCategoryManagerDialog(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { pendingDeleteCategory = category },
-                                    enabled = canDelete,
+                                    onClick = {
+                                        if (!reorderState.isClickSuppressed()) {
+                                            pendingDeleteCategory = category
+                                        }
+                                    },
+                                    enabled = canDelete && reorderState.draggingKey == null,
                                     modifier = Modifier
                                         .size(48.dp)
                                         .testTag("delete_category_$code")
@@ -773,6 +933,38 @@ fun AdminCategoryManagerDialog(
 }
 
 @Composable
+private fun CategoryReorderHintBanner(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DragIndicator,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = tr(
+                    "Seret pemegang atau tekan lama item untuk susun semula urutan kategori.",
+                    "Drag the handle or long-press any item to rearrange category order."
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 fun UserReorderCategoriesDialog(
     currentCategories: List<DynamicCategoryItem>,
     defaultCategories: List<DynamicCategoryItem>,
@@ -781,12 +973,15 @@ fun UserReorderCategoriesDialog(
     onResetOrder: () -> Unit
 ) {
     val lang = LocalAppLanguage.current
-    val density = LocalDensity.current
     var draftCategories by remember(currentCategories) { mutableStateOf(currentCategories) }
-    var draggingIndex by remember { mutableStateOf<Int?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    val itemSpacingPx = with(density) { 8.dp.toPx() }
-    var measuredItemHeightPx by remember { mutableFloatStateOf(with(density) { 64.dp.toPx() }) }
+    val reorderState = rememberReorderableListState(
+        items = draftCategories,
+        keySelector = { it.resolvedCode() },
+        onReorderCommitted = { reordered ->
+            draftCategories = reordered
+        }
+    )
+    val canDrag = reorderState.displayItems.size > 1
 
     val isAlreadyDefault = remember(draftCategories, defaultCategories) {
         draftCategories.map { it.resolvedCode().uppercase(Locale.ROOT) } ==
@@ -794,7 +989,7 @@ fun UserReorderCategoriesDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (reorderState.draggingKey == null) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -845,8 +1040,8 @@ fun UserReorderCategoriesDialog(
                         )
                         Text(
                             text = tr(
-                                "Seret pemegang atau guna anak panah untuk susun paparan kategori anda.",
-                                "Drag handle or use arrows to arrange your personal Main tab category order."
+                                "Seret pemegang (=) atau guna anak panah untuk susun paparan kategori anda.",
+                                "Drag the (=) handle or use arrows to arrange your personal Main tab category order."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -856,6 +1051,7 @@ fun UserReorderCategoriesDialog(
                     }
                     IconButton(
                         onClick = onDismiss,
+                        enabled = reorderState.draggingKey == null,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("user_reorder_close_button")
@@ -869,19 +1065,24 @@ fun UserReorderCategoriesDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
-                Column(
+                LazyColumn(
+                    state = reorderState.lazyListState,
+                    userScrollEnabled = reorderState.draggingKey == null,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
-                    draftCategories.forEachIndexed { index, category ->
+                    itemsIndexed(
+                        items = reorderState.displayItems,
+                        key = { _, item -> item.resolvedCode() }
+                    ) { index, category ->
                         val code = category.resolvedCode()
-                        val isDragging = draggingIndex == index
-                        val canMoveUp = index > 0
-                        val canMoveDown = index < draftCategories.lastIndex
+                        val isDragging = reorderState.draggingKey == code
+                        val dragOffsetY = if (isDragging) reorderState.draggingOffsetY else 0f
+                        val canMoveUp = index > 0 && reorderState.draggingKey == null
+                        val canMoveDown = index < reorderState.displayItems.lastIndex && reorderState.draggingKey == null
 
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -902,14 +1103,10 @@ fun UserReorderCategoriesDialog(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(if (isDragging) Modifier else Modifier.animateItem())
                                 .zIndex(if (isDragging) 2f else 0f)
-                                .onSizeChanged { size ->
-                                    if (size.height > 0 && !isDragging) {
-                                        measuredItemHeightPx = size.height.toFloat()
-                                    }
-                                }
                                 .graphicsLayer {
-                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    translationY = dragOffsetY
                                     scaleX = if (isDragging) 1.02f else 1f
                                     scaleY = if (isDragging) 1.02f else 1f
                                 }
@@ -919,97 +1116,75 @@ fun UserReorderCategoriesDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 4.dp)
+                                    .padding(start = 4.dp, top = 6.dp, bottom = 6.dp, end = 4.dp)
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(44.dp)
-                                        .pointerInput(code) {
-                                            detectVerticalDragGestures(
-                                                onDragStart = {
-                                                    val idx = draftCategories.indexOfFirst {
-                                                        it.resolvedCode() == code
-                                                    }
-                                                    if (idx >= 0) {
-                                                        draggingIndex = idx
-                                                        dragOffsetY = 0f
-                                                    }
-                                                },
-                                                onDragEnd = {
-                                                    draggingIndex = null
-                                                    dragOffsetY = 0f
-                                                },
-                                                onDragCancel = {
-                                                    draggingIndex = null
-                                                    dragOffsetY = 0f
-                                                },
-                                                onVerticalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    val currentIdx = draggingIndex ?: return@detectVerticalDragGestures
-                                                    val stepPx = (measuredItemHeightPx + itemSpacingPx).coerceAtLeast(40f)
-                                                    dragOffsetY += dragAmount
-                                                    if (dragOffsetY > stepPx * 0.55f && currentIdx < draftCategories.lastIndex) {
-                                                        val mutable = draftCategories.toMutableList()
-                                                        val moved = mutable.removeAt(currentIdx)
-                                                        mutable.add(currentIdx + 1, moved)
-                                                        draftCategories = mutable
-                                                        draggingIndex = currentIdx + 1
-                                                        dragOffsetY -= stepPx
-                                                    } else if (dragOffsetY < -stepPx * 0.55f && currentIdx > 0) {
-                                                        val mutable = draftCategories.toMutableList()
-                                                        val moved = mutable.removeAt(currentIdx)
-                                                        mutable.add(currentIdx - 1, moved)
-                                                        draftCategories = mutable
-                                                        draggingIndex = currentIdx - 1
-                                                        dragOffsetY += stepPx
-                                                    }
-                                                }
-                                            )
-                                        }
+                                        .size(48.dp)
+                                        .dragHandleToReorder(
+                                            state = reorderState,
+                                            key = code,
+                                            enabled = canDrag
+                                        )
                                         .testTag("reorder_drag_handle_$code")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.DragHandle,
                                         contentDescription = tr("Seret untuk susun", "Drag to reorder"),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (isDragging) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
 
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "${index + 1}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .longPressDragToReorder(
+                                            state = reorderState,
+                                            key = code,
+                                            enabled = canDrag
                                         )
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "${index + 1}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
                                     }
+
+                                    Spacer(Modifier.width(12.dp))
+
+                                    Text(
+                                        text = category.localizedLabel(lang),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-
-                                Spacer(Modifier.width(12.dp))
-
-                                Text(
-                                    text = category.localizedLabel(lang),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
 
                                 IconButton(
                                     onClick = {
-                                        if (canMoveUp) {
-                                            val mutable = draftCategories.toMutableList()
-                                            val moved = mutable.removeAt(index)
-                                            mutable.add(index - 1, moved)
-                                            draftCategories = mutable
+                                        if (canMoveUp && !reorderState.isClickSuppressed()) {
+                                            val updated = moveListItem(draftCategories, index, index - 1)
+                                            draftCategories = updated
+                                            reorderState.clearPendingAndSync(updated)
                                         }
                                     },
                                     enabled = canMoveUp,
@@ -1025,11 +1200,10 @@ fun UserReorderCategoriesDialog(
 
                                 IconButton(
                                     onClick = {
-                                        if (canMoveDown) {
-                                            val mutable = draftCategories.toMutableList()
-                                            val moved = mutable.removeAt(index)
-                                            mutable.add(index + 1, moved)
-                                            draftCategories = mutable
+                                        if (canMoveDown && !reorderState.isClickSuppressed()) {
+                                            val updated = moveListItem(draftCategories, index, index + 1)
+                                            draftCategories = updated
+                                            reorderState.clearPendingAndSync(updated)
                                         }
                                     },
                                     enabled = canMoveDown,
@@ -1059,9 +1233,10 @@ fun UserReorderCategoriesDialog(
                     TextButton(
                         onClick = {
                             draftCategories = defaultCategories
+                            reorderState.clearPendingAndSync(defaultCategories)
                             onResetOrder()
                         },
-                        enabled = !isAlreadyDefault,
+                        enabled = !isAlreadyDefault && reorderState.draggingKey == null,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("reset_category_order_button")
@@ -1078,14 +1253,16 @@ fun UserReorderCategoriesDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
                             onClick = onDismiss,
+                            enabled = reorderState.draggingKey == null,
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(tr("Batal", "Cancel"))
                         }
                         Button(
                             onClick = {
-                                onSaveOrder(draftCategories.map { it.resolvedCode() })
+                                onSaveOrder(reorderState.displayItems.map { it.resolvedCode() })
                             },
+                            enabled = reorderState.draggingKey == null,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)

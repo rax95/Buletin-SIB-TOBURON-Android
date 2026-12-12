@@ -48,7 +48,9 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -113,16 +115,18 @@ fun SchedulesScreen(
     onSelectCategory: (String?) -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
+    onReorderCategories: (orderedCodes: List<String>) -> Unit = {},
     onToggleBookmark: (ChurchSchedule) -> Unit,
     onCopySchedule: (ChurchSchedule) -> Unit = {},
     onTogglePinSchedule: (ChurchSchedule) -> Unit,
     onToggleFeaturedInNews: (ChurchSchedule) -> Unit,
     onEditSchedule: (ChurchSchedule) -> Unit,
-    onDeleteSchedule: (ChurchSchedule) -> Unit,
+    onDeleteSchedule: (ChurchSchedule, onDone: () -> Unit) -> Unit,
     onAddSchedule: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedScheduleId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteSchedule by remember { mutableStateOf<ChurchSchedule?>(null) }
 
     val allSchedules = (schedulesState as? UiState.Success)?.data ?: emptyList()
 
@@ -167,15 +171,11 @@ fun SchedulesScreen(
             onToggleFeaturedInNews = { onToggleFeaturedInNews(activeSchedule) },
             onEdit = { onEditSchedule(activeSchedule) },
             onDelete = {
-                onDeleteSchedule(activeSchedule)
-                selectedScheduleId = null
+                pendingDeleteSchedule = activeSchedule
             },
             modifier = modifier.fillMaxSize()
         )
-        return
-    }
-
-    if (isExpandedScreen) {
+    } else if (isExpandedScreen) {
         Row(modifier = modifier.fillMaxSize()) {
             ScheduleListPane(
                 schedulesState = schedulesState,
@@ -189,6 +189,7 @@ fun SchedulesScreen(
                 onSelectCategory = onSelectCategory,
                 onSaveCategory = onSaveCategory,
                 onDeleteCategory = onDeleteCategory,
+                onReorderCategories = onReorderCategories,
                 onScheduleClick = { selectedScheduleId = it.id },
                 onToggleBookmark = onToggleBookmark,
                 onCopySchedule = onCopySchedule,
@@ -219,8 +220,7 @@ fun SchedulesScreen(
                         onToggleFeaturedInNews = { onToggleFeaturedInNews(activeSchedule) },
                         onEdit = { onEditSchedule(activeSchedule) },
                         onDelete = {
-                            onDeleteSchedule(activeSchedule)
-                            selectedScheduleId = null
+                            pendingDeleteSchedule = activeSchedule
                         },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -250,12 +250,57 @@ fun SchedulesScreen(
             onSelectCategory = onSelectCategory,
             onSaveCategory = onSaveCategory,
             onDeleteCategory = onDeleteCategory,
+            onReorderCategories = onReorderCategories,
             onScheduleClick = { selectedScheduleId = it.id },
             onToggleBookmark = onToggleBookmark,
             onCopySchedule = onCopySchedule,
             onTogglePinSchedule = onTogglePinSchedule,
             onAddSchedule = onAddSchedule,
             modifier = modifier.fillMaxSize()
+        )
+    }
+
+    pendingDeleteSchedule?.let { scheduleToDelete ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingDeleteSchedule = null },
+            title = { Text(tr("Padam Jadual Kegiatan?", "Delete Activity Schedule?")) },
+            text = {
+                Text(
+                    tr(
+                        "Adakah anda pasti mahu memadam jadual \"${scheduleToDelete.title}\"? Tindakan ini tidak boleh dibatalkan.",
+                        "Are you sure you want to delete schedule \"${scheduleToDelete.title}\"? This action cannot be undone."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSchedule(scheduleToDelete) {
+                            pendingDeleteSchedule = null
+                            if (selectedScheduleId == scheduleToDelete.id) {
+                                selectedScheduleId = null
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_schedule_button")
+                ) {
+                    Text(tr("Padam", "Delete"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteSchedule = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_schedule_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
         )
     }
 }
@@ -273,6 +318,7 @@ private fun ScheduleListPane(
     onSelectCategory: (String?) -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onReorderCategories: (orderedCodes: List<String>) -> Unit,
     onScheduleClick: (ChurchSchedule) -> Unit,
     onToggleBookmark: (ChurchSchedule) -> Unit,
     onCopySchedule: (ChurchSchedule) -> Unit,
@@ -414,7 +460,8 @@ private fun ScheduleListPane(
                 dialogTestTag = "schedule_category_manager_dialog",
                 onDismiss = { showCategoryManagerDialog = false },
                 onSaveCategory = onSaveCategory,
-                onDeleteCategory = onDeleteCategory
+                onDeleteCategory = onDeleteCategory,
+                onReorderCategories = onReorderCategories
             )
         }
     }

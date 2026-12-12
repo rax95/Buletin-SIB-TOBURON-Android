@@ -297,7 +297,7 @@ private fun GalleryCommentCard(
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("delete_comment_${comment.id}")
                     ) {
                         Icon(

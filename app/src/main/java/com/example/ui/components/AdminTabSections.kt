@@ -34,7 +34,9 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -45,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -242,12 +245,15 @@ fun AdminSubPageHeader(
 @Composable
 fun AdminManageAdministratorView(
     adminMembers: List<AdminMember>,
+    isBusy: Boolean = false,
     onBack: () -> Unit,
     onOpenAddAdminDialog: () -> Unit,
-    onRemoveAdminMember: (String) -> Unit,
+    onRemoveAdminMember: (String, onDone: () -> Unit) -> Unit,
     onCopyUid: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var pendingRemoveAdmin by remember { mutableStateOf<AdminMember?>(null) }
+
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = modifier.fillMaxSize()
@@ -402,8 +408,11 @@ fun AdminManageAdministratorView(
                                 )
                             }
                             IconButton(
-                                onClick = { onRemoveAdminMember(member.id) },
-                                modifier = Modifier.size(48.dp)
+                                onClick = { pendingRemoveAdmin = member },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("remove_admin_member_${member.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Delete,
@@ -416,6 +425,47 @@ fun AdminManageAdministratorView(
                 }
             }
         }
+    }
+
+    pendingRemoveAdmin?.let { adminToRemove ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingRemoveAdmin = null },
+            title = { Text(tr("Batalkan Akses Pentadbir?", "Revoke Admin Access?")) },
+            text = {
+                Text(
+                    tr(
+                        "Adakah anda pasti mahu membatalkan akses pentadbir untuk \"${adminToRemove.displayName}\" (${adminToRemove.roleTitle})?",
+                        "Are you sure you want to revoke administrator access for \"${adminToRemove.displayName}\" (${adminToRemove.roleTitle})?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveAdminMember(adminToRemove.id) {
+                            pendingRemoveAdmin = null
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_remove_admin_button")
+                ) {
+                    Text(tr("Batalkan Akses", "Revoke"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemoveAdmin = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_remove_admin_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
     }
 }
 

@@ -68,6 +68,9 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -228,16 +231,17 @@ fun NewsScreen(
     onSelectCategory: (String?) -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit = { _, onDone -> onDone() },
+    onReorderCategories: (orderedCodes: List<String>) -> Unit = {},
     onToggleBookmark: (NewsArticle) -> Unit,
     onObserveComments: (String?) -> Unit,
     onPostComment: (newsId: String, text: String, parentCommentId: String?, replyToAuthorName: String?, onComplete: () -> Unit) -> Unit,
-    onDeleteComment: (newsId: String, commentId: String) -> Unit,
+    onDeleteComment: (newsId: String, commentId: String, onDone: () -> Unit) -> Unit,
     onDetailVisibilityChange: (Boolean) -> Unit,
     onOpenFeaturedSchedule: (ChurchSchedule) -> Unit,
-    onRemoveFeaturedSchedule: (ChurchSchedule) -> Unit,
+    onRemoveFeaturedSchedule: (ChurchSchedule, onDone: () -> Unit) -> Unit,
     onTogglePinNews: (NewsArticle) -> Unit,
     onEditNews: (NewsArticle) -> Unit,
-    onDeleteNews: (NewsArticle) -> Unit,
+    onDeleteNews: (NewsArticle, onDone: () -> Unit) -> Unit,
     onAddNews: () -> Unit,
     articleAiState: ArticleAiUiState = ArticleAiUiState(),
     pedomanAiState: PedomanAiUiState = PedomanAiUiState(),
@@ -254,6 +258,9 @@ fun NewsScreen(
     val lang = LocalAppLanguage.current
     var selectedArticleId by remember { mutableStateOf<String?>(null) }
     var viewAllCategoryCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteArticle by remember { mutableStateOf<NewsArticle?>(null) }
+    var pendingDeleteComment by remember { mutableStateOf<Pair<String, com.example.data.NewsComment>?>(null) }
+    var pendingRemoveFeaturedSchedule by remember { mutableStateOf<ChurchSchedule?>(null) }
     var fontScale by rememberSaveable {
         mutableFloatStateOf(NewsReaderPreferences.getFontScale(context))
     }
@@ -433,13 +440,12 @@ fun NewsScreen(
                 onPostComment = { text, parentId, replyToName, onDone ->
                     onPostComment(compactDetailArticle.id, text, parentId, replyToName, onDone)
                 },
-                onDeleteComment = { commentId ->
-                    onDeleteComment(compactDetailArticle.id, commentId)
+                onDeleteComment = { comment ->
+                    pendingDeleteComment = compactDetailArticle.id to comment
                 },
                 onEdit = { onEditNews(compactDetailArticle) },
                 onDelete = {
-                    onDeleteNews(compactDetailArticle)
-                    selectedArticleId = null
+                    pendingDeleteArticle = compactDetailArticle
                 },
                 articleAiState = articleAiState,
                 onRunArticleAi = { mode -> onRunArticleAi(compactDetailArticle, mode) },
@@ -448,10 +454,7 @@ fun NewsScreen(
                 modifier = modifier.fillMaxSize()
             )
         }
-        return
-    }
-
-    if (isExpandedScreen) {
+    } else if (isExpandedScreen) {
         // Canonical List-Detail split pane for Tablets / Foldables
         Row(modifier = modifier.fillMaxSize()) {
             NewsListPane(
@@ -476,13 +479,14 @@ fun NewsScreen(
                 onSelectCategory = onSelectCategory,
                 onSaveCategory = onSaveCategory,
                 onDeleteCategory = onDeleteCategory,
+                onReorderCategories = onReorderCategories,
                 onOpenCategoryViewAll = { code -> viewAllCategoryCode = code },
                 onCloseCategoryViewAll = { viewAllCategoryCode = null },
                 onArticleClick = { selectedArticleId = it.id },
                 onToggleBookmark = onToggleBookmark,
                 onTogglePinNews = onTogglePinNews,
                 onOpenFeaturedSchedule = onOpenFeaturedSchedule,
-                onRemoveFeaturedSchedule = onRemoveFeaturedSchedule,
+                onRemoveFeaturedSchedule = { schedule -> pendingRemoveFeaturedSchedule = schedule },
                 onAddNews = onAddNews,
                 onOpenGeminiAssistant = onOpenGeminiAssistant,
                 onShowMessage = onShowMessage,
@@ -562,13 +566,12 @@ fun NewsScreen(
                         onPostComment = { text, parentId, replyToName, onDone ->
                             onPostComment(activeArticle.id, text, parentId, replyToName, onDone)
                         },
-                        onDeleteComment = { commentId ->
-                            onDeleteComment(activeArticle.id, commentId)
+                        onDeleteComment = { comment ->
+                            pendingDeleteComment = activeArticle.id to comment
                         },
                         onEdit = { onEditNews(activeArticle) },
                         onDelete = {
-                            onDeleteNews(activeArticle)
-                            selectedArticleId = null
+                            pendingDeleteArticle = activeArticle
                         },
                         articleAiState = articleAiState,
                         onRunArticleAi = { mode -> onRunArticleAi(activeArticle, mode) },
@@ -612,17 +615,144 @@ fun NewsScreen(
             onSelectCategory = onSelectCategory,
             onSaveCategory = onSaveCategory,
             onDeleteCategory = onDeleteCategory,
+            onReorderCategories = onReorderCategories,
             onOpenCategoryViewAll = { code -> viewAllCategoryCode = code },
             onCloseCategoryViewAll = { viewAllCategoryCode = null },
             onArticleClick = { selectedArticleId = it.id },
             onToggleBookmark = onToggleBookmark,
             onTogglePinNews = onTogglePinNews,
             onOpenFeaturedSchedule = onOpenFeaturedSchedule,
-            onRemoveFeaturedSchedule = onRemoveFeaturedSchedule,
+            onRemoveFeaturedSchedule = { schedule -> pendingRemoveFeaturedSchedule = schedule },
             onAddNews = onAddNews,
             onOpenGeminiAssistant = onOpenGeminiAssistant,
             onShowMessage = onShowMessage,
             modifier = modifier.fillMaxSize()
+        )
+    }
+
+    pendingDeleteArticle?.let { articleToDelete ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingDeleteArticle = null },
+            title = { Text(tr("Padam Berita?", "Delete News?")) },
+            text = {
+                Text(
+                    tr(
+                        "Adakah anda pasti mahu memadam berita \"${articleToDelete.title}\" beserta semua komennya? Tindakan ini tidak boleh dibatalkan.",
+                        "Are you sure you want to delete \"${articleToDelete.title}\" and all its comments? This action cannot be undone."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteNews(articleToDelete) {
+                            pendingDeleteArticle = null
+                            if (selectedArticleId == articleToDelete.id) {
+                                selectedArticleId = null
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_news_button")
+                ) {
+                    Text(tr("Padam", "Delete"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteArticle = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_news_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
+    }
+
+    pendingDeleteComment?.let { (newsId, commentToDelete) ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingDeleteComment = null },
+            title = { Text(tr("Padam Komen?", "Delete Comment?")) },
+            text = {
+                Text(
+                    tr(
+                        "Anda pasti mahu memadam komen oleh ${commentToDelete.authorName.ifBlank { "Jemaat" }} ini?",
+                        "Are you sure you want to delete this comment by ${commentToDelete.authorName.ifBlank { "Member" }}?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteComment(newsId, commentToDelete.id) {
+                            pendingDeleteComment = null
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_news_comment_button")
+                ) {
+                    Text(tr("Padam", "Delete"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteComment = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_delete_news_comment_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
+    }
+
+    pendingRemoveFeaturedSchedule?.let { scheduleToRemove ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingRemoveFeaturedSchedule = null },
+            title = { Text(tr("Keluarkan daripada Utama?", "Remove from Main?")) },
+            text = {
+                Text(
+                    tr(
+                        "Keluarkan \"${scheduleToRemove.title}\" daripada sorotan Utama? Jadual asal di tab Jadual tidak akan dipadam.",
+                        "Remove \"${scheduleToRemove.title}\" from Main highlights? The schedule in the Schedules tab will not be deleted."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveFeaturedSchedule(scheduleToRemove) {
+                            pendingRemoveFeaturedSchedule = null
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_remove_featured_schedule_button")
+                ) {
+                    Text(tr("Keluarkan", "Remove"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemoveFeaturedSchedule = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_remove_featured_schedule_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
         )
     }
 }
@@ -656,6 +786,7 @@ private fun NewsListPane(
     onSelectCategory: (String?) -> Unit,
     onSaveCategory: (existingCode: String?, labelMs: String, labelEn: String, onDone: () -> Unit) -> Unit,
     onDeleteCategory: (code: String, onDone: () -> Unit) -> Unit,
+    onReorderCategories: (orderedCodes: List<String>) -> Unit,
     onOpenCategoryViewAll: (String) -> Unit,
     onCloseCategoryViewAll: () -> Unit,
     onArticleClick: (NewsArticle) -> Unit,
@@ -1076,6 +1207,15 @@ private fun NewsListPane(
                 onDismiss = { showAdminCategoryDialog = false },
                 onSaveCategory = onSaveCategory,
                 onDeleteCategory = onDeleteCategory,
+                onReorderCategories = { orderedCodes ->
+                    if (customOrderCodes.isNotEmpty()) {
+                        customOrderCodes = emptyList()
+                        scope.launch(Dispatchers.IO) {
+                            MainCategoryOrderPreferences.clearOrderedCodes(context, currentUserId)
+                        }
+                    }
+                    onReorderCategories(orderedCodes)
+                },
                 onOpenPersonalReorder = if (orderedNewsCategories.size > 1) {
                     { showUserReorderDialog = true }
                 } else null
@@ -1632,7 +1772,7 @@ private fun FeaturedImportantScheduleCard(
                         onClick = onRemove,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("remove_featured_schedule_${schedule.id}")
                     ) {
                         Icon(
@@ -2243,7 +2383,7 @@ private fun NewsDetailPane(
     onToggleBookmark: () -> Unit,
     onTogglePin: () -> Unit,
     onPostComment: (text: String, parentCommentId: String?, replyToAuthorName: String?, onComplete: () -> Unit) -> Unit,
-    onDeleteComment: (commentId: String) -> Unit,
+    onDeleteComment: (com.example.data.NewsComment) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     articleAiState: ArticleAiUiState = ArticleAiUiState(),
@@ -2607,7 +2747,7 @@ private fun NewsDetailPane(
                         runCatching { commentFocusRequester.requestFocus() }
                     },
                     onDeleteComment = { comment ->
-                        onDeleteComment(comment.id)
+                        onDeleteComment(comment)
                     }
                 )
             }

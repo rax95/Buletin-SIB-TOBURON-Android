@@ -14,10 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -26,7 +24,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -248,18 +245,6 @@ fun PushNotificationOptInDialog(
     onDismissForNow: () -> Unit
 ) {
     val context = LocalContext.current
-    var newsSelected by remember {
-        mutableStateOf(BulletinNotificationManager.isNewsNotificationsEnabled(context))
-    }
-    var schedulesSelected by remember {
-        mutableStateOf(BulletinNotificationManager.isScheduleNotificationsEnabled(context))
-    }
-    var gallerySelected by remember {
-        mutableStateOf(BulletinNotificationManager.isGalleryNotificationsEnabled(context))
-    }
-    var infoSelected by remember {
-        mutableStateOf(BulletinNotificationManager.isInfoNotificationsEnabled(context))
-    }
     val needsSystemSettings = remember(context) {
         BulletinNotificationManager.shouldOpenSystemSettingsForPermission(context)
     }
@@ -271,13 +256,13 @@ fun PushNotificationOptInDialog(
         if (granted && BulletinNotificationManager.hasNotificationPermission(context)) {
             BulletinNotificationManager.optInPushNotifications(
                 context = context,
-                newsEnabled = newsSelected,
-                schedulesEnabled = schedulesSelected,
-                galleryEnabled = gallerySelected,
-                infoEnabled = infoSelected,
+                newsEnabled = true,
+                schedulesEnabled = true,
+                galleryEnabled = true,
+                infoEnabled = true,
                 isAdmin = isAdmin
             )
-            onEnabled(newsSelected, schedulesSelected, gallerySelected, infoSelected)
+            onEnabled(true, true, true, true)
         } else {
             onDismissForNow()
         }
@@ -319,110 +304,10 @@ fun PushNotificationOptInDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = newsSelected,
-                                onCheckedChange = { newsSelected = it },
-                                modifier = Modifier.testTag("opt_in_news_checkbox")
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Column {
-                                Text(
-                                    text = tr("Berita & Warta Gereja", "Church Bulletins & News"),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = tr("Pengumuman dan warta terbaharu", "Latest announcements & bulletins"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = schedulesSelected,
-                                onCheckedChange = { schedulesSelected = it },
-                                modifier = Modifier.testTag("opt_in_schedules_checkbox")
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Column {
-                                Text(
-                                    text = tr("Jadual Ibadah & Kegiatan", "Worship & Event Schedules"),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = tr("Peringatan ibadah dan aktiviti gereja", "Service times & church events"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = gallerySelected,
-                                onCheckedChange = { gallerySelected = it },
-                                modifier = Modifier.testTag("opt_in_gallery_checkbox")
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Column {
-                                Text(
-                                    text = tr("Galeri Foto Gereja", "Church Photo Gallery"),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = tr("Album dan gambar aktiviti terbaharu", "Latest event albums & photos"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = infoSelected,
-                                onCheckedChange = { infoSelected = it },
-                                modifier = Modifier.testTag("opt_in_info_checkbox")
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Column {
-                                Text(
-                                    text = tr("Info & Lirik Lagu", "Info & Song Lyrics"),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = tr("Lirik lagu, panduan, dan checklist baharu", "New lyrics, guides, and checklists"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
                 Text(
                     text = tr(
                         "Anda boleh menyahaktifkan notifikasi bila-bila masa melalui tab Akaun.",
-                        "You can opt out or change categories anytime in the Account tab."
+                        "You can disable notifications anytime in the Account tab."
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -435,6 +320,7 @@ fun PushNotificationOptInDialog(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("opt_in_disable_button")
                 ) {
                     Text(
@@ -446,16 +332,13 @@ fun PushNotificationOptInDialog(
         },
         confirmButton = {
             Button(
-                enabled = BulletinNotificationManager.anyPublicCategoryEnabled(
-                    newsSelected, schedulesSelected, gallerySelected, infoSelected
-                ),
                 onClick = {
                     BulletinNotificationManager.savePreferences(
                         context = context,
-                        newsEnabled = newsSelected,
-                        schedulesEnabled = schedulesSelected,
-                        galleryEnabled = gallerySelected,
-                        infoEnabled = infoSelected,
+                        newsEnabled = true,
+                        schedulesEnabled = true,
+                        galleryEnabled = true,
+                        infoEnabled = true,
                         masterEnabled = true,
                         optedOut = false
                     )

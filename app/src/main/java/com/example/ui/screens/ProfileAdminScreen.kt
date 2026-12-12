@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -136,7 +137,7 @@ fun ProfileAdminScreen(
     onUpdateProfilePhoto: (String?, () -> Unit) -> Unit,
     onProfilePhotoError: (String) -> Unit,
     onOpenBookmark: (UserBookmark) -> Unit,
-    onRemoveBookmark: (UserBookmark) -> Unit,
+    onRemoveBookmark: (UserBookmark, onDone: () -> Unit) -> Unit,
     onOpenUpdateNotice: () -> Unit,
     onUidCopied: () -> Unit,
     onNotificationPrefsUpdated: (
@@ -191,6 +192,8 @@ fun ProfileAdminScreen(
     var showMemberProfileDialog by remember { mutableStateOf(false) }
     var showAvatarSourceDialog by remember { mutableStateOf(false) }
     var isUpdatingPhoto by remember { mutableStateOf(false) }
+    var pendingRemoveBookmark by remember { mutableStateOf<UserBookmark?>(null) }
+    var pendingConfirmRemoveProfilePhoto by remember { mutableStateOf(false) }
 
     fun handlePickedAvatarUri(uri: Uri?, onCleanup: (() -> Unit)? = null) {
         if (uri == null) {
@@ -576,8 +579,11 @@ fun ProfileAdminScreen(
                                                 )
                                             }
                                             IconButton(
-                                                onClick = { onRemoveBookmark(bookmark) },
-                                                modifier = Modifier.size(48.dp)
+                                                onClick = { pendingRemoveBookmark = bookmark },
+                                                enabled = !isBusy,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("remove_bookmark_${bookmark.itemId}")
                                             ) {
                                                 Icon(
                                                     Icons.Filled.Delete,
@@ -663,8 +669,7 @@ fun ProfileAdminScreen(
             onChooseGalleryClick = { launchAvatarGalleryPicker() },
             onOpenPhotoSourceDialog = { showAvatarSourceDialog = true },
             onRemovePhotoClick = {
-                isUpdatingPhoto = true
-                onUpdateProfilePhoto(null) { isUpdatingPhoto = false }
+                pendingConfirmRemoveProfilePhoto = true
             },
             onDismiss = { showMemberProfileDialog = false },
             onSave = { newName, newGroup ->
@@ -686,11 +691,94 @@ fun ProfileAdminScreen(
             onTakePhotoClick = { launchAvatarCameraPicker() },
             onChooseGalleryClick = { launchAvatarGalleryPicker() },
             onRemovePhotoClick = {
-                isUpdatingPhoto = true
-                onUpdateProfilePhoto(null) { isUpdatingPhoto = false }
+                pendingConfirmRemoveProfilePhoto = true
             },
             onDismiss = { showAvatarSourceDialog = false },
             tagPrefix = "profile_avatar"
+        )
+    }
+
+    pendingRemoveBookmark?.let { bmToRemove ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingRemoveBookmark = null },
+            title = { Text(tr("Padam Simpanan?", "Remove Bookmark?")) },
+            text = {
+                Text(
+                    tr(
+                        "Buang \"${bmToRemove.title}\" daripada senarai tersimpan anda?",
+                        "Remove \"${bmToRemove.title}\" from your saved bookmarks?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveBookmark(bmToRemove) {
+                            pendingRemoveBookmark = null
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_remove_bookmark_button")
+                ) {
+                    Text(tr("Padam", "Remove"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemoveBookmark = null },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("cancel_remove_bookmark_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
+        )
+    }
+
+    if (pendingConfirmRemoveProfilePhoto) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy && !isUpdatingPhoto) pendingConfirmRemoveProfilePhoto = false },
+            title = { Text(tr("Padam Gambar Profil?", "Remove Profile Photo?")) },
+            text = {
+                Text(
+                    tr(
+                        "Adakah anda pasti mahu memadam gambar profil anda?",
+                        "Are you sure you want to remove your profile photo?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isUpdatingPhoto = true
+                        onUpdateProfilePhoto(null) {
+                            isUpdatingPhoto = false
+                            pendingConfirmRemoveProfilePhoto = false
+                        }
+                    },
+                    enabled = !isBusy && !isUpdatingPhoto,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_remove_profile_photo_button")
+                ) {
+                    Text(tr("Padam", "Delete"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingConfirmRemoveProfilePhoto = false },
+                    enabled = !isBusy && !isUpdatingPhoto,
+                    modifier = Modifier.testTag("cancel_remove_profile_photo_button")
+                ) {
+                    Text(tr("Batal", "Cancel"))
+                }
+            }
         )
     }
     }

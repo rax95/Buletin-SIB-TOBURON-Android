@@ -647,8 +647,19 @@ class BulletinRepository(
         val docPath = "news/$newsId"
         return try {
             requireUserId()
-            require(newsId.isNotBlank()) { AppLanguageManager.tr("ID berita tidak sah.", "Invalid news ID.") }
-            db.collection("news").document(newsId).delete().await()
+            val cleanId = newsId.trim()
+            require(cleanId.isNotBlank()) { AppLanguageManager.tr("ID berita tidak sah.", "Invalid news ID.") }
+            val newsRef = db.collection("news").document(cleanId)
+            val commentRefs = runCatching {
+                newsRef.collection("comments").get().await().documents.map { it.reference }
+            }.getOrDefault(emptyList())
+            val firstBatch = db.batch()
+            firstBatch.delete(newsRef)
+            commentRefs.take(450).forEach { firstBatch.delete(it) }
+            firstBatch.commit().await()
+            if (commentRefs.size > 450) {
+                deleteDocRefsInBatches(commentRefs.drop(450))
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1263,8 +1274,19 @@ class BulletinRepository(
         val docPath = "gallery_photos/$photoId"
         return try {
             requireUserId()
-            require(photoId.isNotBlank()) { AppLanguageManager.tr("ID foto tidak sah.", "Invalid photo ID.") }
-            db.collection("gallery_photos").document(photoId).delete().await()
+            val cleanId = photoId.trim()
+            require(cleanId.isNotBlank()) { AppLanguageManager.tr("ID foto tidak sah.", "Invalid photo ID.") }
+            val photoRef = db.collection("gallery_photos").document(cleanId)
+            val commentRefs = runCatching {
+                photoRef.collection("comments").get().await().documents.map { it.reference }
+            }.getOrDefault(emptyList())
+            val firstBatch = db.batch()
+            firstBatch.delete(photoRef)
+            commentRefs.take(450).forEach { firstBatch.delete(it) }
+            firstBatch.commit().await()
+            if (commentRefs.size > 450) {
+                deleteDocRefsInBatches(commentRefs.drop(450))
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2683,7 +2705,8 @@ class BulletinRepository(
                 require(remainingDocs.isNotEmpty()) {
                     AppLanguageManager.tr("Sekurang-kurangnya satu kategori mesti dikekalkan.", "At least one category must remain.")
                 }
-                val docRef = db.collection(collection).document(cleanCode)
+                val targetDoc = existingSnap.documents.firstOrNull { it.id.equals(cleanCode, ignoreCase = true) }
+                val docRef = targetDoc?.reference ?: db.collection(collection).document(cleanCode)
                 docPath = docRef.path
                 docRef.delete().await()
             }
@@ -2692,6 +2715,75 @@ class BulletinRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reorderCategories(
+        collection: String,
+        defaults: List<DynamicCategoryItem>,
+        orderedCodes: List<String>
+    ): Result<Unit> {
+        val docPath = collection
+        return try {
+            val uid = requireUserId()
+            val normalizedOrder = orderedCodes.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            if (normalizedOrder.isEmpty()) return Result.success(Unit)
+
+            val orderIndexByCode = normalizedOrder.withIndex().associate { (idx, code) -> code.uppercase() to idx }
+            val existingSnap = db.collection(collection).get().await()
+
+            if (existingSnap.isEmpty) {
+                val sortedDefaults = defaults.sortedWith(
+                    compareBy<DynamicCategoryItem> { orderIndexByCode[it.resolvedCode().uppercase()] ?: Int.MAX_VALUE }
+                        .thenBy { it.sortOrder }
+                )
+                val batch = db.batch()
+                sortedDefaults.forEachIndexed { idx, def ->
+                    val code = def.resolvedCode()
+                    batch.set(
+                        db.collection(collection).document(code),
+                        mapOf(
+                            "code" to code,
+                            "labelMs" to def.labelMs,
+                            "labelEn" to def.labelEn,
+                            "sortOrder" to idx,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            } else {
+                val sortedDocs = existingSnap.documents.sortedWith(
+                    compareBy<DocumentSnapshot> { doc ->
+                        val docCode = (doc.getString("code")?.takeIf { it.isNotBlank() } ?: doc.id).uppercase()
+                        orderIndexByCode[docCode] ?: Int.MAX_VALUE
+                    }.thenBy { doc ->
+                        (doc.get("sortOrder") as? Number)?.toInt() ?: Int.MAX_VALUE
+                    }
+                )
+                sortedDocs.chunked(400).forEachIndexed { chunkIdx, chunk ->
+                    val batch = db.batch()
+                    chunk.forEachIndexed { localIdx, doc ->
+                        val newOrder = (chunkIdx * 400 + localIdx).coerceIn(0, 100_000)
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "sortOrder" to newOrder,
+                                "updatedBy" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
         }
     }
@@ -3022,7 +3114,8 @@ class BulletinRepository(
                         "At least one cover preset must remain."
                     )
                 }
-                val docRef = db.collection(COLLECTION_NEWS_COVER_PRESETS).document(cleanCode)
+                val targetDoc = existingSnap.documents.firstOrNull { it.id.equals(cleanCode, ignoreCase = true) }
+                val docRef = targetDoc?.reference ?: db.collection(COLLECTION_NEWS_COVER_PRESETS).document(cleanCode)
                 docPath = docRef.path
                 docRef.delete().await()
             }
@@ -3250,14 +3343,16 @@ class BulletinRepository(
                         "At least one info list item must remain."
                     )
                 }
-                val docRef = db.collection(COLLECTION_INFO_SECTIONS).document(cleanCode)
+                val targetDoc = existingSnap.documents.firstOrNull { it.id.equals(cleanCode, ignoreCase = true) }
+                val resolvedId = targetDoc?.id ?: cleanCode
+                val docRef = targetDoc?.reference ?: db.collection(COLLECTION_INFO_SECTIONS).document(resolvedId)
                 docPath = docRef.path
                 val childEntries = db.collection(COLLECTION_INFO_ENTRIES)
-                    .whereEqualTo("sectionId", cleanCode)
+                    .whereEqualTo("sectionId", resolvedId)
                     .get()
                     .await()
                 val childChecklistItems = db.collection(COLLECTION_INFO_CHECKLIST_ITEMS)
-                    .whereEqualTo("sectionId", cleanCode)
+                    .whereEqualTo("sectionId", resolvedId)
                     .get()
                     .await()
                 val refsToDelete = buildList {
