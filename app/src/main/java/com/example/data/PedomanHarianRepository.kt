@@ -194,7 +194,7 @@ object PedomanKuchingClock {
 }
 
 object PedomanHarianCache {
-    private const val PREFS_NAME = "pedoman_harian_cache_v4"
+    private const val PREFS_NAME = "pedoman_harian_cache_v5"
     private const val KEY_DEVOTIONALS_MAP = "devotionals_by_date_json"
     private const val KEY_LAST_AUTO_CYCLE = "last_auto_refresh_cycle"
     private const val KEY_LAST_AUTO_REFRESH_MILLIS = "last_auto_refresh_millis"
@@ -1054,21 +1054,32 @@ object PedomanHarianRepository {
             "<!--"
         )
 
+        val rawLines = htmlToCleanLines(entry.htmlContent)
+        val bibleReading = extractDailyBibleReading(rawLines, footerStopWords)
         val allLines = mutableListOf<String>()
-        for (line in htmlToCleanLines(entry.htmlContent)) {
+        var skipYearlyReadingContinuation = false
+        for (line in rawLines) {
             val lower = line.lowercase(Locale.ROOT)
             if (footerStopWords.any { lower.startsWith(it) }) break
+            if (skipYearlyReadingContinuation) {
+                skipYearlyReadingContinuation = false
+                if (looksLikeYearlyReadingContinuation(line)) {
+                    continue
+                }
+            }
             if (lower in noiseExactLines ||
                 lower.startsWith("© our daily bread") ||
                 lower.startsWith("© pedoman harian") ||
                 isUnwantedArtifactLine(line)
             ) {
+                if (endsWithYearlyReadingHeading(lower)) {
+                    skipYearlyReadingContinuation = true
+                }
                 continue
             }
             allLines.add(line)
         }
 
-        val bibleReading = ""
         var bibleVerseQuote = ""
         val bibleInAYear = ""
         var resolvedAuthor = entry.author.trim().takeUnless { isAuthorNoise(it) }.orEmpty()
@@ -1246,9 +1257,77 @@ object PedomanHarianRepository {
         )
     }
 
+    internal fun extractDailyBibleReading(
+        rawLines: List<String>,
+        footerStopWords: List<String> = emptyList()
+    ): String {
+        val readingPrefixRegex = Regex("""(?i)^(?:baca|bacaan|pembacaan|nas)\s*:\s*(.*)$""")
+        val trailingMetadataRegex = Regex(
+            """(?i)\s*(?:\||•|·|\b(?:baca(?:an)?\s+(?:alkitab\s+)?(?:dalam\s+)?(?:setahun|tahunan|1\s*tahun)|alkitab\s+(?:dalam\s+)?(?:setahun|tahunan)|bible\s+in\s+a\s+year|muat\s+turun\s+mp3|download\s+mp3)\b).*$"""
+        )
+        for (i in rawLines.indices) {
+            val line = rawLines[i].trim()
+            if (line.isEmpty()) continue
+            val lower = line.lowercase(Locale.ROOT)
+            if (footerStopWords.any { lower.startsWith(it) }) break
+            if (lower.startsWith("bacaan alkitab") ||
+                lower.startsWith("baca alkitab") ||
+                lower.startsWith("alkitab dalam setahun") ||
+                lower.startsWith("alkitab setahun") ||
+                lower.startsWith("alkitab tahunan") ||
+                lower.startsWith("bacaan setahun") ||
+                lower.startsWith("bacaan tahunan") ||
+                lower.startsWith("bacaan 1 tahun") ||
+                lower.startsWith("bible in a year")
+            ) {
+                continue
+            }
+            val match = readingPrefixRegex.matchEntire(line) ?: continue
+            var candidate = match.groupValues[1].trim()
+            if (candidate.isEmpty() && i + 1 < rawLines.size) {
+                candidate = rawLines[i + 1].trim()
+            }
+            candidate = candidate
+                .replace(trailingMetadataRegex, "")
+                .trim()
+                .trimEnd('|', ';', ',', '•', '·', '–', '-')
+                .trim()
+            if (candidate.isNotBlank() &&
+                !candidate.startsWith("-->") &&
+                !candidate.startsWith("<!--")
+            ) {
+                return candidate
+            }
+        }
+        return ""
+    }
+
+    private fun endsWithYearlyReadingHeading(lower: String): Boolean {
+        val cleaned = lower.trimEnd('|', ' ', ':', '•', '·', '–', '-')
+        return cleaned.endsWith("bacaan alkitab setahun") ||
+            cleaned.endsWith("baca alkitab setahun") ||
+            cleaned.endsWith("bacaan alkitab tahunan") ||
+            cleaned.endsWith("baca alkitab tahunan") ||
+            cleaned.endsWith("bacaan alkitab") ||
+            cleaned.endsWith("alkitab dalam setahun") ||
+            cleaned.endsWith("bible in a year")
+    }
+
+    private fun looksLikeYearlyReadingContinuation(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.length > 90) return false
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.startsWith("setahun:") || lower.startsWith("tahunan:")) return true
+        if (trimmed.endsWith(".") || trimmed.endsWith("!") || trimmed.endsWith("?") || trimmed.contains('[')) {
+            return false
+        }
+        return trimmed.any { it.isDigit() } && !trimmed.contains(':')
+    }
+
     private fun isReadingMetadataLine(lower: String): Boolean {
         return lower.startsWith("baca:") ||
             lower.startsWith("baca :") ||
+            lower.startsWith("baca alkitab") ||
             lower.startsWith("bacaan alkitab") ||
             lower.startsWith("bacaan:") ||
             lower.startsWith("bacaan :") ||
@@ -1256,11 +1335,17 @@ object PedomanHarianRepository {
             lower.startsWith("nas:") ||
             lower.startsWith("alkitab dalam setahun") ||
             lower.startsWith("alkitab setahun") ||
+            lower.startsWith("alkitab tahunan") ||
             lower.startsWith("bacaan setahun") ||
+            lower.startsWith("bacaan tahunan") ||
             lower.startsWith("bacaan 1 tahun") ||
+            lower.startsWith("setahun:") ||
+            lower.startsWith("tahunan:") ||
             lower.startsWith("bible in a year") ||
             lower.contains("| bacaan alkitab setahun") ||
-            lower.contains("bacaan alkitab setahun:")
+            lower.contains("bacaan alkitab setahun:") ||
+            lower.contains("baca alkitab tahunan") ||
+            lower.contains("bacaan alkitab tahunan")
     }
 
     private fun isUnwantedArtifactLine(line: String): Boolean {

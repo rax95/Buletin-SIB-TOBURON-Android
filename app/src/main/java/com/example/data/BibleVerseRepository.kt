@@ -13,6 +13,9 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -35,26 +38,124 @@ sealed interface BibleVerseFetchResult {
     ) : BibleVerseFetchResult
 }
 
+enum class BibleTranslation(
+    val versionId: Int,
+    val code: String,
+    val displayName: String,
+    val languageLabel: String,
+    val aiDescription: String,
+    val acceptLanguageHeader: String
+) {
+    BM(
+        versionId = 402,
+        code = "BM",
+        displayName = "Alkitab Berita Baik",
+        languageLabel = "Bahasa Melayu",
+        aiDescription = "Alkitab Berita Baik (BM — Bahasa Melayu)",
+        acceptLanguageHeader = "ms-MY,ms;q=0.9,en-US;q=0.8,en;q=0.7"
+    ),
+    TB(
+        versionId = 306,
+        code = "TB",
+        displayName = "Alkitab Terjemahan Baru",
+        languageLabel = "Bahasa Indonesia",
+        aiDescription = "Alkitab Terjemahan Baru (TB — Bahasa Indonesia, LAI)",
+        acceptLanguageHeader = "id-ID,id;q=0.9,ms-MY;q=0.8,en-US;q=0.7"
+    ),
+    NIV(
+        versionId = 111,
+        code = "NIV",
+        displayName = "New International Version",
+        languageLabel = "English",
+        aiDescription = "New International Version (NIV — English)",
+        acceptLanguageHeader = "en-US,en;q=0.9"
+    ),
+    NLT(
+        versionId = 116,
+        code = "NLT",
+        displayName = "New Living Translation",
+        languageLabel = "English",
+        aiDescription = "New Living Translation (NLT — English)",
+        acceptLanguageHeader = "en-US,en;q=0.9"
+    ),
+    NKJV(
+        versionId = 114,
+        code = "NKJV",
+        displayName = "New King James Version",
+        languageLabel = "English",
+        aiDescription = "New King James Version (NKJV — English)",
+        acceptLanguageHeader = "en-US,en;q=0.9"
+    );
+
+    val baseUrl: String
+        get() = "https://www.bible.com/bible/$versionId"
+
+    val bibleComLabel: String
+        get() = "$displayName ($code) • bible.com/$versionId"
+
+    val fallbackLabel: String
+        get() = "$displayName ($code)"
+
+    companion object {
+        val DEFAULT: BibleTranslation = BM
+
+        fun fromCode(code: String?): BibleTranslation {
+            val clean = code?.trim().orEmpty()
+            return entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: DEFAULT
+        }
+    }
+}
+
 object BibleVerseRepository {
 
     const val BIBLE_COM_VERSION_ID = 402
     const val BIBLE_COM_BASE_URL = "https://www.bible.com/bible/$BIBLE_COM_VERSION_ID"
 
-    private const val PREFS_NAME = "bible_verse_cache_v4"
+    private const val PREFS_NAME = "bible_verse_cache_v5"
+    private const val PREFS_SETTINGS_NAME = "bible_verse_settings_v1"
+    private const val KEY_SELECTED_TRANSLATION = "selected_translation_code"
     private const val KEY_VERSES_MAP = "verses_by_key_json"
-    private const val MAX_CACHED_VERSES = 120
-    private const val MAX_CACHED_CHAPTERS = 24
+    private const val MAX_CACHED_VERSES = 160
+    private const val MAX_CACHED_CHAPTERS = 32
     private const val MAX_VERSES_PER_LOOKUP = 40
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 12_000
     private const val AI_TIMEOUT_MS = 15_000L
 
-    private const val BIBLE_COM_LABEL = "Alkitab Berita Baik (BM) • bible.com/402"
-    private const val FALLBACK_LABEL = "Alkitab Berita Baik (BM)"
-
     private val lock = Any()
     private val memoryCache = LinkedHashMap<String, BibleVerseFetchResult.Success>(64, 0.75f, true)
     private val chapterMemoryCache = LinkedHashMap<String, Map<Int, String>>(24, 0.75f, true)
+
+    @Volatile
+    private var translationLoaded = false
+    private val _selectedTranslation = MutableStateFlow(BibleTranslation.DEFAULT)
+    val selectedTranslation: StateFlow<BibleTranslation> = _selectedTranslation.asStateFlow()
+
+    fun ensureTranslationLoaded(context: Context): BibleTranslation {
+        if (translationLoaded) return _selectedTranslation.value
+        synchronized(lock) {
+            if (!translationLoaded) {
+                val prefs = (context.applicationContext ?: context)
+                    .getSharedPreferences(PREFS_SETTINGS_NAME, Context.MODE_PRIVATE)
+                val saved = BibleTranslation.fromCode(prefs.getString(KEY_SELECTED_TRANSLATION, null))
+                _selectedTranslation.value = saved
+                translationLoaded = true
+            }
+            return _selectedTranslation.value
+        }
+    }
+
+    fun setSelectedTranslation(context: Context, translation: BibleTranslation) {
+        synchronized(lock) {
+            translationLoaded = true
+            _selectedTranslation.value = translation
+            val prefs = (context.applicationContext ?: context)
+                .getSharedPreferences(PREFS_SETTINGS_NAME, Context.MODE_PRIVATE)
+            prefs.edit {
+                putString(KEY_SELECTED_TRANSLATION, translation.code)
+            }
+        }
+    }
 
     private val NEXT_DATA_REGEX = Regex(
         """<script\b[^>]*\bid\s*=\s*["']__NEXT_DATA__["'][^>]*>(.*?)</script>""",
@@ -80,9 +181,9 @@ object BibleVerseRepository {
         content {
             text(
                 """
-                You are a precise Scripture lookup service strictly for Alkitab Berita Baik (BM — Bahasa Melayu).
-                When given a Bible verse reference:
-                - Output ONLY the exact passage text from Alkitab Berita Baik (BM). Do NOT use Indonesian Terjemahan Baru (TB), Alkitab Versi Borneo (AVB), or English translations.
+                You are a precise Scripture lookup service.
+                When given a Bible verse reference and a target translation:
+                - Output ONLY the exact passage text from the exact target translation requested by the user. Do NOT substitute a different translation or language.
                 - If multiple verses are requested, prefix each verse number in brackets like [9] ... [11] ...
                 - Do NOT include commentary, greetings, devotionals, markdown fences, or follow-up questions.
                 - If a reference is invalid (book/chapter/verse does not exist in Scripture), output exactly: INVALID_REFERENCE
@@ -109,22 +210,26 @@ object BibleVerseRepository {
         createAiModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
-    fun bibleComUrlForMatch(match: DetectedBibleVerseMatch): String {
-        if (match.usfmBook.isBlank() || match.chapter <= 0) return BIBLE_COM_BASE_URL
+    fun bibleComUrlForMatch(
+        match: DetectedBibleVerseMatch,
+        translation: BibleTranslation = _selectedTranslation.value
+    ): String {
+        if (match.usfmBook.isBlank() || match.chapter <= 0) return translation.baseUrl
         val firstVerse = expandVerseNumbers(match.verseSpec).firstOrNull()
         return if (firstVerse != null) {
-            "$BIBLE_COM_BASE_URL/${match.usfmBook}.${match.chapter}.$firstVerse"
+            "${translation.baseUrl}/${match.usfmBook}.${match.chapter}.$firstVerse.${translation.code}"
         } else {
-            "$BIBLE_COM_BASE_URL/${match.usfmBook}.${match.chapter}"
+            "${translation.baseUrl}/${match.usfmBook}.${match.chapter}.${translation.code}"
         }
     }
 
     fun getCached(
         context: Context,
         match: DetectedBibleVerseMatch,
-        lang: AppLanguage
+        lang: AppLanguage,
+        translation: BibleTranslation = ensureTranslationLoaded(context)
     ): BibleVerseFetchResult.Success? {
-        val key = cacheKey(match.canonicalEnglishRef, lang)
+        val key = cacheKey(match.canonicalEnglishRef, lang, translation)
         synchronized(lock) {
             memoryCache[key]?.let { return it }
             val prefs = (context.applicationContext ?: context)
@@ -140,8 +245,8 @@ object BibleVerseRepository {
             val entry = BibleVerseFetchResult.Success(
                 reference = ref,
                 text = text,
-                translationLabel = trans.ifBlank { BIBLE_COM_LABEL },
-                sourceUrl = srcUrl.ifBlank { bibleComUrlForMatch(match) }
+                translationLabel = trans.ifBlank { translation.bibleComLabel },
+                sourceUrl = srcUrl.ifBlank { bibleComUrlForMatch(match, translation) }
             )
             memoryCache[key] = entry
             return entry
@@ -151,31 +256,33 @@ object BibleVerseRepository {
     suspend fun fetchVerse(
         context: Context,
         match: DetectedBibleVerseMatch,
-        lang: AppLanguage
+        lang: AppLanguage,
+        translation: BibleTranslation = ensureTranslationLoaded(context)
     ): BibleVerseFetchResult = withContext(Dispatchers.IO) {
-        getCached(context, match, lang)?.let { return@withContext it }
+        getCached(context, match, lang, translation)?.let { return@withContext it }
 
         val displayRef = if (lang == AppLanguage.MS) match.canonicalMalayRef else match.canonicalEnglishRef
-        val resolved = fetchFromBibleCom402(match, displayRef)
-            ?: fetchAlkitabBeritaBaikFromGemini(match, displayRef)
+        val resolved = fetchFromBibleCom(match, displayRef, translation)
+            ?: fetchTranslationFromGemini(match, displayRef, translation)
 
         if (resolved != null) {
-            saveToCache(context, cacheKey(match.canonicalEnglishRef, lang), resolved)
+            saveToCache(context, cacheKey(match.canonicalEnglishRef, lang, translation), resolved)
             resolved
         } else {
             BibleVerseFetchResult.Error(
                 reference = displayRef,
                 message = AppLanguageManager.tr(
-                    "Tidak dapat memuatkan ayat Alkitab Berita Baik (BM) daripada bible.com/402 buat masa ini. Sila semak sambungan internet anda.",
-                    "Could not load this Alkitab Berita Baik (BM) verse from bible.com/402 right now. Please check your internet connection."
+                    "Tidak dapat memuatkan ayat ${translation.displayName} (${translation.code}) daripada bible.com/${translation.versionId} buat masa ini. Sila semak sambungan internet anda.",
+                    "Could not load this ${translation.displayName} (${translation.code}) verse from bible.com/${translation.versionId} right now. Please check your internet connection."
                 )
             )
         }
     }
 
-    private fun fetchFromBibleCom402(
+    private fun fetchFromBibleCom(
         match: DetectedBibleVerseMatch,
-        displayRef: String
+        displayRef: String,
+        translation: BibleTranslation
     ): BibleVerseFetchResult.Success? {
         val usfmBook = match.usfmBook.trim()
         val chapter = match.chapter
@@ -184,16 +291,17 @@ object BibleVerseRepository {
         val requestedVerses = expandVerseNumbers(match.verseSpec)
         if (requestedVerses.isEmpty()) return null
 
-        val chapterKey = "$usfmBook.$chapter"
+        val baseUrl = translation.baseUrl
+        val chapterKey = "${translation.versionId}|$usfmBook.$chapter"
         val chapterVerses = getChapterFromMemory(chapterKey) ?: run {
             val urlsToTry = listOf(
-                "$BIBLE_COM_BASE_URL/$usfmBook.$chapter.BM",
-                "$BIBLE_COM_BASE_URL/$usfmBook.$chapter",
-                "$BIBLE_COM_BASE_URL/$usfmBook.$chapter.${requestedVerses.first()}"
+                "$baseUrl/$usfmBook.$chapter.${translation.code}",
+                "$baseUrl/$usfmBook.$chapter",
+                "$baseUrl/$usfmBook.$chapter.${requestedVerses.first()}"
             )
             var parsed: Map<Int, String> = emptyMap()
             for (url in urlsToTry) {
-                val html = fetchHtmlWithRedirects(url) ?: continue
+                val html = fetchHtmlWithRedirects(url, translation.acceptLanguageHeader) ?: continue
                 parsed = parseBibleComChapterHtml(html, usfmBook, chapter)
                 if (parsed.isNotEmpty()) break
             }
@@ -205,7 +313,7 @@ object BibleVerseRepository {
 
         if (chapterVerses.isEmpty()) return null
 
-        val sourceUrl = bibleComUrlForMatch(match)
+        val sourceUrl = bibleComUrlForMatch(match, translation)
         if (requestedVerses.size == 1) {
             val verseNum = requestedVerses.first()
             val text = chapterVerses[verseNum]?.trim().orEmpty()
@@ -213,7 +321,7 @@ object BibleVerseRepository {
             return BibleVerseFetchResult.Success(
                 reference = displayRef,
                 text = text,
-                translationLabel = BIBLE_COM_LABEL,
+                translationLabel = translation.bibleComLabel,
                 sourceUrl = sourceUrl
             )
         }
@@ -231,12 +339,12 @@ object BibleVerseRepository {
         return BibleVerseFetchResult.Success(
             reference = displayRef,
             text = collectedParts.joinToString(" "),
-            translationLabel = BIBLE_COM_LABEL,
+            translationLabel = translation.bibleComLabel,
             sourceUrl = sourceUrl
         )
     }
 
-    private fun fetchHtmlWithRedirects(initialUrl: String): String? {
+    private fun fetchHtmlWithRedirects(initialUrl: String, acceptLanguage: String): String? {
         var currentUrl = initialUrl
         for (hop in 0 until 5) {
             val conn = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
@@ -253,7 +361,7 @@ object BibleVerseRepository {
                     "Accept",
                     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
                 )
-                conn.setRequestProperty("Accept-Language", "ms-MY,ms;q=0.9,en-US;q=0.8,en;q=0.7")
+                conn.setRequestProperty("Accept-Language", acceptLanguage)
 
                 val code = conn.responseCode
                 if (code in listOf(301, 302, 303, 307, 308)) {
@@ -517,12 +625,13 @@ object BibleVerseRepository {
         return numbers.toList()
     }
 
-    private suspend fun fetchAlkitabBeritaBaikFromGemini(
+    private suspend fun fetchTranslationFromGemini(
         match: DetectedBibleVerseMatch,
-        displayRef: String
+        displayRef: String,
+        translation: BibleTranslation
     ): BibleVerseFetchResult.Success? {
         val prompt =
-            "Berikan teks tepat daripada Alkitab Berita Baik (BM) sahaja untuk rujukan: ${match.canonicalMalayRef} (${match.canonicalEnglishRef})."
+            "Provide ONLY the exact passage text from ${translation.aiDescription} (bible.com version ${translation.versionId}) for reference: ${match.canonicalEnglishRef} (${match.canonicalMalayRef})."
 
         val models = listOf(primaryAiModel, fallbackAiModel)
         for (model in models) {
@@ -541,8 +650,8 @@ object BibleVerseRepository {
                         return BibleVerseFetchResult.Success(
                             reference = displayRef,
                             text = cleaned,
-                            translationLabel = FALLBACK_LABEL,
-                            sourceUrl = bibleComUrlForMatch(match)
+                            translationLabel = translation.fallbackLabel,
+                            sourceUrl = bibleComUrlForMatch(match, translation)
                         )
                     }
                 }
@@ -602,6 +711,9 @@ object BibleVerseRepository {
         }
     }
 
-    private fun cacheKey(canonicalEnglishRef: String, lang: AppLanguage): String =
-        "${canonicalEnglishRef.trim().lowercase(Locale.ROOT)}|${lang.code}"
+    private fun cacheKey(
+        canonicalEnglishRef: String,
+        lang: AppLanguage,
+        translation: BibleTranslation
+    ): String = "${translation.versionId}|${canonicalEnglishRef.trim().lowercase(Locale.ROOT)}|${lang.code}"
 }

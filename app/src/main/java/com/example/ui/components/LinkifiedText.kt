@@ -1,11 +1,15 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -18,8 +22,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -39,10 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.BibleTranslation
 import com.example.data.BibleVerseDetector
 import com.example.data.BibleVerseFetchResult
 import com.example.data.BibleVerseRepository
@@ -326,21 +337,31 @@ private fun BibleVerseAnchoredPopup(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
+    remember(context) { BibleVerseRepository.ensureTranslationLoaded(context) }
+    val selectedTranslation by BibleVerseRepository.selectedTranslation.collectAsStateWithLifecycle()
+
+    var translationMenuExpanded by remember { mutableStateOf(false) }
+    val popupAnchorTracker = remember {
+        object {
+            var popupOriginInWindow: IntOffset = IntOffset.Zero
+            var triggerBoundsInPopup: Rect = Rect.Zero
+        }
+    }
     var retryNonce by remember { mutableIntStateOf(0) }
-    var copiedNotice by remember(popup.match) { mutableStateOf(false) }
-    var fetchState by remember(popup.match.canonicalEnglishRef, lang) {
+    var copiedNotice by remember(popup.match, selectedTranslation) { mutableStateOf(false) }
+    var fetchState by remember(popup.match.canonicalEnglishRef, lang, selectedTranslation) {
         mutableStateOf<BibleVerseFetchResult?>(
-            BibleVerseRepository.getCached(context, popup.match, lang)
+            BibleVerseRepository.getCached(context, popup.match, lang, selectedTranslation)
         )
     }
 
-    LaunchedEffect(popup.match.canonicalEnglishRef, lang, retryNonce) {
-        val cached = BibleVerseRepository.getCached(context, popup.match, lang)
+    LaunchedEffect(popup.match.canonicalEnglishRef, lang, selectedTranslation, retryNonce) {
+        val cached = BibleVerseRepository.getCached(context, popup.match, lang, selectedTranslation)
         if (cached != null) {
             fetchState = cached
         } else {
             fetchState = null
-            fetchState = BibleVerseRepository.fetchVerse(context, popup.match, lang)
+            fetchState = BibleVerseRepository.fetchVerse(context, popup.match, lang, selectedTranslation)
         }
     }
 
@@ -383,7 +404,9 @@ private fun BibleVerseAnchoredPopup(
                     (verseBottomY + gapPx).coerceIn(topSafeMarginPx, maxY)
                 }
 
-                return IntOffset(targetX, targetY)
+                val resolved = IntOffset(targetX, targetY)
+                popupAnchorTracker.popupOriginInWindow = resolved
+                return resolved
             }
         }
     }
@@ -396,7 +419,10 @@ private fun BibleVerseAnchoredPopup(
 
     Popup(
         popupPositionProvider = positionProvider,
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            translationMenuExpanded = false
+            onDismiss()
+        },
         properties = PopupProperties(
             focusable = true,
             dismissOnBackPress = true,
@@ -425,10 +451,20 @@ private fun BibleVerseAnchoredPopup(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val arrowRotation by animateFloatAsState(
+                        targetValue = if (translationMenuExpanded) 180f else 0f,
+                        label = "bible_translation_chevron"
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { translationMenuExpanded = !translationMenuExpanded }
+                            .padding(end = 4.dp)
+                            .testTag("bible_verse_translation_selector")
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -457,28 +493,53 @@ private fun BibleVerseAnchoredPopup(
                             )
                             val subtitle = when (val state = fetchState) {
                                 is BibleVerseFetchResult.Success -> state.translationLabel
-                                else -> "Alkitab Berita Baik (BM) • bible.com/402"
+                                else -> selectedTranslation.bibleComLabel
                             }
-                            Text(
-                                text = if (copiedNotice) {
-                                    tr("Disalin!", "Copied!")
-                                } else {
-                                    subtitle
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (copiedNotice) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    popupAnchorTracker.triggerBoundsInPopup = coords.boundsInWindow()
                                 }
-                            )
+                            ) {
+                                Text(
+                                    text = if (copiedNotice) {
+                                        tr("Disalin!", "Copied!")
+                                    } else {
+                                        subtitle
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (copiedNotice || translationMenuExpanded) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (!copiedNotice) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = tr("Pilih terjemahan Alkitab", "Choose Bible translation"),
+                                        tint = if (translationMenuExpanded) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .rotate(arrowRotation)
+                                    )
+                                }
+                            }
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val successState = fetchState as? BibleVerseFetchResult.Success
                         val openUrl = successState?.sourceUrl?.takeIf { it.isNotBlank() }
-                            ?: BibleVerseRepository.bibleComUrlForMatch(popup.match)
+                            ?: BibleVerseRepository.bibleComUrlForMatch(popup.match, selectedTranslation)
                         IconButton(
                             onClick = {
                                 runCatching { uriHandler.openUri(openUrl) }
@@ -498,7 +559,7 @@ private fun BibleVerseAnchoredPopup(
                             IconButton(
                                 onClick = {
                                     clipboard.setText(
-                                        AnnotatedString("${successState.reference}\n${successState.text}")
+                                        AnnotatedString("${successState.reference} (${selectedTranslation.code})\n${successState.text}")
                                     )
                                     copiedNotice = true
                                 },
@@ -582,6 +643,119 @@ private fun BibleVerseAnchoredPopup(
                                 modifier = Modifier.align(Alignment.End)
                             ) {
                                 Text(tr("Cuba Lagi", "Retry"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (translationMenuExpanded) {
+        val dropdownGapPx = with(density) { 4.dp.roundToPx() }
+        val dropdownPositionProvider = remember(popupAnchorTracker, edgeMarginPx, dropdownGapPx, topSafeMarginPx) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize
+                ): IntOffset {
+                    val origin = popupAnchorTracker.popupOriginInWindow
+                    val trigger = popupAnchorTracker.triggerBoundsInPopup
+                    val rawX = if (trigger != Rect.Zero) {
+                        origin.x + trigger.left.roundToInt()
+                    } else {
+                        origin.x + edgeMarginPx
+                    }
+                    val belowY = if (trigger != Rect.Zero) {
+                        origin.y + trigger.bottom.roundToInt() + dropdownGapPx
+                    } else {
+                        origin.y + topSafeMarginPx
+                    }
+                    val aboveY = if (trigger != Rect.Zero) {
+                        origin.y + trigger.top.roundToInt() - popupContentSize.height - dropdownGapPx
+                    } else {
+                        belowY
+                    }
+                    val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+                    val targetX = rawX.coerceIn(edgeMarginPx, maxX)
+                    val maxY = (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(topSafeMarginPx)
+                    val targetY = if (belowY <= maxY) {
+                        belowY.coerceAtLeast(topSafeMarginPx)
+                    } else {
+                        aboveY.coerceIn(topSafeMarginPx, maxY)
+                    }
+                    return IntOffset(targetX, targetY)
+                }
+            }
+        }
+
+        // Sibling Popup attached to the Activity window avoids resizing the verse card or nested-window crashes
+        Popup(
+            popupPositionProvider = dropdownPositionProvider,
+            onDismissRequest = { translationMenuExpanded = false },
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true
+            )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 6.dp,
+                shadowElevation = 14.dp,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                ),
+                modifier = Modifier
+                    .widthIn(min = 104.dp, max = 132.dp)
+                    .testTag("bible_verse_translation_dropdown")
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    BibleTranslation.entries.forEach { option ->
+                        val isSelected = option == selectedTranslation
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .background(
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable {
+                                    translationMenuExpanded = false
+                                    if (option != selectedTranslation) {
+                                        BibleVerseRepository.setSelectedTranslation(context, option)
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("bible_verse_translation_option_${option.code.lowercase()}")
+                        ) {
+                            Text(
+                                text = option.code,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = tr("Dipilih", "Selected"),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

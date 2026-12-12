@@ -773,6 +773,9 @@ fun PedomanHarianScreen(
 internal fun buildPedomanCopyText(item: PedomanDevotional): String = buildString {
     appendLine(item.title)
     appendLine(item.displayDate)
+    if (item.bibleReading.isNotBlank()) {
+        appendLine("Baca: ${item.bibleReading}")
+    }
     if (item.bibleVerseQuote.isNotBlank()) {
         appendLine("\"${item.bibleVerseQuote}\"")
     }
@@ -913,6 +916,52 @@ internal fun PedomanDevotionalContentCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
+                    if (devotional.bibleReading.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pedoman_bible_reading_row")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MenuBook,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = tr("Baca:", "Read:"),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = (14f * fontScale.coerceAtMost(1.25f)).sp
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                LinkifiedText(
+                                    text = devotional.bibleReading,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = (14.5f * fontScale.coerceAtMost(1.25f)).sp,
+                                        lineHeight = (20f * fontScale.coerceAtMost(1.25f)).sp,
+                                        fontWeight = if (isBoldText) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
                     if (devotional.author.isNotBlank() && devotional.ilhamParagraphs.isEmpty()) {
                         Text(
                             text = tr("Oleh ${devotional.author}", "By ${devotional.author}"),
@@ -995,9 +1044,12 @@ internal fun PedomanDevotionalContentCard(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                    val bodyPrefixContexts = remember(devotional.bibleVerseQuote, devotional.bodyParagraphs) {
+                    val bodyPrefixContexts = remember(devotional.bibleReading, devotional.bibleVerseQuote, devotional.bodyParagraphs) {
                         val list = ArrayList<String>(devotional.bodyParagraphs.size)
                         val sb = StringBuilder()
+                        if (devotional.bibleReading.isNotBlank()) {
+                            sb.appendLine(devotional.bibleReading)
+                        }
                         if (devotional.bibleVerseQuote.isNotBlank()) {
                             sb.appendLine(devotional.bibleVerseQuote)
                         }
@@ -1026,8 +1078,9 @@ internal fun PedomanDevotionalContentCard(
                         }
                     }
 
-                    val fullBodyContext = remember(devotional.bibleVerseQuote, devotional.bodyParagraphs) {
+                    val fullBodyContext = remember(devotional.bibleReading, devotional.bibleVerseQuote, devotional.bodyParagraphs) {
                         buildString {
+                            if (devotional.bibleReading.isNotBlank()) appendLine(devotional.bibleReading)
                             if (devotional.bibleVerseQuote.isNotBlank()) appendLine(devotional.bibleVerseQuote)
                             devotional.bodyParagraphs.forEach { appendLine(it) }
                         }
