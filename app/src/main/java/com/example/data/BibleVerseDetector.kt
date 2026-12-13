@@ -106,31 +106,55 @@ object BibleVerseDetector {
         .sortedByDescending { it.length }
         .joinToString("|") { Regex.escape(it) }
 
-    // Verse list pattern like "16", "16-18", "1–2, 33–37", "9, 11"
+    // Verse list pattern like "16", "16-18", "1–2, 33–37", "1, 6, 13"
+    // Prevents comma items from swallowing the chapter number of a subsequent "ch:verse" (e.g. "8:12, 10:17").
     private const val VERSE_SPAN_PATTERN =
-        """\d{1,3}(?:\s*[-–—]\s*\d{1,3})?(?:\s*,\s*\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)*"""
+        """\d{1,3}(?!\d)(?:\s*[-–—]\s*\d{1,3}(?!\d)(?!\s*:\s*\d))?(?:\s*,\s*\d{1,3}(?!\d)(?!\s*:\s*\d)(?:\s*[-–—]\s*\d{1,3}(?!\d)(?!\s*:\s*\d))?)*"""
 
     // Full Book Chapter:Verse (e.g., "Imamat 19:34", "1 Samuel 1:13", "John 3:16-18")
     private val EXPLICIT_VERSE_REGEX = Regex(
-        """(?<![A-Za-z0-9])($BOOK_ALTERNATION)\.?\s+(\d{1,3})\s*:\s*($VERSE_SPAN_PATTERN)(?!\s*(?:AM|PM|PG|PTG|MLM|GMT|WIB|WITA|WIT)\b)""",
+        """(?<![A-Za-z0-9])($BOOK_ALTERNATION)\.?\s+(\d{1,3})\s*:\s*($VERSE_SPAN_PATTERN)(?!\d)(?!\s*(?:AM|PM|PG|PTG|MLM|GMT|WIB|WITA|WIT)\b)""",
         RegexOption.IGNORE_CASE
     )
 
-    // Book + Chapter context (e.g., "Dalam Keluaran 17, kuasa Tuhan...")
+    // Book + Chapter context (e.g., "Dalam Keluaran 17, kuasa Tuhan...", "Yohanes fasal 14")
     private val BOOK_CHAPTER_CONTEXT_REGEX = Regex(
-        """(?<![A-Za-z0-9])($BOOK_ALTERNATION)\.?\s+(\d{1,3})(?!\s*:\s*\d)""",
+        """(?<![A-Za-z0-9])($BOOK_ALTERNATION)\.?\s+(?:(?:pasal|fasal|chapter|ch\.?)\s+)?(\d{1,3})(?!\d)(?!\s*:\s*\d)""",
         RegexOption.IGNORE_CASE
     )
 
-    // Parenthesized/bracketed chapter:verse when preceded by a book in context (e.g., "(14:21)", "[14:21]")
-    private val CONTEXT_CHAPTER_VERSE_REGEX = Regex(
-        """(?<=[\(\[])\s*(\d{1,3})\s*:\s*($VERSE_SPAN_PATTERN)\s*(?=[\)\]])(?!\s*(?:AM|PM|PG|PTG|MLM|GMT))""",
+    // Book immediately preceding a parenthesized/bracketed chapter:verse group (e.g., "Yeremia (8:12; baca 10:17)")
+    private val BOOK_BEFORE_PAREN_REGEX = Regex(
+        """(?<![A-Za-z0-9])($BOOK_ALTERNATION)\.?\s*(?=[\(\[]\s*(?:(?:baca|lihat|bnd\.?|bandingkan|read|see|cf\.?|pasal|fasal|chapter|ch\.?|juga|also)\s+)*\d{1,3}\s*:\s*\d)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Explicit Scripture book phrase (e.g., "kitab Yeremia", "surat Ibrani", "book of Jeremiah")
+    private val TITLE_BOOK_CONTEXT_REGEX = Regex(
+        """(?<![A-Za-z0-9])(?:kitab|buku|surat|injil|book\s+of)\s+($BOOK_ALTERNATION)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Parenthesized/bracketed scripture citation container (e.g., "(14:21)", "[14:21]", "(8:12; baca 10:17)", "(baca 8:1, 6, 13)")
+    private val PAREN_GROUP_REGEX = Regex(
+        """[\(\[]([^()\[\]\n]{3,160})[\)\]]"""
+    )
+
+    // Allowed prose connectors inside parenthesized scripture groups
+    private val ALLOWED_PAREN_PREFIX_REGEX = Regex(
+        """^(?:[\s;,.:]|(?:baca|lihat|bnd\.?|bandingkan|read|see|cf\.?|dan|and|atau|or|pasal|fasal|chapter|ch\.?|juga|also)\b|(?:ayat|verses?)\s+$VERSE_SPAN_PATTERN)*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Chapter:Verse entry inside a parenthesized/bracketed group
+    private val CHAPTER_VERSE_IN_GROUP_REGEX = Regex(
+        """(?<![A-Za-z0-9:])(\d{1,3})\s*:\s*($VERSE_SPAN_PATTERN)(?!\d)(?!\s*(?:AM|PM|PG|PTG|MLM|GMT|WIB|WITA|WIT|pagi|petang|malam|tengah\s+hari|a\.m\.|p\.m\.)\b)""",
         RegexOption.IGNORE_CASE
     )
 
     // Contextual "ayat 9, 11" / "ayat 26" / "verse 9-11" when preceded by Book + Chapter context
     private val CONTEXT_AYAT_REGEX = Regex(
-        """(?<![A-Za-z0-9])(?:ayat|verses?)\s+($VERSE_SPAN_PATTERN)\b""",
+        """(?<![A-Za-z0-9])(?:ayat|verses?)\s+($VERSE_SPAN_PATTERN)(?!\d)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -187,20 +211,49 @@ object BibleVerseDetector {
             usedRanges.add(start until endExclusive)
         }
 
-        // 2. Scan book/chapter context transitions in `text` to resolve "(14:21)" and "ayat 9, 11"
-        val contextEvents = buildList {
+        // 2. Scan book/chapter context transitions in `text` to resolve "(14:21)", "(8:12; baca 10:17)", and "ayat 9, 11"
+        val explicitContextRanges = mutableListOf<IntRange>()
+        val explicitEvents = buildList {
             EXPLICIT_VERSE_REGEX.findAll(text).forEach { m ->
                 val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)]
-                val ch = m.groupValues[2].toIntOrNull()
+                val ch = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..150 }
                 if (book != null && ch != null) {
+                    explicitContextRanges.add(m.range)
                     add(ContextEvent(m.range.first, book, ch))
                 }
             }
+        }
+        val contextEvents = buildList {
+            addAll(explicitEvents)
             BOOK_CHAPTER_CONTEXT_REGEX.findAll(text).forEach { m ->
+                val overlapsExplicit = explicitContextRanges.any { existing ->
+                    m.range.first <= existing.last && existing.first <= m.range.last
+                }
+                if (overlapsExplicit) return@forEach
                 val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)]
                 val ch = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..150 }
                 if (book != null && ch != null) {
                     add(ContextEvent(m.range.first, book, ch))
+                }
+            }
+            BOOK_BEFORE_PAREN_REGEX.findAll(text).forEach { m ->
+                val overlapsExplicit = explicitContextRanges.any { existing ->
+                    m.range.first <= existing.last && existing.first <= m.range.last
+                }
+                if (overlapsExplicit) return@forEach
+                val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)]
+                if (book != null) {
+                    add(ContextEvent(m.range.first, book, null))
+                }
+            }
+            TITLE_BOOK_CONTEXT_REGEX.findAll(text).forEach { m ->
+                val overlapsExplicit = explicitContextRanges.any { existing ->
+                    m.range.first <= existing.last && existing.first <= m.range.last
+                }
+                if (overlapsExplicit) return@forEach
+                val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)]
+                if (book != null) {
+                    add(ContextEvent(m.range.first, book, null))
                 }
             }
         }.sortedBy { it.offset }
@@ -215,22 +268,17 @@ object BibleVerseDetector {
         )
 
         val candidates = mutableListOf<ContextualCandidate>()
-        CONTEXT_CHAPTER_VERSE_REGEX.findAll(text).forEach { m ->
-            val start = m.range.first
-            val endExclusive = m.range.last + 1
-            if (!overlapsExcluded(start, endExclusive)) {
-                val ch = m.groupValues[1].toIntOrNull()?.takeIf { it in 1..150 }
-                if (ch != null) {
-                    candidates.add(
-                        ContextualCandidate(
-                            start = start,
-                            endExclusive = endExclusive,
-                            isChapterVerse = true,
-                            chapter = ch,
-                            verseSpecRaw = m.groupValues[2]
-                        )
+        extractParenthesizedChapterVerseMatches(text, explicitContextRanges).forEach { item ->
+            if (!overlapsExcluded(item.start, item.endExclusive)) {
+                candidates.add(
+                    ContextualCandidate(
+                        start = item.start,
+                        endExclusive = item.endExclusive,
+                        isChapterVerse = true,
+                        chapter = item.chapter,
+                        verseSpecRaw = item.verseSpecRaw
                     )
-                }
+                )
             }
         }
         CONTEXT_AYAT_REGEX.findAll(text).forEach { m ->
@@ -253,8 +301,16 @@ object BibleVerseDetector {
         var eventCursor = 0
         for (candidate in candidates) {
             while (eventCursor < contextEvents.size && contextEvents[eventCursor].offset < candidate.start) {
-                contextBook = contextEvents[eventCursor].book
-                contextChapter = contextEvents[eventCursor].chapter
+                val ev = contextEvents[eventCursor]
+                if (ev.chapter != null) {
+                    contextBook = ev.book
+                    contextChapter = ev.chapter
+                } else {
+                    if (contextBook != ev.book) {
+                        contextChapter = null
+                    }
+                    contextBook = ev.book
+                }
                 eventCursor++
             }
             val activeBook = contextBook ?: continue
@@ -285,41 +341,139 @@ object BibleVerseDetector {
         return matches.sortedBy { it.start }
     }
 
+    private data class ParenChapterVerseMatch(
+        val start: Int,
+        val endExclusive: Int,
+        val chapter: Int,
+        val verseSpecRaw: String
+    )
+
+    private fun extractParenthesizedChapterVerseMatches(
+        text: String,
+        explicitRanges: List<IntRange> = emptyList()
+    ): List<ParenChapterVerseMatch> {
+        val result = mutableListOf<ParenChapterVerseMatch>()
+        PAREN_GROUP_REGEX.findAll(text).forEach { groupMatch ->
+            val innerGroup = groupMatch.groups[1] ?: return@forEach
+            val innerText = innerGroup.value
+            val innerStart = innerGroup.range.first
+            var prevLocalEnd = 0
+            for (cvMatch in CHAPTER_VERSE_IN_GROUP_REGEX.findAll(innerText)) {
+                val globalStart = innerStart + cvMatch.range.first
+                val globalEnd = innerStart + cvMatch.range.last + 1
+                val overlappingExplicit = explicitRanges.firstOrNull { existing ->
+                    globalStart <= existing.last && existing.first <= globalEnd - 1
+                }
+                if (overlappingExplicit != null) {
+                    val explicitLocalEnd = (overlappingExplicit.last + 1 - innerStart)
+                        .coerceIn(prevLocalEnd, innerText.length)
+                    prevLocalEnd = maxOf(prevLocalEnd, explicitLocalEnd)
+                    continue
+                }
+                val prefix = innerText.substring(prevLocalEnd, cvMatch.range.first)
+                if (!ALLOWED_PAREN_PREFIX_REGEX.matches(prefix)) {
+                    break
+                }
+                val ch = cvMatch.groupValues[1].toIntOrNull()?.takeIf { it in 1..150 } ?: break
+                result.add(
+                    ParenChapterVerseMatch(
+                        start = globalStart,
+                        endExclusive = globalEnd,
+                        chapter = ch,
+                        verseSpecRaw = cvMatch.groupValues[2]
+                    )
+                )
+                prevLocalEnd = cvMatch.range.last + 1
+            }
+        }
+        return result
+    }
+
     private data class ContextEvent(
         val offset: Int,
         val book: BibleBookEntry,
-        val chapter: Int
+        val chapter: Int?
     )
 
     private fun resolveLatestBookAndChapter(text: String): Pair<BibleBookEntry?, Int?> {
-        var latestOffset = -1
-        var latestBook: BibleBookEntry? = null
-        var latestChapter: Int? = null
+        val explicitRanges = mutableListOf<IntRange>()
+        val events = mutableListOf<ContextEvent>()
 
         EXPLICIT_VERSE_REGEX.findAll(text).forEach { m ->
             val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)] ?: return@forEach
             val ch = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..150 } ?: return@forEach
-            if (m.range.first >= latestOffset) {
-                latestOffset = m.range.first
-                latestBook = book
-                latestChapter = ch
-            }
+            explicitRanges.add(m.range)
+            events.add(ContextEvent(m.range.first, book, ch))
         }
         BOOK_CHAPTER_CONTEXT_REGEX.findAll(text).forEach { m ->
+            val overlapsExplicit = explicitRanges.any { existing ->
+                m.range.first <= existing.last && existing.first <= m.range.last
+            }
+            if (overlapsExplicit) return@forEach
             val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)] ?: return@forEach
             val ch = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..150 } ?: return@forEach
-            if (m.range.first >= latestOffset) {
-                latestOffset = m.range.first
-                latestBook = book
+            events.add(ContextEvent(m.range.first, book, ch))
+        }
+        BOOK_BEFORE_PAREN_REGEX.findAll(text).forEach { m ->
+            val overlapsExplicit = explicitRanges.any { existing ->
+                m.range.first <= existing.last && existing.first <= m.range.last
+            }
+            if (overlapsExplicit) return@forEach
+            val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)] ?: return@forEach
+            events.add(ContextEvent(m.range.first, book, null))
+        }
+        TITLE_BOOK_CONTEXT_REGEX.findAll(text).forEach { m ->
+            val overlapsExplicit = explicitRanges.any { existing ->
+                m.range.first <= existing.last && existing.first <= m.range.last
+            }
+            if (overlapsExplicit) return@forEach
+            val book = ALIAS_TO_BOOK[m.groupValues[1].lowercase(Locale.ROOT)] ?: return@forEach
+            events.add(ContextEvent(m.range.first, book, null))
+        }
+        events.sortBy { it.offset }
+
+        val chapterOverrides = extractParenthesizedChapterVerseMatches(text, explicitRanges)
+            .filter { item ->
+                explicitRanges.none { existing ->
+                    item.start <= existing.last && existing.first <= item.endExclusive - 1
+                }
+            }
+            .map { it.start to it.chapter }
+            .sortedBy { it.first }
+
+        var latestBook: BibleBookEntry? = null
+        var latestChapter: Int? = null
+        var eventIdx = 0
+        for ((offset, ch) in chapterOverrides) {
+            while (eventIdx < events.size && events[eventIdx].offset < offset) {
+                val ev = events[eventIdx]
+                if (ev.chapter != null) {
+                    latestBook = ev.book
+                    latestChapter = ev.chapter
+                } else {
+                    if (latestBook != ev.book) {
+                        latestChapter = null
+                    }
+                    latestBook = ev.book
+                }
+                eventIdx++
+            }
+            if (latestBook != null) {
                 latestChapter = ch
             }
         }
-        CONTEXT_CHAPTER_VERSE_REGEX.findAll(text).forEach { m ->
-            val ch = m.groupValues[1].toIntOrNull()?.takeIf { it in 1..150 } ?: return@forEach
-            if (latestBook != null && m.range.first >= latestOffset) {
-                latestOffset = m.range.first
-                latestChapter = ch
+        while (eventIdx < events.size) {
+            val ev = events[eventIdx]
+            if (ev.chapter != null) {
+                latestBook = ev.book
+                latestChapter = ev.chapter
+            } else {
+                if (latestBook != ev.book) {
+                    latestChapter = null
+                }
+                latestBook = ev.book
             }
+            eventIdx++
         }
         return latestBook to latestChapter
     }

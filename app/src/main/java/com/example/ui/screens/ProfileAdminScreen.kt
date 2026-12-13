@@ -104,6 +104,7 @@ import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.OwnMemberIdCard
 import com.example.ui.components.PhotoSourceChooserDialog
 import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.TermsAndConditionsDialog
 import com.example.ui.components.rememberCameraCaptureLauncher
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.CompactLanguageTogglePill
@@ -157,6 +158,7 @@ fun ProfileAdminScreen(
 ) {
     val isChristmasTheme = LocalIsChristmasTheme.current
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showTermsConditions by rememberSaveable { mutableStateOf(false) }
     var showOpenSourceLicenses by rememberSaveable { mutableStateOf(false) }
 
     if (isGuest || uid.isNullOrBlank()) {
@@ -168,6 +170,7 @@ fun ProfileAdminScreen(
             isChristmasTheme = isChristmasTheme,
             onToggleChristmasTheme = onToggleChristmasTheme,
             onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+            onOpenTerms = { showTermsConditions = true },
             onOpenLicenses = { showOpenSourceLicenses = true },
             onOpenUpdateNotice = onOpenUpdateNotice,
             onNotificationPrefsUpdated = onNotificationPrefsUpdated,
@@ -600,10 +603,11 @@ fun ProfileAdminScreen(
                 }
             }
 
-            // 4. Privacy Policy & Open Source Licenses
+            // 4. Privacy Policy, Terms & Conditions, and Open Source Licenses
             item(key = "legal_and_licenses_section") {
                 LegalAndLicensesCard(
                     onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+                    onOpenTerms = { showTermsConditions = true },
                     onOpenLicenses = { showOpenSourceLicenses = true }
                 )
             }
@@ -786,6 +790,12 @@ fun ProfileAdminScreen(
     if (showPrivacyPolicy) {
         PrivacyPolicyDialog(
             onDismiss = { showPrivacyPolicy = false }
+        )
+    }
+
+    if (showTermsConditions) {
+        TermsAndConditionsDialog(
+            onDismiss = { showTermsConditions = false }
         )
     }
 
@@ -1180,6 +1190,7 @@ private fun GuestAccountView(
     isChristmasTheme: Boolean,
     onToggleChristmasTheme: (Boolean) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
+    onOpenTerms: () -> Unit,
     onOpenLicenses: () -> Unit,
     onOpenUpdateNotice: () -> Unit,
     onNotificationPrefsUpdated: (
@@ -1386,6 +1397,7 @@ private fun GuestAccountView(
             item(key = "guest_legal_and_licenses_section") {
                 LegalAndLicensesCard(
                     onOpenPrivacyPolicy = onOpenPrivacyPolicy,
+                    onOpenTerms = onOpenTerms,
                     onOpenLicenses = onOpenLicenses
                 )
             }

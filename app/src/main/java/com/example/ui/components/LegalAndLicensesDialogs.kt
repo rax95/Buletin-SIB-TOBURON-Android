@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
@@ -74,6 +75,7 @@ import com.example.ui.i18n.tr
 @Composable
 fun LegalAndLicensesCard(
     onOpenPrivacyPolicy: () -> Unit,
+    onOpenTerms: () -> Unit = {},
     onOpenLicenses: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -119,6 +121,24 @@ fun LegalAndLicensesCard(
                 ),
                 onClick = onOpenPrivacyPolicy,
                 testTag = "open_privacy_policy_button"
+            )
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            LegalActionRow(
+                icon = Icons.Filled.Description,
+                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                title = tr("Terma & Syarat", "Terms & Conditions"),
+                subtitle = tr(
+                    "Peraturan penggunaan aplikasi, komuniti, kandungan luar & AI",
+                    "App usage rules, community guidelines, external content & AI terms"
+                ),
+                onClick = onOpenTerms,
+                testTag = "open_terms_conditions_button"
             )
 
             HorizontalDivider(
@@ -221,54 +241,58 @@ fun PrivacyPolicyDialog(
                 number = "1",
                 titleMs = "Pengenalan & Pengawal Data",
                 titleEn = "Introduction & Data Controller",
-                bodyMs = "Aplikasi rasmi SIB Toburon dibangunkan untuk memudahkan penyampaian warta gereja, jadual ibadah, galeri foto, maklumat jemaat, dan perbincangan komuniti. Kami komited melindungi privasi anda serta memastikan maklumat peribadi hanya digunakan untuk tujuan pelayanan dan komunikasi jemaat.",
-                bodyEn = "The official SIB Toburon app is built to share church news, worship schedules, photo galleries, congregation info, and community discussions. We are committed to protecting your privacy and ensuring personal data is used strictly for church ministry and congregation communication."
+                bodyMs = "Aplikasi rasmi SIB Toburon dibangunkan untuk memudahkan penyampaian warta gereja, jadual ibadah, galeri foto, Pedoman Harian, lirik & info pelayanan, direktori ahli, serta perbincangan komuniti. Kami komited melindungi privasi anda dan memastikan maklumat peribadi hanya digunakan untuk tujuan pelayanan dan komunikasi jemaat.",
+                bodyEn = "The official SIB Toburon app is built to share church news, worship schedules, photo galleries, Pedoman Harian devotionals, ministry info & lyrics, member directory services, and community discussions. We are committed to protecting your privacy and ensuring personal data is used strictly for church ministry and congregation communication."
             ),
             PolicySection(
                 number = "2",
-                titleMs = "Maklumat yang Dikumpul",
-                titleEn = "Information We Collect",
-                bodyMs = "• Akaun Log Masuk Google: Apabila anda log masuk menggunakan Google, kami menerima nama paparan, alamat e-mel, dan ID pengguna unik (UID) daripada Firebase Authentication. Anda juga boleh menggunakan Mod Tetamu tanpa log masuk.\n" +
-                    "• Profil & Direktori Ahli: Nama paparan, kumpulan persekutuan, gambar profil pilihan, serta butiran pendaftaran ahli (jika anda mengisinya secara sukarela) disimpan dalam Cloud Firestore untuk pengurusan ahli oleh admin gereja.\n" +
-                    "• Kandungan Komuniti: Topik perbincangan, komen, balasan, tanda suka, simpanan (bookmark), serta gambar atau dokumen (PDF/DOCX/TXT) yang anda muat naik secara sukarela.\n" +
-                    "• Keutamaan & Token Notifikasi: Token Firebase Cloud Messaging (FCM) dan pilihan topik notifikasi disimpan bagi menghantar makluman berita, jadual, galeri, info, atau kemas kini aplikasi.",
-                bodyEn = "• Google Sign-In Account: When you sign in with Google, we receive your display name, email address, and unique user ID (UID) via Firebase Authentication. You may also browse in Guest Mode without signing in.\n" +
-                    "• Profile & Member Directory: Your display name, fellowship group, optional profile photo, and voluntary church member registration details (if submitted) are stored in Cloud Firestore for congregation administration.\n" +
-                    "• Community Content: Discussions, comments, replies, likes, bookmarks, and optional photos or files (PDF/DOCX/TXT) that you choose to post.\n" +
-                    "• Notification Preferences & Token: Your Firebase Cloud Messaging (FCM) token and topic preferences are stored when you enable notifications for news, schedules, gallery, info, or app updates."
+                titleMs = "Maklumat yang Dikumpul & Keutamaan Tempatan",
+                titleEn = "Information Collected & Local Preferences",
+                bodyMs = "• Akaun Log Masuk Google: Apabila anda log masuk menggunakan Google (Credential Manager & Firebase Authentication), kami menerima nama paparan, alamat e-mel, dan ID pengguna unik (UID). Anda juga boleh memilih Mod Tetamu tanpa log masuk.\n" +
+                    "• Profil, Direktori Ahli & Kod QR: Nama paparan, kumpulan persekutuan, gambar profil pilihan, serta butiran pendaftaran ahli (jika diisi secara sukarela) disimpan dalam Cloud Firestore untuk pengurusan jemaat dan semakan kod QR ahli oleh admin.\n" +
+                    "• Kandungan Komuniti: Topik perbincangan, komen, balasan, tanda suka, simpanan (bookmark), serta gambar atau fail dokumen (PDF/DOCX/TXT) yang anda muat naik secara sukarela.\n" +
+                    "• Keutamaan & Token Notifikasi: Token Firebase Cloud Messaging (FCM) serta status langganan notifikasi (berita, jadual, galeri, info, atau makluman ahli admin) disimpan apabila anda mengaktifkan notifikasi.\n" +
+                    "• Storan Setempat Pada Peranti: Pilihan bahasa (BM/EN), susunan kategori peribadi, versi terjemahan Alkitab (BM, TB, NIV, NLT, NKJV), tetapan paparan Pedoman Harian, serta cache teks/audio MP3 renungan disimpan secara tempatan pada peranti anda sahaja.",
+                bodyEn = "• Google Sign-In Account: When you sign in with Google (Credential Manager & Firebase Authentication), we receive your display name, email address, and unique user ID (UID). You may also use Guest Mode without signing in.\n" +
+                    "• Profile, Member Directory & QR Card: Your display name, fellowship group, optional profile photo, and voluntary church member registration details are stored in Cloud Firestore for congregation management and admin QR verification.\n" +
+                    "• Community Content: Discussion posts, comments, replies, likes, bookmarks, and optional photos or documents (PDF/DOCX/TXT) that you choose to upload.\n" +
+                    "• Notification Preferences & Token: Your Firebase Cloud Messaging (FCM) token and topic preferences (news, schedules, gallery, info, or admin member alerts) are stored when notifications are enabled.\n" +
+                    "• On-Device Local Storage: App language (BM/EN), personal category order, selected Bible translation (BM, TB, NIV, NLT, NKJV), Pedoman Harian reader preferences, and cached devotional text/MP3 audio are stored locally on your device."
             ),
             PolicySection(
                 number = "3",
                 titleMs = "Kebenaran Peranti yang Digunakan",
                 titleEn = "Device Permissions Used",
                 bodyMs = "• Kamera (CAMERA): Hanya diminta apabila anda memilih untuk mengambil foto profil/galeri/perbincangan atau mengimbas kod QR ahli.\n" +
-                    "• Notifikasi (POST_NOTIFICATIONS): Kebenaran masa jalan pilihan untuk memaparkan makluman warta dan jadual terkini.\n" +
-                    "• Internet & Keadaan Rangkaian: Diperlukan untuk penyegerakan data masa nyata dan ciri pembantu AI.\n" +
-                    "• Pemilih Foto Sistem (Photo Picker): Aplikasi menggunakan Android Photo Picker tanpa meminta kebenaran capaian storan penuh.",
+                    "• Notifikasi (POST_NOTIFICATIONS): Kebenaran masa jalan pilihan untuk memaparkan makluman warta, jadual, galeri, dan info terkini.\n" +
+                    "• Internet, Keadaan Rangkaian & Latar Belakang (INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED): Diperlukan untuk penyegerakan masa nyata Firebase, muat turun renungan harian berjadual (WorkManager), dan penghantaran notifikasi selepas peranti dimulakan semula.\n" +
+                    "• Pemilih Foto & Dokumen Sistem: Aplikasi menggunakan Android Photo Picker (PickVisualMedia) dan pemilih dokumen sistem (OpenDocument) tanpa meminta kebenaran capaian storan penuh.",
                 bodyEn = "• Camera (CAMERA): Requested only when you choose to take a profile, gallery, or discussion photo, or scan a member QR code.\n" +
-                    "• Notifications (POST_NOTIFICATIONS): Optional runtime permission used to deliver real-time church alerts and schedule reminders.\n" +
-                    "• Internet & Network State: Required for real-time Cloud Firestore synchronization and AI assistant features.\n" +
-                    "• System Photo Picker: Media selection uses Android's privacy-preserving Photo Picker without broad storage permissions."
+                    "• Notifications (POST_NOTIFICATIONS): Optional runtime permission used to display real-time alerts for news, schedules, gallery, and info updates.\n" +
+                    "• Network & Background Sync (INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED): Used for real-time Cloud Firestore synchronization, scheduled Pedoman Harian refreshes (WorkManager), and restoring notification scheduling after device restart.\n" +
+                    "• System Photo & Document Pickers: Media and document selection uses Android's privacy-preserving Photo Picker (PickVisualMedia) and OpenDocument without requesting broad storage permissions."
             ),
             PolicySection(
                 number = "4",
-                titleMs = "Perkhidmatan Pihak Ketiga & Pemprosesan AI",
-                titleEn = "Third-Party Services & AI Processing",
-                bodyMs = "• Google Firebase: Kami menggunakan Firebase Authentication, Cloud Firestore, Cloud Messaging, dan Firebase App Check untuk pengesahan selamat, penyegerakan pangkalan data, dan perlindungan penyalahgunaan.\n" +
-                    "• Pembantu AI Gemini (Firebase AI Logic): Apabila anda mengetik 'Tanya AI', 'Ringkas AI', 'Terjemah AI', atau Ringkasan AI Perbincangan, teks berita atau utas perbincangan yang dipilih serta soalan anda dihantar melalui Firebase AI Logic kepada model Gemini untuk menjana ringkasan, terjemahan, atau jawapan. Kata laluan akaun anda tidak pernah dikongsi.",
-                bodyEn = "• Google Firebase: We use Firebase Authentication, Cloud Firestore, Cloud Messaging, and Firebase App Check for secure sign-in, real-time database sync, push alerts, and abuse protection.\n" +
-                    "• Gemini AI Features (Firebase AI Logic): When you tap 'Ask AI', 'AI Summary', 'AI Translate', or Discussion AI Summary, only the selected article/discussion text and your prompt are sent via Firebase AI Logic to Gemini to generate responses. Account credentials are never shared."
+                titleMs = "Perkhidmatan Pihak Ketiga, Sumber Luar & AI",
+                titleEn = "Third-Party Services, External Sources & AI",
+                bodyMs = "• Google Firebase: Kami menggunakan Firebase Authentication, Cloud Firestore, Cloud Messaging, dan Firebase App Check (reCAPTCHA / pengesahan aplikasi) untuk pengesahan selamat, penyegerakan pangkalan data, dan perlindungan penyalahgunaan.\n" +
+                    "• Pembantu AI Gemini (Firebase AI Logic): Apabila anda menggunakan 'Tanya AI', 'Ringkas AI', 'Terjemah AI', Ringkasan AI Perbincangan, atau Pembantu AI Pedoman Harian, hanya teks atau soalan yang berkaitan dihantar melalui Firebase AI Logic kepada Gemini. Kata laluan atau token akaun anda tidak pernah dikongsi.\n" +
+                    "• Sumber Renungan & Alkitab: Teks dan audio MP3 Pedoman Harian dimuat turun terus daripada pedomanharian.org. Petikan ayat Alkitab (BM, TB, NIV, NLT, NKJV) dicapai daripada bible.com (dengan sokongan sandaran Gemini AI apabila perlu) dan dicache secara tempatan untuk bacaan pantas.",
+                bodyEn = "• Google Firebase: We use Firebase Authentication, Cloud Firestore, Cloud Messaging, and Firebase App Check (reCAPTCHA / app attestation) for secure authentication, database synchronization, push alerts, and abuse protection.\n" +
+                    "• Gemini AI Features (Firebase AI Logic): When you invoke 'Ask AI', 'AI Summary', 'AI Translate', Discussion AI Summary, or the Pedoman Harian AI helper, only the selected content and your prompt are sent via Firebase AI Logic to Gemini. Account credentials are never shared.\n" +
+                    "• Devotional & Scripture Sources: Pedoman Harian devotionals and optional MP3 audio are fetched from pedomanharian.org. Bible passages (BM, TB, NIV, NLT, NKJV) are fetched from bible.com (with Gemini AI lookup fallback when unavailable) and cached locally."
             ),
             PolicySection(
                 number = "5",
-                titleMs = "Perkongsian Data, Keselamatan & Hak Anda",
-                titleEn = "Data Sharing, Security & Your Rights",
+                titleMs = "Perkongsian Data, Penyimpanan & Hak Anda",
+                titleEn = "Data Sharing, Retention & Your Rights",
                 bodyMs = "• Tiada Jualan Data atau Iklan: Data anda tidak pernah dijual, disewa, atau dikongsi kepada pengiklan atau broker data pihak ketiga.\n" +
-                    "• Kawalan Pengguna: Anda boleh mengemas kini nama paparan dan kumpulan persekutuan, memadam gambar profil, memadam topik atau balasan perbincangan anda sendiri, mematikan notifikasi pada bila-bila masa, atau log keluar daripada aplikasi.\n" +
-                    "• Pemadaman Rekod Ahli: Untuk memohon kemas kini atau pemadaman rekod keahlian gereja secara kekal, sila hubungi pentadbir SIB Toburon.",
+                    "• Kawalan Pengguna & Pemadaman Setempat: Anda boleh mengemas kini nama paparan dan kumpulan persekutuan, memadam gambar profil, memadam topik/komen/balasan anda sendiri, mematikan notifikasi pada bila-bila masa, atau log keluar. Cache tempatan dan fail audio terpadam apabila anda mengosongkan data aplikasi atau menyahpasang aplikasi.\n" +
+                    "• Pemadaman Rekod Ahli: Untuk memohon kemas kini atau pemadaman rekod keahlian gereja secara kekal daripada direktori pentadbir, sila hubungi pentadbir SIB Toburon.",
                 bodyEn = "• No Data Selling or Ads: Your information is never sold, rented, or shared with third-party advertisers or data brokers.\n" +
-                    "• User Controls: You can edit your display name and fellowship group, remove your profile photo, delete your own discussion posts or replies, disable notifications anytime, or sign out.\n" +
-                    "• Record Deletion Requests: To request permanent updates or deletion of your church member directory record, please contact the SIB Toburon administrators."
+                    "• User Controls & Local Retention: You can edit your display name and fellowship group, remove your profile photo, delete your own discussions/comments/replies, disable notifications anytime, or sign out. On-device caches and downloaded audio are removed when clearing app data or uninstalling.\n" +
+                    "• Member Record Deletion: To request permanent updates or deletion of your church member directory record, please contact the SIB Toburon administrators."
             ),
             PolicySection(
                 number = "6",
@@ -482,14 +506,17 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         """.trimIndent()
     ),
     EPL_1_0(
         shortLabel = "EPL-1.0",
         fullTitle = "Eclipse Public License - v 1.0",
         licenseText = """
-This program and the accompanying materials are made available under the terms of the Eclipse Public License v1.0 which accompanies this distribution, and is available at http://www.eclipse.org/legal/epl-v10.html
+This program and the accompanying materials are made available under the terms of the Eclipse Public License v1.0 which accompanies this distribution, and is available at:
+http://www.eclipse.org/legal/epl-v10.html
+
+Contributors grant recipients a non-exclusive, worldwide, royalty-free patent and copyright license subject to the conditions of the Eclipse Public License v1.0, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
         """.trimIndent()
     )
 }
@@ -506,7 +533,7 @@ private data class OpenSourceLibraryNotice(
 private val APP_OPEN_SOURCE_LIBRARIES = listOf(
     OpenSourceLibraryNotice(
         id = "compose",
-        name = "Jetpack Compose (UI, Material 3, Icons, Activity)",
+        name = "Jetpack Compose (UI, Graphics, Material 3, Icons, Activity)",
         artifact = "androidx.compose.* / androidx.activity:activity-compose",
         version = "BOM 2024.09.00 / 1.10.1",
         copyright = "Copyright (C) The Android Open Source Project",
@@ -514,7 +541,7 @@ private val APP_OPEN_SOURCE_LIBRARIES = listOf(
     ),
     OpenSourceLibraryNotice(
         id = "androidx_core",
-        name = "AndroidX Core KTX & Lifecycle & Navigation",
+        name = "AndroidX Core KTX, Lifecycle & Navigation Compose",
         artifact = "androidx.core:core-ktx, androidx.lifecycle:*, androidx.navigation:navigation-compose",
         version = "1.18.0 / 2.8.7 / 2.8.9",
         copyright = "Copyright (C) The Android Open Source Project",
@@ -538,7 +565,7 @@ private val APP_OPEN_SOURCE_LIBRARIES = listOf(
     ),
     OpenSourceLibraryNotice(
         id = "credentials",
-        name = "AndroidX Credentials & Google Identity",
+        name = "AndroidX Credentials & Google Identity Library",
         artifact = "androidx.credentials:credentials*, com.google.android.libraries.identity.googleid:googleid",
         version = "1.5.0 / 1.1.1",
         copyright = "Copyright (C) The Android Open Source Project & Google LLC",
@@ -547,7 +574,7 @@ private val APP_OPEN_SOURCE_LIBRARIES = listOf(
     OpenSourceLibraryNotice(
         id = "kotlin_coroutines",
         name = "Kotlin Standard Library & Kotlinx Coroutines",
-        artifact = "org.jetbrains.kotlin / org.jetbrains.kotlinx:kotlinx-coroutines-{core,android}",
+        artifact = "org.jetbrains.kotlin / org.jetbrains.kotlinx:kotlinx-coroutines-{core,android,test}",
         version = "2.4.21 / 1.10.2",
         copyright = "Copyright (C) JetBrains s.r.o. and Kotlin Contributors",
         license = OpenSourceLicenseType.APACHE_2_0
@@ -555,10 +582,18 @@ private val APP_OPEN_SOURCE_LIBRARIES = listOf(
     OpenSourceLibraryNotice(
         id = "firebase_sdk",
         name = "Firebase Android SDK (AI Logic, Firestore, Auth, Messaging, App Check)",
-        artifact = "com.google.firebase:firebase-{ai,firestore,auth,messaging,appcheck-*}",
+        artifact = "com.google.firebase:firebase-{ai,firestore,auth,messaging,appcheck-recaptcha,appcheck-debug}",
         version = "BOM 35.1.0",
         copyright = "Copyright (C) Google LLC",
         license = OpenSourceLicenseType.APACHE_2_0
+    ),
+    OpenSourceLibraryNotice(
+        id = "mlkit_barcode",
+        name = "Google ML Kit Barcode Scanning & Play Services Auth",
+        artifact = "com.google.mlkit:barcode-scanning, androidx.credentials:credentials-play-services-auth",
+        version = "17.3.0 / 1.5.0",
+        copyright = "Copyright (C) Google LLC",
+        license = OpenSourceLicenseType.GOOGLE_APIS_TOS
     ),
     OpenSourceLibraryNotice(
         id = "coil",
@@ -577,12 +612,20 @@ private val APP_OPEN_SOURCE_LIBRARIES = listOf(
         license = OpenSourceLicenseType.APACHE_2_0
     ),
     OpenSourceLibraryNotice(
-        id = "mlkit_barcode",
-        name = "ML Kit Barcode Scanning",
-        artifact = "com.google.mlkit:barcode-scanning",
-        version = "17.3.0",
+        id = "secrets_plugin",
+        name = "Secrets Gradle Plugin for Android",
+        artifact = "com.google.android.libraries.mapsplatform.secrets-gradle-plugin",
+        version = "2.0.1",
         copyright = "Copyright (C) Google LLC",
-        license = OpenSourceLicenseType.GOOGLE_APIS_TOS
+        license = OpenSourceLicenseType.APACHE_2_0
+    ),
+    OpenSourceLibraryNotice(
+        id = "androidx_test",
+        name = "AndroidX Test (Core, JUnit Ext, Runner, Espresso)",
+        artifact = "androidx.test:{core,runner}, androidx.test.ext:junit, androidx.test.espresso:espresso-core",
+        version = "1.6.1 / 1.6.2 / 1.3.0 / 3.7.0",
+        copyright = "Copyright (C) The Android Open Source Project",
+        license = OpenSourceLicenseType.APACHE_2_0
     ),
     OpenSourceLibraryNotice(
         id = "robolectric",
@@ -618,6 +661,7 @@ fun OpenSourceLicensesDialog(
             APP_OPEN_SOURCE_LIBRARIES.filter { lib ->
                 lib.name.contains(query, ignoreCase = true) ||
                     lib.artifact.contains(query, ignoreCase = true) ||
+                    lib.copyright.contains(query, ignoreCase = true) ||
                     lib.license.shortLabel.contains(query, ignoreCase = true)
             }
         }

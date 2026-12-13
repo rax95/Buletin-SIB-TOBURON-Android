@@ -1,0 +1,114 @@
+package com.example
+
+import com.example.data.BibleVerseDetector
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BibleVerseDetectorTest {
+
+    @Test
+    fun contextualAyat_afterMultiDigitExplicitReference_preservesFullChapter() {
+        val text =
+            "Yesus berfirman kepada murid-murid-Nya, \"Jika kamu mengasihi-Ku, kamu akan mematuhi " +
+                "perintah-perintah-Ku\" (Yohanes 14:15). Dia menambah, \"Aku akan memohon kepada Bapa " +
+                "dan Bapa akan mengurniaimu Penolong yang akan menyertaimu selama-lamanya. Penolong " +
+                "itu Roh Kebenaran\" (ayat 16-17). Roh Tuhan \"tetap di dalam [kita] dan akan ada di " +
+                "dalam diri [kita]\" (ayat 17), untuk menolong kita melayani-Nya."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(listOf("John 14:15", "John 14:16-17", "John 14:17"), matches.map { it.canonicalEnglishRef })
+        assertEquals(listOf("Yohanes 14:15", "Yohanes 14:16-17", "Yohanes 14:17"), matches.map { it.canonicalMalayRef })
+    }
+
+    @Test
+    fun contextualAyat_usingPriorParagraphHint_preservesMultiDigitChapter() {
+        val priorParagraph = "Baca: Yohanes 14:15\n\"Jika kamu mengasihi-Ku...\" (Yohanes 14:15)."
+        val nextParagraph = "Penolong itu Roh Kebenaran (ayat 16-17) dan tinggal bersama kita (ayat 17)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(
+            text = nextParagraph,
+            bibleContextHint = priorParagraph
+        )
+
+        assertEquals(listOf("John 14:16-17", "John 14:17"), matches.map { it.canonicalEnglishRef })
+    }
+
+    @Test
+    fun numberedBookAndThreeDigitChapter_doNotBacktrack() {
+        val text = "Dalam 1 Yohanes 2:15 kita diingatkan (ayat 16). Mazmur 119:105 menjadi pelita (ayat 106-112)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(
+            listOf("1 John 2:15", "1 John 2:16", "Psalms 119:105", "Psalms 119:106-112"),
+            matches.map { it.canonicalEnglishRef }
+        )
+    }
+
+    @Test
+    fun yearFollowingBookName_doesNotTriggerFalseChapterContext() {
+        val text = "Dalam Yohanes 14:15 Yesus mengajar. Pada persidangan Yohanes 2026 kita berkumpul (ayat 17)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(listOf("John 14:15", "John 14:17"), matches.map { it.canonicalEnglishRef })
+    }
+
+    @Test
+    fun contextualChapterSwitch_updatesSubsequentAyatChapter() {
+        val text = "Mula-mula Yohanes 14:15, kemudian (16:13), dan seterusnya (ayat 14)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(listOf("John 14:15", "John 16:13", "John 16:14"), matches.map { it.canonicalEnglishRef })
+        assertTrue(matches.all { it.usfmBook == "JHN" })
+    }
+
+    @Test
+    fun bookFollowedByMultiReferenceParenWithBaca_andFollowUpParen_resolvesAll() {
+        val text =
+            "kata-kata Yeremia (8:12; baca 10:17) untuk menegaskan bahawa melalui penyelamatan " +
+                "Yesus, Imam Besar perjanjian baru (baca 8:1, 6, 13), penebusan yang sempurna telah tersedia."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(
+            listOf("Jeremiah 8:12", "Jeremiah 10:17", "Jeremiah 8:1,6,13"),
+            matches.map { it.canonicalEnglishRef }
+        )
+        assertEquals(
+            listOf("Yeremia 8:12", "Yeremia 10:17", "Yeremia 8:1, 6, 13"),
+            matches.map { it.canonicalMalayRef }
+        )
+    }
+
+    @Test
+    fun bookParenContext_acrossParagraphs_andMixedExplicitInsideParen() {
+        val prior = "Firman melalui Yeremia (8:12; baca 10:17)."
+        val followUp = "Lihat penggenapannya (baca 8:1, 6, 13) dan juga (Yeremia 31:31; 33:3)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(
+            text = followUp,
+            bibleContextHint = prior
+        )
+
+        assertEquals(
+            listOf("Jeremiah 8:1,6,13", "Jeremiah 31:31", "Jeremiah 33:3"),
+            matches.map { it.canonicalEnglishRef }
+        )
+    }
+
+    @Test
+    fun commaSeparatedChaptersAndClockTimeExclusions_workAccurately() {
+        val text = "Baca Yeremia (8:12, 10:17) tetapi ibadah bermula (pukul 8:30 malam) dan (9:00 AM)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(
+            listOf("Jeremiah 8:12", "Jeremiah 10:17"),
+            matches.map { it.canonicalEnglishRef }
+        )
+    }
+}

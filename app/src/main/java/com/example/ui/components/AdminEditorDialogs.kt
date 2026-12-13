@@ -463,17 +463,17 @@ fun AdminNewsEditorDialog(
                     val s = summary.trim()
                     val c = content.trim()
                     when {
-                        t.length < 3 -> validationError = AppLanguageManager.tr(
-                            "Tajuk minimum 3 aksara.",
-                            "Title must be at least 3 characters."
+                        t.isEmpty() -> validationError = AppLanguageManager.tr(
+                            "Tajuk berita wajib diisi.",
+                            "Article title is required."
                         )
-                        s.length < 5 -> validationError = AppLanguageManager.tr(
-                            "Ringkasan minimum 5 aksara.",
-                            "Summary must be at least 5 characters."
+                        s.isEmpty() -> validationError = AppLanguageManager.tr(
+                            "Ringkasan berita wajib diisi.",
+                            "Article summary is required."
                         )
-                        c.length < 10 -> validationError = AppLanguageManager.tr(
-                            "Isi berita minimum 10 aksara.",
-                            "Article content must be at least 10 characters."
+                        c.isEmpty() -> validationError = AppLanguageManager.tr(
+                            "Isi berita wajib diisi.",
+                            "Article content is required."
                         )
                         else -> onSave(
                             t, s, c, categoryCode, authorName, coverPreset,
@@ -485,7 +485,7 @@ fun AdminNewsEditorDialog(
                 },
                 modifier = Modifier.testTag("save_news_button")
             ) {
-                Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan & Segerak", "Save & Sync"))
+                Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan", "Save"))
             }
         },
         dismissButton = {
@@ -1283,7 +1283,7 @@ fun AdminScheduleEditorDialog(
                         },
                         modifier = Modifier.testTag("save_schedule_button")
                     ) {
-                        Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan & Segerak", "Save & Sync"))
+                        Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan", "Save"))
                     }
                 }
             }

@@ -59,9 +59,9 @@ service cloud.firestore {
     // --- VALIDATION BLUEPRINTS ---
 
     function isValidNewsArticle(data) {
-      return data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
-        data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 320 &&
-        data.content is string && data.content.size() >= 10 && data.content.size() <= 5000 &&
+      return data.title is string && data.title.size() >= 1 &&
+        data.summary is string && data.summary.size() >= 1 &&
+        data.content is string && data.content.size() >= 1 &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 40 && data.category.matches('^[a-zA-Z0-9_\\-]+$') &&
         isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&

@@ -488,14 +488,14 @@ class BulletinRepository(
             require(cleanCategory.matches(Regex("^[a-zA-Z0-9_\\-]{1,40}$"))) {
                 AppLanguageManager.tr("Kategori berita tidak sah.", "Invalid news category.")
             }
-            require(cleanTitle.length in 3..160) {
-                AppLanguageManager.tr("Tajuk berita mestilah antara 3 hingga 160 aksara.", "News title must be 3 to 160 characters.")
+            require(cleanTitle.isNotEmpty()) {
+                AppLanguageManager.tr("Tajuk berita wajib diisi.", "News title is required.")
             }
-            require(cleanSummary.length in 5..320) {
-                AppLanguageManager.tr("Ringkasan berita mestilah antara 5 hingga 320 aksara.", "News summary must be 5 to 320 characters.")
+            require(cleanSummary.isNotEmpty()) {
+                AppLanguageManager.tr("Ringkasan berita wajib diisi.", "News summary is required.")
             }
-            require(cleanContent.length in 10..5000) {
-                AppLanguageManager.tr("Kandungan berita minimum 10 aksara (maks 5000).", "News content must be 10 to 5000 characters.")
+            require(cleanContent.isNotEmpty()) {
+                AppLanguageManager.tr("Kandungan berita wajib diisi.", "News content is required.")
             }
             if (cleanUrl != null) require(cleanUrl.length <= 1000) {
                 AppLanguageManager.tr("URL gambar terlalu panjang.", "Image URL is too long.")
@@ -580,14 +580,14 @@ class BulletinRepository(
             require(cleanCategory.matches(Regex("^[a-zA-Z0-9_\\-]{1,40}$"))) {
                 AppLanguageManager.tr("Kategori berita tidak sah.", "Invalid news category.")
             }
-            require(cleanTitle.length in 3..160) {
-                AppLanguageManager.tr("Tajuk berita mestilah antara 3 hingga 160 aksara.", "News title must be 3 to 160 characters.")
+            require(cleanTitle.isNotEmpty()) {
+                AppLanguageManager.tr("Tajuk berita wajib diisi.", "News title is required.")
             }
-            require(cleanSummary.length in 5..320) {
-                AppLanguageManager.tr("Ringkasan berita mestilah antara 5 hingga 320 aksara.", "News summary must be 5 to 320 characters.")
+            require(cleanSummary.isNotEmpty()) {
+                AppLanguageManager.tr("Ringkasan berita wajib diisi.", "News summary is required.")
             }
-            require(cleanContent.length in 10..5000) {
-                AppLanguageManager.tr("Kandungan berita minimum 10 aksara (maks 5000).", "News content must be 10 to 5000 characters.")
+            require(cleanContent.isNotEmpty()) {
+                AppLanguageManager.tr("Kandungan berita wajib diisi.", "News content is required.")
             }
             if (cleanUrl != null) require(cleanUrl.length <= 1000) {
                 AppLanguageManager.tr("URL gambar terlalu panjang.", "Image URL is too long.")

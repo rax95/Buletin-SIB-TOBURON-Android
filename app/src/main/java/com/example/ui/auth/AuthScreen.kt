@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +64,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.TermsAndConditionsDialog
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.CompactLanguageTogglePill
 import com.example.ui.i18n.LocalAppLanguage
@@ -70,6 +73,7 @@ import com.example.ui.theme.LocalIsChristmasTheme
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.expressivePressScale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
@@ -85,6 +89,7 @@ fun AuthScreen(
     var hasAttemptedAutoSignIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
+    var showTermsConditions by rememberSaveable { mutableStateOf(false) }
     var showOpenSourceLicenses by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(isSplashVisible) {
@@ -434,8 +439,7 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -443,7 +447,9 @@ fun AuthScreen(
             ) {
                 TextButton(
                     onClick = { showPrivacyPolicy = true },
-                    modifier = Modifier.testTag("auth_privacy_policy_button")
+                    modifier = Modifier
+                        .align(Alignment.CenterVertically)
+                        .testTag("auth_privacy_policy_button")
                 ) {
                     Text(
                         text = tr("Dasar Privasi", "Privacy Policy"),
@@ -454,11 +460,32 @@ fun AuthScreen(
                 Text(
                     text = "•",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                TextButton(
+                    onClick = { showTermsConditions = true },
+                    modifier = Modifier
+                        .align(Alignment.CenterVertically)
+                        .testTag("auth_terms_conditions_button")
+                ) {
+                    Text(
+                        text = tr("Terma & Syarat", "Terms & Conditions"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "•",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
                 TextButton(
                     onClick = { showOpenSourceLicenses = true },
-                    modifier = Modifier.testTag("auth_open_source_licenses_button")
+                    modifier = Modifier
+                        .align(Alignment.CenterVertically)
+                        .testTag("auth_open_source_licenses_button")
                 ) {
                     Text(
                         text = tr("Lesen Sumber Terbuka", "Open Source Licenses"),
@@ -474,6 +501,10 @@ fun AuthScreen(
 
     if (showPrivacyPolicy) {
         PrivacyPolicyDialog(onDismiss = { showPrivacyPolicy = false })
+    }
+
+    if (showTermsConditions) {
+        TermsAndConditionsDialog(onDismiss = { showTermsConditions = false })
     }
 
     if (showOpenSourceLicenses) {
