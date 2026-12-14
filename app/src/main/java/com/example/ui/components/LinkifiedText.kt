@@ -170,9 +170,11 @@ fun LinkifiedText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     bibleContextHint: String? = null,
-    enableBibleVerseDetection: Boolean = true
+    enableBibleVerseDetection: Boolean = true,
+    highlightQuery: String = ""
 ) {
     val uriHandler = LocalUriHandler.current
+    val cleanQuery = remember(highlightQuery) { highlightQuery.trim() }
     val links = remember(text) { extractDetectedLinks(text) }
     val verseMatches = remember(text, bibleContextHint, links, enableBibleVerseDetection) {
         if (!enableBibleVerseDetection) {
@@ -186,8 +188,26 @@ fun LinkifiedText(
             )
         }
     }
+    val searchRanges = remember(text, cleanQuery) {
+        if (cleanQuery.isEmpty() || text.isEmpty()) {
+            emptyList()
+        } else {
+            val found = mutableListOf<IntRange>()
+            var searchFrom = 0
+            while (searchFrom < text.length) {
+                val idx = text.indexOf(cleanQuery, startIndex = searchFrom, ignoreCase = true)
+                if (idx < 0) break
+                val end = (idx + cleanQuery.length).coerceAtMost(text.length)
+                if (end > idx) {
+                    found.add(idx until end)
+                }
+                searchFrom = end
+            }
+            found
+        }
+    }
 
-    if (links.isEmpty() && verseMatches.isEmpty()) {
+    if (links.isEmpty() && verseMatches.isEmpty() && searchRanges.isEmpty()) {
         Text(
             text = text,
             modifier = modifier,
@@ -226,12 +246,24 @@ fun LinkifiedText(
         )
     }
 
+    val searchHighlightBg = MaterialTheme.colorScheme.tertiaryContainer
+    val searchHighlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+
     val spans = remember(links, verseMatches) {
         (links.map { InlineSpanEntry.WebUrl(it) } + verseMatches.map { InlineSpanEntry.BibleVerse(it) })
             .sortedBy { it.start }
     }
 
-    val annotated: AnnotatedString = remember(text, spans, linkStyles, verseStyles, uriHandler) {
+    val annotated: AnnotatedString = remember(
+        text,
+        spans,
+        searchRanges,
+        linkStyles,
+        verseStyles,
+        searchHighlightBg,
+        searchHighlightFg,
+        uriHandler
+    ) {
         buildAnnotatedString {
             var cursor = 0
             spans.forEach { entry ->
@@ -295,6 +327,21 @@ fun LinkifiedText(
             if (cursor < text.length) {
                 append(text.substring(cursor))
             }
+
+            if (searchRanges.isNotEmpty()) {
+                val highlightStyle = SpanStyle(
+                    background = searchHighlightBg,
+                    color = searchHighlightFg,
+                    fontWeight = FontWeight.Bold
+                )
+                searchRanges.forEach { range ->
+                    addStyle(
+                        style = highlightStyle,
+                        start = range.first,
+                        end = range.last + 1
+                    )
+                }
+            }
         }
     }
 
@@ -322,6 +369,30 @@ fun LinkifiedText(
             onDismiss = { activeVersePopup = null }
         )
     }
+}
+
+@Composable
+fun BibleVersePreviewPopup(
+    match: DetectedBibleVerseMatch,
+    anchorCoordinates: LayoutCoordinates? = null,
+    onDismiss: () -> Unit
+) {
+    val anchorRect = remember(anchorCoordinates) {
+        val size = anchorCoordinates?.takeIf { it.isAttached }?.size
+        if (size != null && size.width > 0 && size.height > 0) {
+            Rect(0f, 0f, size.width.toFloat(), size.height.toFloat())
+        } else {
+            Rect.Zero
+        }
+    }
+    BibleVerseAnchoredPopup(
+        popup = ActiveBibleVersePopup(
+            match = match,
+            anchorRectInText = anchorRect
+        ),
+        textCoordinates = anchorCoordinates,
+        onDismiss = onDismiss
+    )
 }
 
 @Composable

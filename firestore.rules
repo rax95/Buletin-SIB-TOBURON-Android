@@ -84,6 +84,7 @@ service cloud.firestore {
           'fileMimeType' in data && data.fileMimeType in [
             'application/pdf',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
             'text/plain'
           ] &&
           (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1))
@@ -96,6 +97,7 @@ service cloud.firestore {
           'fileMimeType' in data && data.fileMimeType in [
             'application/pdf',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
             'text/plain'
           ] &&
           (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1))
@@ -104,6 +106,7 @@ service cloud.firestore {
         (!('fileMimeType' in data) || data.fileMimeType == null || data.fileMimeType in [
           'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
           'text/plain'
         ]) &&
         (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 1));

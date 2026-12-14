@@ -4064,6 +4064,7 @@ class BulletinRepository(
     private val allowedDiscussionFileMimes = setOf(
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "text/plain"
     )
 
@@ -4206,15 +4207,15 @@ class BulletinRepository(
             if (cleanFileBase64 != null) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
-                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
-                        "Only PDF, DOCX, or TXT files are allowed."
+                        "Hanya fail PDF, DOCX, PPTX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, PPTX, or TXT files are allowed."
                     )
                 }
             }
             require(cleanContent.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
                 AppLanguageManager.tr(
-                    "Sila masukkan mesej, pautan, gambar, atau fail PDF/DOCX/TXT.",
-                    "Please enter text, a link, an image, or a PDF/DOCX/TXT file."
+                    "Sila masukkan mesej, pautan, gambar, atau fail PDF/DOCX/PPTX/TXT.",
+                    "Please enter text, a link, an image, or a PDF/DOCX/PPTX/TXT file."
                 )
             }
 
@@ -4317,8 +4318,8 @@ class BulletinRepository(
             if (hasFile) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
-                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
-                        "Only PDF, DOCX, or TXT files are allowed."
+                        "Hanya fail PDF, DOCX, PPTX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, PPTX, or TXT files are allowed."
                     )
                 }
             }
@@ -4498,15 +4499,15 @@ class BulletinRepository(
             if (cleanFileBase64 != null) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
-                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
-                        "Only PDF, DOCX, or TXT files are allowed."
+                        "Hanya fail PDF, DOCX, PPTX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, PPTX, or TXT files are allowed."
                     )
                 }
             }
             require(cleanText.isNotEmpty() || cleanBase64 != null || cleanFileBase64 != null) {
                 AppLanguageManager.tr(
-                    "Sila tulis balasan atau lampirkan gambar / fail PDF, DOCX, TXT.",
-                    "Please enter a reply or attach an image / PDF, DOCX, TXT file."
+                    "Sila tulis balasan atau lampirkan gambar / fail PDF, DOCX, PPTX, TXT.",
+                    "Please enter a reply or attach an image / PDF, DOCX, PPTX, TXT file."
                 )
             }
 
@@ -4607,8 +4608,8 @@ class BulletinRepository(
             if (hasFile) {
                 require(cleanFileName != null && cleanFileMime != null) {
                     AppLanguageManager.tr(
-                        "Hanya fail PDF, DOCX, atau TXT dibenarkan.",
-                        "Only PDF, DOCX, or TXT files are allowed."
+                        "Hanya fail PDF, DOCX, PPTX, atau TXT dibenarkan.",
+                        "Only PDF, DOCX, PPTX, or TXT files are allowed."
                     )
                 }
             }

@@ -1002,11 +1002,11 @@
         },
         "fileName": {
           "type": "string",
-          "description": "Nama fail dokumen lampiran PDF/DOCX/TXT (pilihan, 1-180 aksara)"
+          "description": "Nama fail dokumen lampiran PDF/DOCX/PPTX/TXT (pilihan, 1-180 aksara)"
         },
         "fileMimeType": {
           "type": "string",
-          "description": "Jenis MIME fail dokumen (application/pdf, docx, text/plain)"
+          "description": "Jenis MIME fail dokumen (application/pdf, docx, pptx, text/plain)"
         },
         "fileSizeBytes": {
           "type": "integer",
@@ -1014,7 +1014,7 @@
         },
         "fileBase64": {
           "type": "string",
-          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP sebaris (pilihan; jika besar disimpan dalam subkoleksi file_chunks)"
+          "description": "Kandungan fail dokumen PDF/DOCX/PPTX/TXT berkod Base64/GZIP sebaris (pilihan; jika besar disimpan dalam subkoleksi file_chunks)"
         },
         "fileChunkCount": {
           "type": "integer",
@@ -1072,11 +1072,11 @@
         },
         "fileName": {
           "type": "string",
-          "description": "Nama fail dokumen lampiran PDF/DOCX/TXT (pilihan, 1-180 aksara)"
+          "description": "Nama fail dokumen lampiran PDF/DOCX/PPTX/TXT (pilihan, 1-180 aksara)"
         },
         "fileMimeType": {
           "type": "string",
-          "description": "Jenis MIME fail dokumen (application/pdf, docx, text/plain)"
+          "description": "Jenis MIME fail dokumen (application/pdf, docx, pptx, text/plain)"
         },
         "fileSizeBytes": {
           "type": "integer",
@@ -1084,7 +1084,7 @@
         },
         "fileBase64": {
           "type": "string",
-          "description": "Kandungan fail dokumen PDF/DOCX/TXT berkod Base64/GZIP sebaris (pilihan; jika besar disimpan dalam subkoleksi file_chunks)"
+          "description": "Kandungan fail dokumen PDF/DOCX/PPTX/TXT berkod Base64/GZIP sebaris (pilihan; jika besar disimpan dalam subkoleksi file_chunks)"
         },
         "fileChunkCount": {
           "type": "integer",

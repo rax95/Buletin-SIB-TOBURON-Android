@@ -612,6 +612,14 @@ private val APP_OPEN_SOURCE_LIBRARIES = listOf(
         license = OpenSourceLicenseType.APACHE_2_0
     ),
     OpenSourceLibraryNotice(
+        id = "pdfbox_android",
+        name = "PdfBox-Android",
+        artifact = "com.tom-roush:pdfbox-android",
+        version = "2.0.27.0",
+        copyright = "Copyright (C) Tom Roush & The Apache Software Foundation",
+        license = OpenSourceLicenseType.APACHE_2_0
+    ),
+    OpenSourceLibraryNotice(
         id = "secrets_plugin",
         name = "Secrets Gradle Plugin for Android",
         artifact = "com.google.android.libraries.mapsplatform.secrets-gradle-plugin",

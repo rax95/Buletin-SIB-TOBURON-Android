@@ -1729,7 +1729,7 @@ fun DiscussionReplyComposerBar(
 
                     IconButton(
                         onClick = {
-                            pickDocumentLauncher.launch(DISCUSSION_ALLOWED_DOCUMENT_MIMES)
+                            pickDocumentLauncher.launch(DISCUSSION_DOCUMENT_PICKER_MIMES)
                         },
                         enabled = !isCompressing && !isPosting,
                         modifier = Modifier
@@ -1738,7 +1738,7 @@ fun DiscussionReplyComposerBar(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.AttachFile,
-                            contentDescription = tr("Lampirkan PDF, DOCX atau TXT", "Attach PDF, DOCX or TXT"),
+                            contentDescription = tr("Lampirkan PDF, DOCX, PPTX atau TXT", "Attach PDF, DOCX, PPTX or TXT"),
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -2023,7 +2023,7 @@ fun DiscussionEditorDialog(
 
                         OutlinedButton(
                             onClick = {
-                                documentPicker.launch(DISCUSSION_ALLOWED_DOCUMENT_MIMES)
+                                documentPicker.launch(DISCUSSION_DOCUMENT_PICKER_MIMES)
                             },
                             enabled = !isBusy && !isCompressing,
                             modifier = Modifier
@@ -2037,7 +2037,7 @@ fun DiscussionEditorDialog(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (!hasAttachedFile) tr("Fail PDF/DOCX/TXT", "PDF/DOCX/TXT")
+                                text = if (!hasAttachedFile) tr("Fail PDF/DOCX/PPTX/TXT", "PDF/DOCX/PPTX/TXT")
                                 else tr("Tukar Fail", "Change File"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -2374,7 +2374,7 @@ fun DiscussionReplyEditDialog(
 
                     OutlinedButton(
                         onClick = {
-                            documentPicker.launch(DISCUSSION_ALLOWED_DOCUMENT_MIMES)
+                            documentPicker.launch(DISCUSSION_DOCUMENT_PICKER_MIMES)
                         },
                         enabled = !isBusy && !isCompressing,
                         modifier = Modifier.weight(1f)
@@ -2386,7 +2386,7 @@ fun DiscussionReplyEditDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (!hasAttachedFile) tr("PDF/DOCX/TXT", "PDF/DOCX/TXT")
+                            text = if (!hasAttachedFile) tr("PDF/DOCX/PPTX/TXT", "PDF/DOCX/PPTX/TXT")
                             else tr("Tukar Fail", "Change File"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

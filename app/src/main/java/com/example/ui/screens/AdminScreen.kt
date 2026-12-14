@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
 import com.example.data.AdminMember
+import com.example.data.ApkDriveBackupState
 import com.example.data.AppVersionConfig
 import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchMemberPublic
@@ -94,6 +95,8 @@ import com.example.data.MemberRegistrationConfig
 import com.example.data.NewsCoverPresetItem
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.isApkBackupAuthorizedAccount
+import com.example.ui.components.AdminApkDriveBackupCard
 import com.example.ui.components.AdminGoogleUsersView
 import com.example.ui.components.AdminGroupedSettingsRow
 import com.example.ui.components.AdminMainThemeView
@@ -191,6 +194,11 @@ fun AdminScreen(
     onRegenerateMemberRegistrationToken: () -> Unit,
     onCopyRegistrationLink: (String) -> Unit,
     onSwitchToUserView: () -> Unit = {},
+    currentAdminEmail: String = "",
+    apkBackupState: ApkDriveBackupState = ApkDriveBackupState.Idle,
+    onBackupApkToDrive: () -> Unit = {},
+    onOpenDriveBackupLink: (String) -> Unit = {},
+    onCopyDriveBackupLink: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableStateOf<AdminSection?>(null) }
@@ -583,6 +591,15 @@ fun AdminScreen(
                                         badgeTestTag = "admin_version_manager_badge"
                                     )
                                 }
+                            }
+
+                            if (isApkBackupAuthorizedAccount(currentAdminUid, currentAdminEmail)) {
+                                AdminApkDriveBackupCard(
+                                    backupState = apkBackupState,
+                                    onBackupClick = onBackupApkToDrive,
+                                    onOpenDriveLink = onOpenDriveBackupLink,
+                                    onCopyDriveLink = onCopyDriveBackupLink
+                                )
                             }
 
                             Spacer(Modifier.height(92.dp))

@@ -554,8 +554,8 @@ private fun DiscussionFeedPane(
                     ExpressivePageHeader(
                         title = tr("Perbincangan Jemaat", "Community Discussions"),
                         subtitle = tr(
-                            "Kongsi tajuk, idea, pautan, gambar & fail (PDF/DOCX/TXT)",
-                            "Share topics, links, photos & files (PDF/DOCX/TXT)"
+                            "Kongsi tajuk, idea, pautan, gambar & fail (PDF/DOCX/PPTX/TXT)",
+                            "Share topics, links, photos & files (PDF/DOCX/PPTX/TXT)"
                         ),
                         trailing = if (!isGuest) {
                             {

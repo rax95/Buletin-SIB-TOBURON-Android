@@ -17,20 +17,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +46,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,16 +58,28 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 const val DISCUSSION_INLINE_FILE_MAX_B64 = 550_000
 
+const val PPTX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
 val DISCUSSION_ALLOWED_DOCUMENT_MIMES = arrayOf(
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    PPTX_MIME_TYPE,
+    "text/plain"
+)
+
+val DISCUSSION_DOCUMENT_PICKER_MIMES = arrayOf(
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    PPTX_MIME_TYPE,
+    "application/powerpoint",
+    "application/mspowerpoint",
+    "application/x-mspowerpoint",
     "text/plain"
 )
 
@@ -97,6 +103,10 @@ object DiscussionFileUtils {
             normalizedMime != null && normalizedMime in DISCUSSION_ALLOWED_DOCUMENT_MIMES -> normalizedMime
             ext == "pdf" -> "application/pdf"
             ext == "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ext == "pptx" -> PPTX_MIME_TYPE
+            normalizedMime == "application/powerpoint" ||
+                normalizedMime == "application/mspowerpoint" ||
+                normalizedMime == "application/x-mspowerpoint" -> PPTX_MIME_TYPE
             ext == "txt" -> "text/plain"
             normalizedMime?.startsWith("text/") == true -> "text/plain"
             else -> null
@@ -108,6 +118,7 @@ object DiscussionFileUtils {
         return when (resolved) {
             "application/pdf" -> "PDF"
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "DOCX"
+            PPTX_MIME_TYPE -> "PPTX"
             "text/plain" -> "TXT"
             else -> fileName?.substringAfterLast('.', "")
                 ?.uppercase(Locale.ROOT)
@@ -133,7 +144,10 @@ object DiscussionFileUtils {
     ): Result<EncodedDiscussionFile> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
-            var displayName = "document"
+            var displayName = uri.lastPathSegment
+                ?.substringAfterLast('/')
+                ?.takeIf { it.isNotBlank() }
+                ?: "document"
 
             resolver.query(
                 uri,
@@ -156,14 +170,15 @@ object DiscussionFileUtils {
             val resolvedMime = resolveDocumentMimeType(rawMime, displayName)
                 ?: throw IllegalArgumentException(
                     AppLanguageManager.tr(
-                        "Hanya fail PDF, DOCX, atau TXT yang disokong.",
-                        "Only PDF, DOCX, or TXT files are supported."
+                        "Hanya fail PDF, DOCX, PPTX, atau TXT yang disokong.",
+                        "Only PDF, DOCX, PPTX, or TXT files are supported."
                     )
                 )
 
             val extSuffix = when (resolvedMime) {
                 "application/pdf" -> ".pdf"
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> ".docx"
+                PPTX_MIME_TYPE -> ".pptx"
                 else -> ".txt"
             }
             val safeName = displayName
@@ -319,7 +334,7 @@ fun DiscussionFileAttachmentCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isProcessing by remember { mutableStateOf(false) }
-    var txtPreviewContent by remember { mutableStateOf<String?>(null) }
+    var viewerBase64Content by remember { mutableStateOf<String?>(null) }
     var cachedResolvedBase64 by remember(fileBase64, fileChunkCount, fileName) {
         mutableStateOf(fileBase64?.takeIf { it.isNotBlank() })
     }
@@ -421,13 +436,8 @@ fun DiscussionFileAttachmentCard(
             val resolvedRes = resolveEncodedBase64()
             isProcessing = false
             resolvedRes.onSuccess { resolvedB64 ->
-                if (resolvedMime == "text/plain") {
-                    val decoded = DiscussionFileUtils.decodeDiscussionFileBytes(resolvedB64)
-                    if (decoded != null && decoded.size <= 250_000) {
-                        txtPreviewContent = String(decoded, StandardCharsets.UTF_8)
-                    } else {
-                        openExternalViewerWithBase64(resolvedB64)
-                    }
+                if (resolvedMime in DISCUSSION_ALLOWED_DOCUMENT_MIMES) {
+                    viewerBase64Content = resolvedB64
                 } else {
                     openExternalViewerWithBase64(resolvedB64)
                 }
@@ -445,6 +455,7 @@ fun DiscussionFileAttachmentCard(
     val badgeColor = when (badgeLabel) {
         "PDF" -> Color(0xFFD32F2F)
         "DOCX" -> Color(0xFF1976D2)
+        "PPTX" -> Color(0xFFD84315)
         else -> Color(0xFF2E7D32)
     }
 
@@ -470,7 +481,11 @@ fun DiscussionFileAttachmentCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (badgeLabel == "PDF") Icons.Filled.PictureAsPdf else Icons.Filled.Description,
+                        imageVector = when (badgeLabel) {
+                            "PDF" -> Icons.Filled.PictureAsPdf
+                            "PPTX" -> Icons.Filled.Slideshow
+                            else -> Icons.Filled.Description
+                        },
                         contentDescription = badgeLabel,
                         tint = badgeColor,
                         modifier = Modifier.size(20.dp)
@@ -525,7 +540,7 @@ fun DiscussionFileAttachmentCard(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.OpenInNew,
+                        imageVector = Icons.Filled.Visibility,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp)
                     )
@@ -551,49 +566,15 @@ fun DiscussionFileAttachmentCard(
         }
     }
 
-    txtPreviewContent?.let { textContent ->
-        AlertDialog(
-            onDismissRequest = { txtPreviewContent = null },
-            title = {
-                Text(
-                    text = fileName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            text = {
-                SelectionContainer {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 380.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = textContent,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { txtPreviewContent = null }) {
-                    Text(tr("Tutup", "Close"))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        txtPreviewContent = null
-                        saveLauncher.launch(fileName)
-                    }
-                ) {
-                    Text(tr("Simpan", "Save"))
-                }
-            }
+    viewerBase64Content?.let { encodedContent ->
+        DiscussionFileViewerDialog(
+            fileName = fileName,
+            resolvedMimeType = resolvedMime,
+            readableSize = readableSize,
+            encodedBase64 = encodedContent,
+            onSaveToDevice = { saveLauncher.launch(fileName) },
+            onOpenExternally = { openExternalViewerWithBase64(encodedContent) },
+            onDismiss = { viewerBase64Content = null }
         )
     }
 }

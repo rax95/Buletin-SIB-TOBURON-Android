@@ -111,4 +111,44 @@ class BibleVerseDetectorTest {
             matches.map { it.canonicalEnglishRef }
         )
     }
+
+    @Test
+    fun malayConnectorDan_doesNotTriggerFalseDanielMatch() {
+        val text = "Renungan diambil daripada Yohanes 3:16 dan 4:10 serta Yeremia 8:12 dan (10:17)."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(
+            listOf("John 3:16", "John 4:10", "Jeremiah 8:12", "Jeremiah 10:17"),
+            matches.map { it.canonicalEnglishRef }
+        )
+    }
+
+    @Test
+    fun chainedChapterVerse_andWrappedParenAndProseAyat_resolveAccurately() {
+        val text =
+            "Bacaan Yohanes 14:15; 15:1-5 serta Yohanes 14 ayat 16-17.\n" +
+                "Juga rujuk ay. 18 dan vv. 19-20.\n" +
+                "Firman Yeremia (8:12; baca 10:17) disambung (baca 8:1, 6,\n13).\n" +
+                "Tambahan: Mzm 23:1-3, KPR 2:38 dan Yudas 24-25."
+
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(
+            listOf(
+                "John 14:15",
+                "John 15:1-5",
+                "John 14:16-17",
+                "John 14:18",
+                "John 14:19-20",
+                "Jeremiah 8:12",
+                "Jeremiah 10:17",
+                "Jeremiah 8:1,6,13",
+                "Psalms 23:1-3",
+                "Acts 2:38",
+                "Jude 1:24-25"
+            ),
+            matches.map { it.canonicalEnglishRef }
+        )
+    }
 }

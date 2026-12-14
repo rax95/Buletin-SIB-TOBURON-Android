@@ -87,6 +87,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.data.APK_BACKUP_ALLOWED_EMAIL
+import com.example.data.ApkDriveBackupState
 import com.example.data.AppVersionConfig
 import com.example.data.ChurchMemberDetail
 import com.example.data.FellowshipGroup
@@ -95,6 +97,7 @@ import com.example.data.rememberBase64ImageBitmap
 import com.example.data.UserBookmark
 import com.example.data.UserProfile
 import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.components.AdminApkDriveBackupCard
 import com.example.ui.components.AdminStatPill
 import com.example.ui.components.AppVersionFooterCard
 import com.example.ui.components.ExpressivePageHeader
@@ -154,6 +157,10 @@ fun ProfileAdminScreen(
     onGoogleSignInSuccess: () -> Unit,
     onExitGuestMode: () -> Unit,
     onSignOutClick: () -> Unit,
+    apkBackupState: ApkDriveBackupState = ApkDriveBackupState.Idle,
+    onBackupApkToDrive: () -> Unit = {},
+    onOpenDriveBackupLink: (String) -> Unit = {},
+    onCopyDriveBackupLink: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isChristmasTheme = LocalIsChristmasTheme.current
@@ -176,6 +183,10 @@ fun ProfileAdminScreen(
             onNotificationPrefsUpdated = onNotificationPrefsUpdated,
             onGoogleSignInSuccess = onGoogleSignInSuccess,
             onExitGuestMode = onExitGuestMode,
+            apkBackupState = apkBackupState,
+            onBackupApkToDrive = onBackupApkToDrive,
+            onOpenDriveBackupLink = onOpenDriveBackupLink,
+            onCopyDriveBackupLink = onCopyDriveBackupLink,
             modifier = modifier
         )
     } else {
@@ -1201,6 +1212,10 @@ private fun GuestAccountView(
     ) -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onExitGuestMode: () -> Unit,
+    apkBackupState: ApkDriveBackupState = ApkDriveBackupState.Idle,
+    onBackupApkToDrive: () -> Unit = {},
+    onOpenDriveBackupLink: (String) -> Unit = {},
+    onCopyDriveBackupLink: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1220,6 +1235,7 @@ private fun GuestAccountView(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
+                .testTag("guest_account_list")
         ) {
             item(key = "guest_top_bar") {
                 Row(
@@ -1378,6 +1394,21 @@ private fun GuestAccountView(
                         }
                     }
                 }
+            }
+
+            item(key = "guest_apk_drive_backup") {
+                AdminApkDriveBackupCard(
+                    backupState = apkBackupState,
+                    onBackupClick = onBackupApkToDrive,
+                    onOpenDriveLink = onOpenDriveBackupLink,
+                    onCopyDriveLink = onCopyDriveBackupLink,
+                    subtitleText = tr(
+                        "Sandarkan fail APK ke Google Drive ($APK_BACKUP_ALLOWED_EMAIL) tanpa perlu log masuk akaun aplikasi.",
+                        "Back up the app APK to Google Drive ($APK_BACKUP_ALLOWED_EMAIL) without signing into the app."
+                    ),
+                    cardTestTag = "guest_apk_drive_backup_card",
+                    buttonTestTag = "guest_backup_apk_drive_button"
+                )
             }
 
             item(key = "guest_christmas_theme_settings") {

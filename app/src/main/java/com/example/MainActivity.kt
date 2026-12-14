@@ -1,12 +1,15 @@
 package com.example
 
+import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -118,6 +121,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.configureAppCheck
+import com.example.data.ApkDriveBackupManager
+import com.example.data.ApkDriveBackupState
 import com.example.data.BulletinRepository
 import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchSchedule
@@ -130,6 +135,10 @@ import com.example.data.MemberExportUtils
 import com.example.data.MemberOnboardingPrefs
 import com.example.data.NewsArticle
 import com.example.data.UiState
+import com.example.data.formatApkByteSize
+import com.example.data.isApkBackupAvailableForSession
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.example.notifications.BulletinNotificationManager
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutUser
@@ -643,6 +652,7 @@ private fun BuletinMainShell(
     var showAddAdminDialog by remember { mutableStateOf(false) }
     var showMemberQrScanner by remember { mutableStateOf(false) }
     var showVersionManagerDialog by remember { mutableStateOf(false) }
+    var apkBackupState by remember { mutableStateOf<ApkDriveBackupState>(ApkDriveBackupState.Idle) }
 
     LaunchedEffect(isAdmin) {
         if (!isAdmin) {
@@ -818,6 +828,178 @@ private fun BuletinMainShell(
         } else {
             pendingSingleMemberCv = null
         }
+    }
+
+    fun startApkDriveUploadWithToken(accessToken: String) {
+        if (!isApkBackupAvailableForSession(
+                isGuest = currentUser == null,
+                uid = currentUser?.uid,
+                email = currentUser?.email
+            )
+        ) {
+            val deniedMsg = AppLanguageManager.tr(
+                "Akses sandaran APK hanya dibenarkan untuk mod tetamu atau pentadbir yang ditetapkan.",
+                "APK backup is restricted to Guest Mode or the authorized administrator account."
+            )
+            apkBackupState = ApkDriveBackupState.Error(deniedMsg)
+            viewModel.showSnackbar(deniedMsg)
+            return
+        }
+
+        val apkRes = ApkDriveBackupManager.resolveInstalledApkInfo(context)
+        val apkInfo = apkRes.getOrElse { err ->
+            val errMsg = err.localizedMessage ?: AppLanguageManager.tr(
+                "Gagal membaca fail APK.",
+                "Failed to read APK file."
+            )
+            apkBackupState = ApkDriveBackupState.Error(errMsg)
+            viewModel.showSnackbar(errMsg)
+            return
+        }
+
+        scope.launch {
+            apkBackupState = ApkDriveBackupState.Uploading(
+                fileName = apkInfo.fileName,
+                bytesUploaded = 0L,
+                totalBytes = apkInfo.sizeBytes
+            )
+            val uploadRes = ApkDriveBackupManager.uploadApkToGoogleDrive(
+                accessToken = accessToken,
+                apkInfo = apkInfo,
+                onProgress = { uploaded, total ->
+                    apkBackupState = ApkDriveBackupState.Uploading(
+                        fileName = apkInfo.fileName,
+                        bytesUploaded = uploaded,
+                        totalBytes = total
+                    )
+                }
+            )
+            uploadRes.onSuccess { success ->
+                apkBackupState = success
+                viewModel.showSnackbar(
+                    AppLanguageManager.tr(
+                        "APK berjaya disandarkan ke Google Drive (${formatApkByteSize(success.sizeBytes)}).",
+                        "APK backed up to Google Drive (${formatApkByteSize(success.sizeBytes)})."
+                    )
+                )
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: AppLanguageManager.tr(
+                    "Gagal memuat naik APK ke Google Drive.",
+                    "Failed to upload APK to Google Drive."
+                )
+                apkBackupState = ApkDriveBackupState.Error(msg)
+                viewModel.showSnackbar(msg)
+            }
+        }
+    }
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val data = activityResult.data
+        if (activityResult.resultCode != Activity.RESULT_OK || data == null) {
+            apkBackupState = ApkDriveBackupState.Idle
+            viewModel.showSnackbar(
+                AppLanguageManager.tr(
+                    "Kebenaran Google Drive dibatalkan.",
+                    "Google Drive authorization cancelled."
+                )
+            )
+            return@rememberLauncherForActivityResult
+        }
+        try {
+            val authResult = Identity.getAuthorizationClient(context)
+                .getAuthorizationResultFromIntent(data)
+            val token = authResult.accessToken
+            if (!token.isNullOrBlank()) {
+                startApkDriveUploadWithToken(token)
+            } else {
+                val msg = AppLanguageManager.tr(
+                    "Token Google Drive tidak ditemui.",
+                    "Google Drive access token missing."
+                )
+                apkBackupState = ApkDriveBackupState.Error(msg)
+                viewModel.showSnackbar(msg)
+            }
+        } catch (err: ApiException) {
+            val msg = err.localizedMessage ?: AppLanguageManager.tr(
+                "Pengesahan Google Drive gagal (${err.statusCode}).",
+                "Google Drive authorization failed (${err.statusCode})."
+            )
+            apkBackupState = ApkDriveBackupState.Error(msg)
+            viewModel.showSnackbar(msg)
+        }
+    }
+
+    fun triggerApkDriveBackup() {
+        if (apkBackupState is ApkDriveBackupState.Authorizing || apkBackupState is ApkDriveBackupState.Uploading) {
+            return
+        }
+        if (!isApkBackupAvailableForSession(
+                isGuest = currentUser == null,
+                uid = currentUser?.uid,
+                email = currentUser?.email
+            )
+        ) {
+            val deniedMsg = AppLanguageManager.tr(
+                "Akses sandaran APK hanya dibenarkan untuk mod tetamu atau pentadbir yang ditetapkan.",
+                "APK backup is restricted to Guest Mode or the authorized administrator account."
+            )
+            apkBackupState = ApkDriveBackupState.Error(deniedMsg)
+            viewModel.showSnackbar(deniedMsg)
+            return
+        }
+        val activity = ApkDriveBackupManager.findActivity(context)
+        if (activity == null) {
+            val msg = AppLanguageManager.tr(
+                "Tidak dapat memulakan kebenaran Google Drive daripada konteks semasa.",
+                "Unable to start Google Drive authorization from the current context."
+            )
+            apkBackupState = ApkDriveBackupState.Error(msg)
+            viewModel.showSnackbar(msg)
+            return
+        }
+        apkBackupState = ApkDriveBackupState.Authorizing
+        ApkDriveBackupManager.requestDriveAuthorization(
+            activity = activity,
+            onAuthorized = { token -> startApkDriveUploadWithToken(token) },
+            onResolutionRequired = { pendingIntent ->
+                driveAuthLauncher.launch(
+                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                )
+            },
+            onError = { msg ->
+                apkBackupState = ApkDriveBackupState.Error(msg)
+                viewModel.showSnackbar(msg)
+            }
+        )
+    }
+
+    fun openDriveBackupLink(driveUrl: String) {
+        if (driveUrl.startsWith("https://", ignoreCase = true)) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(driveUrl))
+                )
+            }.onFailure {
+                viewModel.showSnackbar(
+                    AppLanguageManager.tr(
+                        "Tiada pelayar ditemui untuk membuka pautan Google Drive.",
+                        "No browser found to open the Google Drive link."
+                    )
+                )
+            }
+        }
+    }
+
+    fun copyDriveBackupLink(driveUrl: String) {
+        clipboard.setText(AnnotatedString(driveUrl))
+        viewModel.showSnackbar(
+            AppLanguageManager.tr(
+                "Pautan APK Google Drive disalin ke papan klip.",
+                "Google Drive APK link copied to clipboard."
+            )
+        )
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1772,7 +1954,12 @@ private fun BuletinMainShell(
                                                 currentTab = BulletinTab.ADMIN
                                             }
                                         }
-                                    }
+                                    },
+                                    currentAdminEmail = currentUser?.email.orEmpty(),
+                                    apkBackupState = apkBackupState,
+                                    onBackupApkToDrive = { triggerApkDriveBackup() },
+                                    onOpenDriveBackupLink = ::openDriveBackupLink,
+                                    onCopyDriveBackupLink = ::copyDriveBackupLink
                                 )
                             }
                         }
@@ -1886,7 +2073,11 @@ private fun BuletinMainShell(
                                         scope = scope,
                                         onSignOutComplete = onSignedOut
                                     )
-                                }
+                                },
+                                apkBackupState = apkBackupState,
+                                onBackupApkToDrive = { triggerApkDriveBackup() },
+                                onOpenDriveBackupLink = ::openDriveBackupLink,
+                                onCopyDriveBackupLink = ::copyDriveBackupLink
                             )
                         }
                     }

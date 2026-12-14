@@ -2743,6 +2743,22 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
       updatedAt: pastDate(1600),
     })
   );
+  await assertSucceeds(
+    bobDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_pptx").set({
+      discussionId: "disc_doc_pdf",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob Toburon",
+      text: "Slaid pembentangan khotbah minggu ini.",
+      fileName: "Khotbah_Belia.pptx",
+      fileMimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      fileSizeBytes: 40960,
+      fileBase64: "dGVzdF9wcHR4",
+      fileChunkCount: 0,
+      edited: false,
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
 
   // Author can update text & clear file attachment (setting file fields to null and fileChunkCount: 0)
   await assertSucceeds(
@@ -2903,6 +2919,7 @@ test("Discussions allow all signed-in users to create, multi-layer reply, edit/d
   const docCleanup = aliceDb.batch();
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_docx"));
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_txt"));
+  docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_pptx"));
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file").collection("file_chunks").doc("0"));
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf").collection("replies").doc("rep_big_file"));
   docCleanup.delete(aliceDb.collection("discussions").doc("disc_doc_pdf"));
