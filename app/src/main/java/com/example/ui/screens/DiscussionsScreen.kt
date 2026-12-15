@@ -80,9 +80,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
 import com.example.R
 import com.example.data.DiscussionPost
 import com.example.data.DiscussionReply
+import com.example.data.ParsedDiscussionDocument
 import com.example.data.UiState
 import com.example.ui.components.ClickableLinkPills
 import com.example.ui.components.DiscussionAiSummarySection
@@ -107,6 +109,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.expressivePressScale
 import com.example.viewmodel.DiscussionAiUiState
+import com.example.viewmodel.DocumentAiUiState
 import kotlinx.coroutines.launch
 
 @Composable
@@ -172,6 +175,9 @@ fun DiscussionsScreen(
     discussionAiState: DiscussionAiUiState = DiscussionAiUiState(),
     onSummarizeDiscussion: (DiscussionPost, List<DiscussionReply>) -> Unit = { _, _ -> },
     onClearDiscussionAi: () -> Unit = {},
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedDiscussionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -242,6 +248,9 @@ fun DiscussionsScreen(
             discussionAiState = discussionAiState,
             onSummarizeDiscussion = onSummarizeDiscussion,
             onClearDiscussionAi = onClearDiscussionAi,
+            documentAiState = documentAiState,
+            onSummarizeDocument = onSummarizeDocument,
+            onClearDocumentAi = onClearDocumentAi,
             modifier = modifier.fillMaxSize()
         )
     } else if (isExpandedScreen) {
@@ -272,6 +281,9 @@ fun DiscussionsScreen(
                 onPreviewImage = { fullScreenImageBase64 = it },
                 onLoadFileBase64 = onLoadFileBase64,
                 onShowMessage = onShowMessage,
+                documentAiState = documentAiState,
+                onSummarizeDocument = onSummarizeDocument,
+                onClearDocumentAi = onClearDocumentAi,
                 modifier = Modifier
                     .weight(0.45f)
                     .fillMaxHeight()
@@ -316,6 +328,9 @@ fun DiscussionsScreen(
                         discussionAiState = discussionAiState,
                         onSummarizeDiscussion = onSummarizeDiscussion,
                         onClearDiscussionAi = onClearDiscussionAi,
+                        documentAiState = documentAiState,
+                        onSummarizeDocument = onSummarizeDocument,
+                        onClearDocumentAi = onClearDocumentAi,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -363,6 +378,9 @@ fun DiscussionsScreen(
             onPreviewImage = { fullScreenImageBase64 = it },
             onLoadFileBase64 = onLoadFileBase64,
             onShowMessage = onShowMessage,
+            documentAiState = documentAiState,
+            onSummarizeDocument = onSummarizeDocument,
+            onClearDocumentAi = onClearDocumentAi,
             modifier = modifier.fillMaxSize()
         )
     }
@@ -538,6 +556,9 @@ private fun DiscussionFeedPane(
     onPreviewImage: (String) -> Unit,
     onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.background(MaterialTheme.colorScheme.background)) {
@@ -680,7 +701,10 @@ private fun DiscussionFeedPane(
                                     onDelete = { onDeletePost(post) },
                                     onPreviewImage = onPreviewImage,
                                     onLoadFileBase64 = onLoadFileBase64,
-                                    onShowMessage = onShowMessage
+                                    onShowMessage = onShowMessage,
+                                    documentAiState = documentAiState,
+                                    onSummarizeDocument = onSummarizeDocument,
+                                    onClearDocumentAi = onClearDocumentAi
                                 )
                             }
                         }
@@ -726,7 +750,10 @@ private fun DiscussionFeedCard(
     onDelete: () -> Unit,
     onPreviewImage: (String) -> Unit,
     onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null
 ) {
     val lang = LocalAppLanguage.current
     val resolvedName = post.authorName.trim().ifBlank { "Jemaat SIB Toburon" }
@@ -955,7 +982,10 @@ private fun DiscussionFeedCard(
                         { loader(post.id, null) }
                     },
                     onShowMessage = onShowMessage,
-                    compact = true
+                    compact = true,
+                    documentAiState = documentAiState,
+                    onSummarizeDocument = onSummarizeDocument,
+                    onClearDocumentAi = onClearDocumentAi
                 )
             }
 
@@ -1087,6 +1117,9 @@ private fun DiscussionDetailPane(
     discussionAiState: DiscussionAiUiState,
     onSummarizeDiscussion: (DiscussionPost, List<DiscussionReply>) -> Unit,
     onClearDiscussionAi: () -> Unit,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val lang = LocalAppLanguage.current
@@ -1345,7 +1378,10 @@ private fun DiscussionDetailPane(
                                 { loader(post.id, null) }
                             },
                             onShowMessage = onShowMessage,
-                            compact = false
+                            compact = false,
+                            documentAiState = documentAiState,
+                            onSummarizeDocument = onSummarizeDocument,
+                            onClearDocumentAi = onClearDocumentAi
                         )
                     }
 
@@ -1468,7 +1504,10 @@ private fun DiscussionDetailPane(
                 onDeleteReply = onDeleteReply,
                 onPreviewImage = onPreviewImage,
                 onLoadFileBase64 = onLoadFileBase64,
-                onShowMessage = onShowMessage
+                onShowMessage = onShowMessage,
+                documentAiState = documentAiState,
+                onSummarizeDocument = onSummarizeDocument,
+                onClearDocumentAi = onClearDocumentAi
             )
 
             Spacer(Modifier.height(16.dp))

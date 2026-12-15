@@ -48,20 +48,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TextDecrease
 import androidx.compose.material.icons.filled.TextFields
@@ -134,6 +138,8 @@ import com.example.data.DetectedBibleVerseMatch
 import com.example.data.DiscussionDocumentParser
 import com.example.data.DiscussionDocumentType
 import com.example.data.DocumentVerseLocation
+import com.example.data.OriginalDocumentBitmapRenderer
+import com.example.data.OriginalVisualDocument
 import com.example.data.ParsedDiscussionDocument
 import com.example.data.ParsedDocParagraph
 import com.example.data.ParsedPdfPage
@@ -141,6 +147,9 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
+import com.example.viewmodel.DocumentAiUiState
+import com.example.viewmodel.MAX_DOCUMENT_AI_IMAGE_PAGES
+import com.example.viewmodel.selectSampledPdfPageIndices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -170,7 +179,7 @@ internal fun applyTextPinchFontSize(currentSizeSp: Float, zoomDelta: Float): Flo
     return (currentSizeSp * zoomDelta).coerceIn(MIN_READER_FONT_SIZE_SP, MAX_READER_FONT_SIZE_SP)
 }
 
-private enum class PdfReaderMode {
+private enum class DocumentReaderMode {
     PAGES,
     TEXT
 }
@@ -249,27 +258,33 @@ fun DiscussionFileViewerDialog(
     encodedBase64: String,
     onSaveToDevice: () -> Unit,
     onOpenExternally: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val documentKey = remember(fileName, resolvedMimeType, encodedBase64) {
+        "${fileName}_${resolvedMimeType}_${encodedBase64.length}_${encodedBase64.hashCode()}"
+    }
 
     var parsedDoc by remember(fileName, encodedBase64) { mutableStateOf<ParsedDiscussionDocument?>(null) }
     var parseError by remember(fileName, encodedBase64) { mutableStateOf<String?>(null) }
     var isLoading by remember(fileName, encodedBase64) { mutableStateOf(true) }
 
-    var pdfMode by rememberSaveable { mutableStateOf(PdfReaderMode.PAGES) }
-    var pdfZoomScale by rememberSaveable { mutableFloatStateOf(1f) }
+    var readerMode by rememberSaveable(documentKey) { mutableStateOf(DocumentReaderMode.PAGES) }
+    var pageZoomScale by rememberSaveable(documentKey) { mutableFloatStateOf(1f) }
     var highlightVersesOnPages by rememberSaveable { mutableStateOf(true) }
     var activePdfHighlightKey by remember { mutableStateOf<String?>(null) }
 
     var fontSizeSp by rememberSaveable { mutableFloatStateOf(15.5f) }
     var readerFontStyle by rememberSaveable { mutableStateOf(ReaderFontStyle.SANS) }
     var readerThemeMode by rememberSaveable { mutableStateOf(ReaderThemeMode.SYSTEM) }
-    var copiedBannerVisible by remember { mutableStateOf(false) }
+    var copiedBannerText by remember { mutableStateOf<String?>(null) }
     var isPinchingActive by remember { mutableStateOf(false) }
     var showPinchHud by remember { mutableStateOf(false) }
 
@@ -278,20 +293,22 @@ fun DiscussionFileViewerDialog(
     var activeSearchResultIdx by rememberSaveable { mutableIntStateOf(0) }
     var showVersesPanel by remember { mutableStateOf(false) }
     var showPageSelectorSheet by remember { mutableStateOf(false) }
+    var showAiSummarySheet by remember(documentKey) { mutableStateOf(false) }
+    var isPreparingAiPages by remember(documentKey) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var activeVersePopup by remember { mutableStateOf<DocumentVersePopupTarget?>(null) }
 
     val pageListState = rememberLazyListState()
     val textListState = rememberLazyListState()
 
-    LaunchedEffect(copiedBannerVisible) {
-        if (copiedBannerVisible) {
+    LaunchedEffect(copiedBannerText) {
+        if (copiedBannerText != null) {
             delay(2200)
-            copiedBannerVisible = false
+            copiedBannerText = null
         }
     }
 
-    LaunchedEffect(isPinchingActive, pdfZoomScale, fontSizeSp) {
+    LaunchedEffect(isPinchingActive, pageZoomScale, fontSizeSp) {
         if (!isPinchingActive && showPinchHud) {
             delay(950)
             showPinchHud = false
@@ -340,26 +357,44 @@ fun DiscussionFileViewerDialog(
     }
 
     val doc = parsedDoc
-    val isTextModeActive = doc != null && (doc !is ParsedDiscussionDocument.PdfDocument || pdfMode == PdfReaderMode.TEXT)
+    val textVisualDoc = (doc as? ParsedDiscussionDocument.TextDocument)?.originalVisualDocument
+    val supportsOriginalMode = doc is ParsedDiscussionDocument.PdfDocument || textVisualDoc != null
+    val isOriginalModeActive = doc != null && supportsOriginalMode && readerMode == DocumentReaderMode.PAGES
+    val isTextModeActive = doc != null && !isOriginalModeActive
     val isSlideDocument = doc?.type == DiscussionDocumentType.PPTX
+    val originalPageCount = when {
+        doc is ParsedDiscussionDocument.PdfDocument -> doc.pageCount.coerceAtLeast(1)
+        textVisualDoc != null -> textVisualDoc.visualPageCount.coerceAtLeast(1)
+        else -> 1
+    }
+    val totalPages = if (isOriginalModeActive) {
+        originalPageCount
+    } else {
+        (doc?.pageCount ?: 1).coerceAtLeast(1)
+    }
     val supportsPageSelection = doc != null &&
-        (doc is ParsedDiscussionDocument.PdfDocument ||
+        (totalPages > 1 ||
+            doc is ParsedDiscussionDocument.PdfDocument ||
             doc.type == DiscussionDocumentType.DOCX ||
             doc.type == DiscussionDocumentType.PPTX)
-    val totalPages = (doc?.pageCount ?: 1).coerceAtLeast(1)
-    val pdfPagesHeaderOffset = remember(doc) {
-        if (doc is ParsedDiscussionDocument.PdfDocument &&
-            (doc.pages.all { it.extractedText.isBlank() } || doc.verseLocations.isNotEmpty())
-        ) 1 else 0
+    val originalPagesHeaderOffset = remember(doc) {
+        when {
+            doc is ParsedDiscussionDocument.PdfDocument &&
+                (doc.pages.all { it.extractedText.isBlank() } || doc.verseLocations.isNotEmpty()) -> 1
+            doc is ParsedDiscussionDocument.TextDocument &&
+                doc.originalVisualDocument != null &&
+                doc.verseLocations.isNotEmpty() -> 1
+            else -> 0
+        }
     }
     val textHeaderOffset = 1
 
-    val currentPageNumber by remember(doc, pdfMode, pdfPagesHeaderOffset, pageListState, textListState) {
+    val currentPageNumber by remember(doc, isOriginalModeActive, originalPagesHeaderOffset, originalPageCount, totalPages, pageListState, textListState) {
         androidx.compose.runtime.derivedStateOf {
             if (doc == null) {
                 1
-            } else if (doc is ParsedDiscussionDocument.PdfDocument && pdfMode == PdfReaderMode.PAGES) {
-                (pageListState.firstVisibleItemIndex - pdfPagesHeaderOffset + 1).coerceIn(1, doc.pageCount.coerceAtLeast(1))
+            } else if (isOriginalModeActive) {
+                (pageListState.firstVisibleItemIndex - originalPagesHeaderOffset + 1).coerceIn(1, originalPageCount)
             } else {
                 val paraIdx = (textListState.firstVisibleItemIndex - textHeaderOffset)
                     .coerceIn(0, (doc.paragraphs.lastIndex).coerceAtLeast(0))
@@ -370,11 +405,12 @@ fun DiscussionFileViewerDialog(
 
     fun jumpToDocumentPage(targetPage: Int, animate: Boolean = true) {
         val activeDoc = doc ?: return
-        val clamped = targetPage.coerceIn(1, activeDoc.pageCount.coerceAtLeast(1))
+        val maxPage = if (isOriginalModeActive) originalPageCount else activeDoc.pageCount.coerceAtLeast(1)
+        val clamped = targetPage.coerceIn(1, maxPage)
         scope.launch {
-            if (activeDoc is ParsedDiscussionDocument.PdfDocument && pdfMode == PdfReaderMode.PAGES) {
-                val itemIdx = (pdfPagesHeaderOffset + clamped - 1)
-                    .coerceIn(0, (pdfPagesHeaderOffset + activeDoc.pageCount - 1).coerceAtLeast(0))
+            if (isOriginalModeActive) {
+                val itemIdx = (originalPagesHeaderOffset + clamped - 1)
+                    .coerceIn(0, (originalPagesHeaderOffset + originalPageCount - 1).coerceAtLeast(0))
                 if (animate) {
                     pageListState.animateScrollToItem(itemIdx)
                 } else {
@@ -413,6 +449,39 @@ fun DiscussionFileViewerDialog(
         }
     }
 
+    val aiMatchesCurrentDoc = documentAiState.documentKey == documentKey
+    val hasActiveOrCompletedAi = aiMatchesCurrentDoc &&
+        (documentAiState.isLoading || documentAiState.text.isNotBlank() || documentAiState.errorMessage != null)
+    val isAiBusy = isPreparingAiPages || (aiMatchesCurrentDoc && documentAiState.isLoading)
+
+    fun triggerAiSummary(forceRefresh: Boolean = false) {
+        val activeDoc = doc ?: return
+        val summarize = onSummarizeDocument ?: return
+        showAiSummarySheet = true
+        showVersesPanel = false
+        showPageSelectorSheet = false
+        showOverflowMenu = false
+        if (!forceRefresh && (hasActiveOrCompletedAi || isPreparingAiPages)) {
+            return
+        }
+        scope.launch {
+            val sampledBitmaps = if (
+                activeDoc is ParsedDiscussionDocument.PdfDocument &&
+                activeDoc.pages.all { it.extractedText.isBlank() }
+            ) {
+                isPreparingAiPages = true
+                try {
+                    renderSampledPdfPagesForAi(activeDoc.tempPdfFile, activeDoc.pageCount)
+                } finally {
+                    isPreparingAiPages = false
+                }
+            } else {
+                emptyList()
+            }
+            summarize(documentKey, activeDoc, sampledBitmaps)
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -423,6 +492,7 @@ fun DiscussionFileViewerDialog(
                     activeVersePopup = null
                     activePdfHighlightKey = null
                 }
+                showAiSummarySheet -> showAiSummarySheet = false
                 showPageSelectorSheet -> showPageSelectorSheet = false
                 showVersesPanel -> showVersesPanel = false
                 showSearchBar -> {
@@ -487,6 +557,69 @@ fun DiscussionFileViewerDialog(
                                 }
                             },
                             actions = {
+                                if (doc != null && onSummarizeDocument != null) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .padding(end = 2.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (showAiSummarySheet || hasActiveOrCompletedAi) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                            },
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (showAiSummarySheet || hasActiveOrCompletedAi) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable {
+                                                    if (showAiSummarySheet) {
+                                                        showAiSummarySheet = false
+                                                    } else {
+                                                        triggerAiSummary(forceRefresh = false)
+                                                    }
+                                                }
+                                                .testTag("doc_viewer_ai_summary_button")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                if (isAiBusy) {
+                                                    CircularProgressIndicator(
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.AutoAwesome,
+                                                        contentDescription = tr("Ringkasan AI Dokumen", "AI Document Summary"),
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "AI",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if (doc != null && doc.verseLocations.isNotEmpty()) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
@@ -548,6 +681,16 @@ fun DiscussionFileViewerDialog(
                                         expanded = showOverflowMenu,
                                         onDismissRequest = { showOverflowMenu = false }
                                     ) {
+                                        if (doc != null && onSummarizeDocument != null) {
+                                            DropdownMenuItem(
+                                                text = { Text(tr("Ringkasan AI (Gemini)", "AI Summary (Gemini)")) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                                                },
+                                                onClick = { triggerAiSummary(forceRefresh = false) },
+                                                modifier = Modifier.testTag("doc_viewer_ai_menu")
+                                            )
+                                        }
                                         if (isTextModeActive) {
                                             DropdownMenuItem(
                                                 text = {
@@ -582,7 +725,10 @@ fun DiscussionFileViewerDialog(
                                                         .joinToString("\n\n") { it.text }
                                                     if (copiedText.isNotBlank()) {
                                                         clipboard.setText(AnnotatedString(copiedText))
-                                                        copiedBannerVisible = true
+                                                        copiedBannerText = AppLanguageManager.tr(
+                                                            "Semua teks dokumen disalin",
+                                                            "Document text copied"
+                                                        )
                                                     }
                                                     showOverflowMenu = false
                                                 },
@@ -633,34 +779,42 @@ fun DiscussionFileViewerDialog(
                                             .fillMaxWidth()
                                             .padding(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
-                                        if (doc is ParsedDiscussionDocument.PdfDocument) {
+                                        if (supportsOriginalMode) {
+                                            val originalModeLabel = when (doc.type) {
+                                                DiscussionDocumentType.PDF -> tr("Halaman PDF", "PDF Pages")
+                                                DiscussionDocumentType.PPTX -> tr("Slaid Asal", "Original Slides")
+                                                DiscussionDocumentType.DOCX -> tr("Halaman Asal", "Original Pages")
+                                                DiscussionDocumentType.TXT -> tr("Paparan Asal", "Original View")
+                                            }
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 ReaderModePill(
-                                                    label = tr("Halaman PDF", "PDF Pages"),
-                                                    selected = pdfMode == PdfReaderMode.PAGES,
+                                                    label = originalModeLabel,
+                                                    selected = readerMode == DocumentReaderMode.PAGES,
                                                     onClick = {
-                                                        pdfMode = PdfReaderMode.PAGES
+                                                        readerMode = DocumentReaderMode.PAGES
                                                         showSearchBar = false
                                                     },
                                                     modifier = Modifier.testTag("doc_viewer_mode_pages")
                                                 )
                                                 ReaderModePill(
                                                     label = tr("Teks & Ayat", "Text & Verses"),
-                                                    selected = pdfMode == PdfReaderMode.TEXT,
-                                                    onClick = { pdfMode = PdfReaderMode.TEXT },
+                                                    selected = readerMode == DocumentReaderMode.TEXT,
+                                                    onClick = { readerMode = DocumentReaderMode.TEXT },
                                                     modifier = Modifier.testTag("doc_viewer_mode_text")
                                                 )
                                             }
 
-                                            if (pdfMode == PdfReaderMode.PAGES) {
+                                            if (readerMode == DocumentReaderMode.PAGES) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    if (doc.pages.any { it.verseHighlights.isNotEmpty() }) {
+                                                    if (doc is ParsedDiscussionDocument.PdfDocument &&
+                                                        doc.pages.any { it.verseHighlights.isNotEmpty() }
+                                                    ) {
                                                         Surface(
                                                             shape = RoundedCornerShape(50),
                                                             color = if (highlightVersesOnPages) {
@@ -717,9 +871,9 @@ fun DiscussionFileViewerDialog(
                                                     }
                                                     IconButton(
                                                         onClick = {
-                                                            pdfZoomScale = (pdfZoomScale - 0.5f).coerceAtLeast(MIN_PDF_ZOOM_SCALE)
+                                                            pageZoomScale = (pageZoomScale - 0.5f).coerceAtLeast(MIN_PDF_ZOOM_SCALE)
                                                         },
-                                                        enabled = pdfZoomScale > MIN_PDF_ZOOM_SCALE,
+                                                        enabled = pageZoomScale > MIN_PDF_ZOOM_SCALE,
                                                         modifier = Modifier
                                                             .size(34.dp)
                                                             .testTag("doc_viewer_zoom_out")
@@ -731,27 +885,27 @@ fun DiscussionFileViewerDialog(
                                                         )
                                                     }
                                                     Text(
-                                                        text = "${(pdfZoomScale * 100).roundToInt()}%",
+                                                        text = "${(pageZoomScale * 100).roundToInt()}%",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = if (pdfZoomScale > 1.01f) {
+                                                        color = if (pageZoomScale > 1.01f) {
                                                             MaterialTheme.colorScheme.primary
                                                         } else {
                                                             MaterialTheme.colorScheme.onSurfaceVariant
                                                         },
                                                         modifier = Modifier
                                                             .clip(RoundedCornerShape(8.dp))
-                                                            .clickable(enabled = pdfZoomScale > 1.01f) {
-                                                                pdfZoomScale = MIN_PDF_ZOOM_SCALE
+                                                            .clickable(enabled = pageZoomScale > 1.01f) {
+                                                                pageZoomScale = MIN_PDF_ZOOM_SCALE
                                                             }
                                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                                             .testTag("doc_viewer_zoom_reset")
                                                     )
                                                     IconButton(
                                                         onClick = {
-                                                            pdfZoomScale = (pdfZoomScale + 0.5f).coerceAtMost(MAX_PDF_ZOOM_SCALE)
+                                                            pageZoomScale = (pageZoomScale + 0.5f).coerceAtMost(MAX_PDF_ZOOM_SCALE)
                                                         },
-                                                        enabled = pdfZoomScale < MAX_PDF_ZOOM_SCALE,
+                                                        enabled = pageZoomScale < MAX_PDF_ZOOM_SCALE,
                                                         modifier = Modifier
                                                             .size(34.dp)
                                                             .testTag("doc_viewer_zoom_in")
@@ -1021,23 +1175,23 @@ fun DiscussionFileViewerDialog(
                             }
                         }
 
-                        doc is ParsedDiscussionDocument.PdfDocument && pdfMode == PdfReaderMode.PAGES -> {
+                        doc is ParsedDiscussionDocument.PdfDocument && readerMode == DocumentReaderMode.PAGES -> {
                             PdfPagesReaderPane(
                                 doc = doc,
-                                zoomScale = pdfZoomScale,
+                                zoomScale = pageZoomScale,
                                 highlightVersesOnPages = highlightVersesOnPages,
                                 activeHighlightKey = activePdfHighlightKey,
                                 listState = pageListState,
-                                headerOffset = pdfPagesHeaderOffset,
+                                headerOffset = originalPagesHeaderOffset,
                                 onToggleDoubleTapZoom = {
-                                    pdfZoomScale = if (pdfZoomScale > 1.05f) MIN_PDF_ZOOM_SCALE else 2f
+                                    pageZoomScale = if (pageZoomScale > 1.05f) MIN_PDF_ZOOM_SCALE else 2f
                                 },
                                 onPinchStart = {
                                     isPinchingActive = true
                                     showPinchHud = true
                                 },
                                 onPinchZoomDelta = { zoomDelta ->
-                                    pdfZoomScale = applyPdfPinchZoom(pdfZoomScale, zoomDelta)
+                                    pageZoomScale = applyPdfPinchZoom(pageZoomScale, zoomDelta)
                                 },
                                 onPinchEnd = {
                                     isPinchingActive = false
@@ -1045,6 +1199,34 @@ fun DiscussionFileViewerDialog(
                                 onHighlightClick = { highlightKey, match, coords ->
                                     activePdfHighlightKey = highlightKey
                                     activeVersePopup = DocumentVersePopupTarget(match, coords)
+                                },
+                                onOpenAllVerses = { showVersesPanel = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        doc is ParsedDiscussionDocument.TextDocument &&
+                            textVisualDoc != null &&
+                            readerMode == DocumentReaderMode.PAGES -> {
+                            OfficeOriginalPagesReaderPane(
+                                doc = doc,
+                                visualDoc = textVisualDoc,
+                                documentKey = documentKey,
+                                zoomScale = pageZoomScale,
+                                listState = pageListState,
+                                headerOffset = originalPagesHeaderOffset,
+                                onToggleDoubleTapZoom = {
+                                    pageZoomScale = if (pageZoomScale > 1.05f) MIN_PDF_ZOOM_SCALE else 2f
+                                },
+                                onPinchStart = {
+                                    isPinchingActive = true
+                                    showPinchHud = true
+                                },
+                                onPinchZoomDelta = { zoomDelta ->
+                                    pageZoomScale = applyPdfPinchZoom(pageZoomScale, zoomDelta)
+                                },
+                                onPinchEnd = {
+                                    isPinchingActive = false
                                 },
                                 onOpenAllVerses = { showVersesPanel = true },
                                 modifier = Modifier.fillMaxSize()
@@ -1075,19 +1257,20 @@ fun DiscussionFileViewerDialog(
                                 onQuickVerseClick = { verse, coords ->
                                     activeVersePopup = DocumentVersePopupTarget(verse, coords)
                                 },
-                                onJumpToPdfPage = if (doc is ParsedDiscussionDocument.PdfDocument) {
+                                onJumpToPdfPage = if (supportsOriginalMode) {
                                     { targetPageNum ->
-                                        pdfMode = PdfReaderMode.PAGES
+                                        readerMode = DocumentReaderMode.PAGES
                                         showSearchBar = false
+                                        val clamped = targetPageNum.coerceIn(1, originalPageCount)
                                         scope.launch {
-                                            val pageIndex = (pdfPagesHeaderOffset + targetPageNum - 1)
-                                                .coerceIn(0, (pdfPagesHeaderOffset + doc.pageCount - 1).coerceAtLeast(0))
+                                            val pageIndex = (originalPagesHeaderOffset + clamped - 1)
+                                                .coerceIn(0, (originalPagesHeaderOffset + originalPageCount - 1).coerceAtLeast(0))
                                             pageListState.scrollToItem(pageIndex)
                                         }
                                     }
                                 } else null,
-                                onSwitchToPdfPageView = if (doc is ParsedDiscussionDocument.PdfDocument) {
-                                    { pdfMode = PdfReaderMode.PAGES }
+                                onSwitchToPdfPageView = if (supportsOriginalMode) {
+                                    { readerMode = DocumentReaderMode.PAGES }
                                 } else null,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -1108,10 +1291,10 @@ fun DiscussionFileViewerDialog(
                             shadowElevation = 6.dp,
                             modifier = Modifier.testTag("doc_viewer_pinch_hud")
                         ) {
-                            val hudText = if (doc is ParsedDiscussionDocument.PdfDocument && pdfMode == PdfReaderMode.PAGES) {
+                            val hudText = if (isOriginalModeActive) {
                                 tr(
-                                    "Zum ${(pdfZoomScale * 100).roundToInt()}%",
-                                    "Zoom ${(pdfZoomScale * 100).roundToInt()}%"
+                                    "Zum ${(pageZoomScale * 100).roundToInt()}%",
+                                    "Zoom ${(pageZoomScale * 100).roundToInt()}%"
                                 )
                             } else {
                                 tr(
@@ -1130,7 +1313,7 @@ fun DiscussionFileViewerDialog(
                     }
 
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = copiedBannerVisible,
+                        visible = copiedBannerText != null,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier
@@ -1154,7 +1337,7 @@ fun DiscussionFileViewerDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = tr("Semua teks dokumen disalin", "Document text copied"),
+                                    text = copiedBannerText.orEmpty(),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.inverseOnSurface
                                 )
@@ -1164,9 +1347,9 @@ fun DiscussionFileViewerDialog(
                 }
             }
 
-            // In-dialog Detected Bible Verses Sheet & Page Selector Sheet scrim
+            // In-dialog Detected Bible Verses Sheet, Page Selector Sheet & AI Summary Sheet scrim
             AnimatedVisibility(
-                visible = (showVersesPanel || showPageSelectorSheet) && doc != null,
+                visible = (showVersesPanel || showPageSelectorSheet || showAiSummarySheet) && doc != null,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -1177,8 +1360,41 @@ fun DiscussionFileViewerDialog(
                         .clickable {
                             showVersesPanel = false
                             showPageSelectorSheet = false
+                            showAiSummarySheet = false
                         }
                 )
+            }
+
+            AnimatedVisibility(
+                visible = showAiSummarySheet && doc != null && onSummarizeDocument != null,
+                enter = slideInVertically(initialOffsetY = { it }),
+                exit = slideOutVertically(targetOffsetY = { it }),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                if (doc != null && onSummarizeDocument != null) {
+                    val activeAiState = if (aiMatchesCurrentDoc) documentAiState else DocumentAiUiState(documentKey = documentKey)
+                    DocumentAiSummarySheet(
+                        fileName = fileName,
+                        badgeLabel = badgeLabel,
+                        isSlideDocument = isSlideDocument,
+                        pageCount = doc.pageCount,
+                        isPreparingPages = isPreparingAiPages,
+                        aiState = activeAiState,
+                        onRefresh = { triggerAiSummary(forceRefresh = true) },
+                        onCopy = { summaryText ->
+                            clipboard.setText(AnnotatedString(summaryText))
+                            copiedBannerText = AppLanguageManager.tr(
+                                "Ringkasan AI disalin",
+                                "AI summary copied"
+                            )
+                        },
+                        onClose = { showAiSummarySheet = false },
+                        onClear = {
+                            showAiSummarySheet = false
+                            onClearDocumentAi?.invoke()
+                        }
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -1200,11 +1416,14 @@ fun DiscussionFileViewerDialog(
                         onJumpToLocation = { loc ->
                             showVersesPanel = false
                             scope.launch {
-                                if (doc is ParsedDiscussionDocument.PdfDocument && pdfMode == PdfReaderMode.PAGES) {
-                                    val targetPage = (pdfPagesHeaderOffset + (loc.pageNumber ?: 1) - 1)
-                                        .coerceIn(0, (pdfPagesHeaderOffset + doc.pageCount - 1).coerceAtLeast(0))
+                                if (isOriginalModeActive && loc.pageNumber != null) {
+                                    val targetPage = (originalPagesHeaderOffset + loc.pageNumber - 1)
+                                        .coerceIn(0, (originalPagesHeaderOffset + originalPageCount - 1).coerceAtLeast(0))
                                     pageListState.animateScrollToItem(targetPage)
                                 } else if (loc.paragraphIndex != null) {
+                                    if (isOriginalModeActive) {
+                                        readerMode = DocumentReaderMode.TEXT
+                                    }
                                     textListState.animateScrollToItem(
                                         (textHeaderOffset + loc.paragraphIndex)
                                             .coerceIn(0, (doc.paragraphs.size + textHeaderOffset - 1).coerceAtLeast(0))
@@ -1808,6 +2027,286 @@ private fun PdfPagesReaderPane(
     }
 }
 
+private class OfficeRenderSession(
+    private val visualDoc: OriginalVisualDocument
+) {
+    private val mutex = Mutex()
+    private val cache = object : LruCache<String, ImageBitmap>(8) {}
+
+    val pageCount: Int get() = visualDoc.visualPageCount
+
+    suspend fun renderPage(pageIndex: Int, targetWidthPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+        if (pageIndex < 0 || pageIndex >= pageCount) return@withContext null
+        val safeTargetWidth = targetWidthPx.coerceIn(360, 2200)
+        val cacheKey = "${pageIndex}_$safeTargetWidth"
+        synchronized(cache) {
+            cache.get(cacheKey)
+        }?.let { return@withContext it }
+
+        mutex.withLock {
+            synchronized(cache) {
+                cache.get(cacheKey)
+            }?.let { return@withLock it }
+
+            runCatching {
+                OriginalDocumentBitmapRenderer.renderPage(visualDoc, pageIndex, safeTargetWidth)
+                    ?.asImageBitmap()
+                    ?.also { img ->
+                        synchronized(cache) {
+                            cache.put(cacheKey, img)
+                        }
+                    }
+            }.getOrNull()
+        }
+    }
+
+    fun clear() {
+        synchronized(cache) {
+            cache.evictAll()
+        }
+    }
+}
+
+@Composable
+private fun OfficeOriginalPagesReaderPane(
+    doc: ParsedDiscussionDocument.TextDocument,
+    visualDoc: OriginalVisualDocument,
+    documentKey: String,
+    zoomScale: Float,
+    listState: LazyListState,
+    headerOffset: Int,
+    onToggleDoubleTapZoom: () -> Unit,
+    onPinchStart: () -> Unit,
+    onPinchZoomDelta: (Float) -> Unit,
+    onPinchEnd: () -> Unit,
+    onOpenAllVerses: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val session = remember(documentKey, visualDoc) {
+        OfficeRenderSession(visualDoc)
+    }
+
+    DisposableEffect(session) {
+        onDispose {
+            session.clear()
+        }
+    }
+
+    val totalVisualCount = visualDoc.visualPageCount.coerceAtLeast(1)
+    val isSlideMode = doc.type == DiscussionDocumentType.PPTX
+    val fastScrollPrefix = if (isSlideMode) tr("Slaid", "Slide") else tr("Hal.", "Pg.")
+
+    BoxWithConstraints(
+        modifier = modifier.pinchScaleGesture(
+            onPinchStart = onPinchStart,
+            onPinchZoomDelta = onPinchZoomDelta,
+            onPinchEnd = onPinchEnd
+        )
+    ) {
+        val basePageWidthDp = (maxWidth - 34.dp).coerceAtLeast(240.dp).coerceAtMost(860.dp)
+        val zoomedWidthDp = basePageWidthDp * zoomScale
+        val renderQualityMultiplier = if (zoomScale > 1.85f) 2.5f else 1.75f
+        val renderTargetPx = with(density) { (basePageWidthDp * renderQualityMultiplier).toPx().roundToInt() }
+
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(start = 12.dp, end = 22.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("doc_viewer_original_pages_list")
+        ) {
+            if (doc.verseLocations.isNotEmpty()) {
+                item(key = "office_verse_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 860.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenAllVerses)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MenuBook,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "${doc.verseLocations.size} ayat Alkitab dikesan. Ketik untuk lihat senarai ayat atau tukar ke Teks & Ayat.",
+                                    "${doc.verseLocations.size} Bible verses detected. Tap to view verses or switch to Text & Verses."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(
+                count = totalVisualCount,
+                key = { idx -> "office_visual_page_${idx + 1}" }
+            ) { index ->
+                val pageNumber = index + 1
+                var renderedBitmap by remember(documentKey, pageNumber) {
+                    mutableStateOf<ImageBitmap?>(null)
+                }
+
+                LaunchedEffect(documentKey, pageNumber, renderTargetPx) {
+                    renderedBitmap = session.renderPage(index, renderTargetPx)
+                }
+
+                val pageVerseCount = remember(doc.verseLocations, pageNumber, isSlideMode, doc.type) {
+                    if (doc.type == DiscussionDocumentType.PPTX || doc.type == DiscussionDocumentType.DOCX) {
+                        doc.verseLocations
+                            .filter { it.pageNumber == pageNumber }
+                            .distinctBy { it.match.canonicalEnglishRef }
+                            .size
+                    } else {
+                        0
+                    }
+                }
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 860.dp)
+                        .testTag("doc_viewer_original_page_$pageNumber")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (isSlideMode) {
+                                    tr(
+                                        "Slaid $pageNumber / $totalVisualCount",
+                                        "Slide $pageNumber / $totalVisualCount"
+                                    )
+                                } else {
+                                    tr(
+                                        "Halaman $pageNumber / $totalVisualCount",
+                                        "Page $pageNumber / $totalVisualCount"
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (pageVerseCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                ) {
+                                    Text(
+                                        text = tr("$pageVerseCount ayat", "$pageVerseCount verses"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                        val bitmap = renderedBitmap
+                        val horizontalScroll = rememberScrollState()
+                        val targetHeightDp = (zoomedWidthDp / visualDoc.aspectRatio).coerceAtLeast(140.dp)
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color.White)
+                                .then(
+                                    if (zoomScale > 1.05f) {
+                                        Modifier.horizontalScroll(horizontalScroll)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onDoubleTap = { onToggleDoubleTapZoom() }
+                                    )
+                                }
+                        ) {
+                            if (bitmap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(zoomedWidthDp)
+                                        .height(targetHeightDp)
+                                ) {
+                                    Image(
+                                        bitmap = bitmap,
+                                        contentDescription = if (isSlideMode) {
+                                            tr("Slaid asal $pageNumber", "Original Slide $pageNumber")
+                                        } else {
+                                            tr("Halaman asal $pageNumber", "Original Page $pageNumber")
+                                        },
+                                        contentScale = ContentScale.FillBounds,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(targetHeightDp.coerceAtMost(280.dp))
+                                ) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "office_bottom_spacer") {
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+
+        DocumentFastScrollbar(
+            listState = listState,
+            labelForItemIndex = { itemIdx ->
+                val pageNum = (itemIdx - headerOffset + 1).coerceIn(1, totalVisualCount)
+                "$fastScrollPrefix $pageNum / $totalVisualCount"
+            },
+            thumbTestTag = "doc_viewer_original_fast_scrollbar",
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
+    }
+}
+
 @Composable
 private fun DocumentTextReaderPane(
     doc: ParsedDiscussionDocument,
@@ -1844,7 +2343,12 @@ private fun DocumentTextReaderPane(
             if (onSwitchToPdfPageView != null) {
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = onSwitchToPdfPageView) {
-                    Text(tr("Kembali ke Paparan Halaman PDF", "Back to PDF Page View"))
+                    val backLabel = when (doc.type) {
+                        DiscussionDocumentType.PDF -> tr("Kembali ke Paparan Halaman PDF", "Back to PDF Page View")
+                        DiscussionDocumentType.PPTX -> tr("Kembali ke Slaid Asal", "Back to Original Slides")
+                        else -> tr("Kembali ke Paparan Asal", "Back to Original View")
+                    }
+                    Text(backLabel)
                 }
             }
         }
@@ -2049,6 +2553,11 @@ private fun DocumentTextReaderPane(
                             }
                         }
                         if (onJumpToPdfPage != null && pageNum != null) {
+                            val jumpLabel = when (doc.type) {
+                                DiscussionDocumentType.PDF -> tr("Lihat PDF", "View PDF")
+                                DiscussionDocumentType.PPTX -> tr("Lihat Slaid", "View Slide")
+                                else -> tr("Lihat Asal", "View Original")
+                            }
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = palette.accent.copy(alpha = 0.12f),
@@ -2058,7 +2567,7 @@ private fun DocumentTextReaderPane(
                                     .testTag("doc_viewer_jump_pdf_page_$pageNum")
                             ) {
                                 Text(
-                                    text = tr("Lihat PDF", "View PDF"),
+                                    text = jumpLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = palette.accent,
@@ -2321,6 +2830,306 @@ private fun DetectedDocumentVersesSheet(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun renderSampledPdfPagesForAi(
+    tempPdfFile: File,
+    pageCount: Int
+): List<Bitmap> = withContext(Dispatchers.IO) {
+    val indices = selectSampledPdfPageIndices(pageCount, MAX_DOCUMENT_AI_IMAGE_PAGES)
+    if (indices.isEmpty()) return@withContext emptyList()
+    val bitmaps = mutableListOf<Bitmap>()
+    runCatching {
+        ParcelFileDescriptor.open(tempPdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                val actualCount = renderer.pageCount
+                indices.filter { it in 0 until actualCount }.forEach { pageIdx ->
+                    renderer.openPage(pageIdx).use { page ->
+                        val pageWidth = page.width.coerceAtLeast(1)
+                        val pageHeight = page.height.coerceAtLeast(1)
+                        val targetWidth = 768
+                        val scale = targetWidth.toFloat() / pageWidth.toFloat()
+                        val targetHeight = (pageHeight * scale).roundToInt().coerceIn(1, 1400)
+                        val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmaps.add(bmp)
+                    }
+                }
+            }
+        }
+    }
+    bitmaps
+}
+
+@Composable
+private fun DocumentAiSummarySheet(
+    fileName: String,
+    badgeLabel: String,
+    isSlideDocument: Boolean,
+    pageCount: Int,
+    isPreparingPages: Boolean,
+    aiState: DocumentAiUiState,
+    onRefresh: () -> Unit,
+    onCopy: (String) -> Unit,
+    onClose: () -> Unit,
+    onClear: () -> Unit
+) {
+    val isBusy = isPreparingPages || aiState.isLoading
+    val hasError = !isBusy && aiState.errorMessage != null
+    val metaSubtitle = buildList {
+        add(badgeLabel)
+        if (pageCount > 0) {
+            if (isSlideDocument) {
+                add(tr("$pageCount slaid", "$pageCount slides"))
+            } else if (badgeLabel == "PDF" || badgeLabel == "DOCX") {
+                add(tr("$pageCount halaman", "$pageCount pages"))
+            }
+        }
+        add(fileName)
+    }.joinToString(" • ")
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 8.dp,
+        shadowElevation = 16.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 720.dp)
+            .heightIn(min = 210.dp, max = 540.dp)
+            .navigationBarsPadding()
+            .testTag("doc_viewer_ai_summary_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (hasError) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (hasError) {
+                                    Icons.Filled.ErrorOutline
+                                } else {
+                                    Icons.Filled.AutoAwesome
+                                },
+                                contentDescription = null,
+                                tint = if (hasError) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tr("Ringkasan Gemini AI", "Gemini AI Summary"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isBusy && aiState.text.isNotBlank()) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = metaSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!isBusy) {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("doc_viewer_ai_summary_refresh")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = tr("Jana semula ringkasan", "Regenerate summary"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    if (!isBusy && aiState.text.isNotBlank()) {
+                        IconButton(
+                            onClick = { onCopy(aiState.text) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("doc_viewer_ai_summary_copy")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = tr("Salin ringkasan AI", "Copy AI summary"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("doc_viewer_ai_summary_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = tr("Tutup", "Close"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                when {
+                    isBusy && aiState.text.isBlank() -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                                .testTag("doc_viewer_ai_summary_loading")
+                        ) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (isPreparingPages) {
+                                    tr(
+                                        "Menyediakan halaman dokumen untuk analisis Gemini…",
+                                        "Preparing document pages for Gemini analysis…"
+                                    )
+                                } else {
+                                    tr(
+                                        "Meringkaskan kandungan dokumen dengan Gemini…",
+                                        "Summarizing document content with Gemini…"
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    aiState.errorMessage != null -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Text(
+                                    text = aiState.errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = onRefresh,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("doc_viewer_ai_summary_retry")
+                                    ) {
+                                        Text(tr("Cuba Lagi", "Try Again"))
+                                    }
+                                    TextButton(
+                                        onClick = onClear,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(tr("Tutup", "Dismiss"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    aiState.text.isNotBlank() -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SelectionContainer(
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                LinkifiedText(
+                                    text = aiState.text,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    enableBibleVerseDetection = true,
+                                    modifier = Modifier.testTag("doc_viewer_ai_summary_text")
+                                )
+                            }
+                        }
+                        if (!isBusy) {
+                            Text(
+                                text = tr(
+                                    "Ringkasan dijana oleh Gemini AI berdasarkan kandungan dokumen yang dibuka.",
+                                    "Summary generated by Gemini AI from the opened document content."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

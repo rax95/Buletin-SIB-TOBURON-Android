@@ -92,12 +92,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import android.graphics.Bitmap
 import com.example.data.DiscussionPost
 import com.example.data.DiscussionReply
 import com.example.data.ImageUtils
+import com.example.data.ParsedDiscussionDocument
 import com.example.data.UiState
 import com.example.data.rememberBase64ImageBitmap
 import com.example.ui.i18n.AppLanguageManager
+import com.example.viewmodel.DocumentAiUiState
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import kotlinx.coroutines.launch
@@ -557,6 +560,9 @@ fun DiscussionRepliesTreeSection(
     onPreviewImage: (String) -> Unit,
     onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val replies = (repliesState as? UiState.Success)?.data ?: emptyList()
@@ -689,7 +695,10 @@ fun DiscussionRepliesTreeSection(
                                         onDeleteReply = onDeleteReply,
                                         onPreviewImage = onPreviewImage,
                                         onLoadFileBase64 = onLoadFileBase64,
-                                        onShowMessage = onShowMessage
+                                        onShowMessage = onShowMessage,
+                                        documentAiState = documentAiState,
+                                        onSummarizeDocument = onSummarizeDocument,
+                                        onClearDocumentAi = onClearDocumentAi
                                     )
                                 }
 
@@ -841,7 +850,10 @@ private fun DiscussionTreeReplyRow(
     onDeleteReply: (DiscussionReply) -> Unit,
     onPreviewImage: (String) -> Unit,
     onLoadFileBase64: (suspend (discussionId: String, replyId: String?) -> Result<String>)? = null,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null
 ) {
     val lang = LocalAppLanguage.current
     val visibleDepth = row.depth.coerceAtMost(MAX_VISIBLE_THREAD_DEPTH)
@@ -1146,7 +1158,10 @@ private fun DiscussionTreeReplyRow(
                                         { loader(targetDiscussionId, reply.id) }
                                     },
                                     onShowMessage = onShowMessage,
-                                    compact = true
+                                    compact = true,
+                                    documentAiState = documentAiState,
+                                    onSummarizeDocument = onSummarizeDocument,
+                                    onClearDocumentAi = onClearDocumentAi
                                 )
                             }
 

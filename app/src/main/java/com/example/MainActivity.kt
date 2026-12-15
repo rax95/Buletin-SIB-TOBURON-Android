@@ -21,6 +21,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.annotation.DrawableRes
@@ -48,7 +50,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
@@ -160,6 +165,9 @@ import com.example.ui.components.ExpressiveNavItem
 import com.example.ui.components.GeminiAssistantOverlay
 import com.example.ui.components.KeepChecklistComposerScreen
 import com.example.ui.components.MemberQrScannerDialog
+import com.example.ui.components.NewsAdminFabWithMenu
+import com.example.ui.components.NewsCreateFabState
+import com.example.ui.components.NewsPostFormatType
 import com.example.ui.components.OwnMemberFullDetailsOverlay
 import com.example.ui.components.PushNotificationOptInDialog
 import com.example.ui.components.ScheduleFormatType
@@ -534,6 +542,7 @@ private fun BuletinMainShell(
     val articleAiState by geminiViewModel.articleAiState.collectAsStateWithLifecycle()
     val discussionAiState by geminiViewModel.discussionAiState.collectAsStateWithLifecycle()
     val pedomanAiState by geminiViewModel.pedomanAiState.collectAsStateWithLifecycle()
+    val documentAiState by geminiViewModel.documentAiState.collectAsStateWithLifecycle()
 
     val newsState by viewModel.newsState.collectAsStateWithLifecycle()
     val schedulesState by viewModel.schedulesState.collectAsStateWithLifecycle()
@@ -587,6 +596,7 @@ private fun BuletinMainShell(
     val isPostingDiscussionReply by viewModel.isPostingDiscussionReply.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(BulletinTab.NEWS) }
+    val newsCreateFabState = remember { NewsCreateFabState() }
     var isScheduleFabMenuExpanded by remember { mutableStateOf(false) }
     var isInfoFabMenuExpanded by remember { mutableStateOf(false) }
     var isInfoEntriesFabMenuExpanded by remember { mutableStateOf(false) }
@@ -601,6 +611,9 @@ private fun BuletinMainShell(
         else BulletinTab.entries.filter { it != BulletinTab.ADMIN }
     }
     LaunchedEffect(isAdmin, currentTab, activeInfoSectionCode, isActiveInfoSectionChecklist) {
+        if (currentTab != BulletinTab.NEWS) {
+            newsCreateFabState.isMenuExpanded = false
+        }
         if (currentTab != BulletinTab.SCHEDULES) {
             isScheduleFabMenuExpanded = false
         }
@@ -1182,7 +1195,15 @@ private fun BuletinMainShell(
                 val hideGalleryDetailFab = currentTab == BulletinTab.GALLERY && isViewingGalleryDetail
                 val hideInfoDetailFab = currentTab == BulletinTab.INFO && (isViewingInfoDetail || showKeepChecklistComposer)
                 if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && currentTab != BulletinTab.PEDOMAN && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
-                    if (currentTab == BulletinTab.INFO && activeInfoSectionCode == null) {
+                    if (currentTab == BulletinTab.NEWS) {
+                        NewsAdminFabWithMenu(
+                            fabState = newsCreateFabState,
+                            onCreatePost = {
+                                editingNews = null
+                                showNewsEditor = true
+                            }
+                        )
+                    } else if (currentTab == BulletinTab.INFO && activeInfoSectionCode == null) {
                         val infoFabRotation by animateFloatAsState(
                             targetValue = if (isInfoFabMenuExpanded) 45f else 0f,
                             animationSpec = ExpressiveMotion.spatialFast(),
@@ -1431,10 +1452,7 @@ private fun BuletinMainShell(
                         }
                     } else {
                         val (fabLabel, onFabClick) = when (currentTab) {
-                            BulletinTab.NEWS -> Pair(tr("Tulis Berita", "Write News")) {
-                                editingNews = null
-                                showNewsEditor = true
-                            }
+                            BulletinTab.NEWS -> Pair("", {})
                             BulletinTab.SCHEDULES -> Pair(tr("Tambah Jadual", "Add Schedule")) {
                                 editingSchedule = null
                                 scheduleFormatToCreate = ScheduleFormatType.STANDARD
@@ -1604,6 +1622,7 @@ private fun BuletinMainShell(
                                 },
                                 onAddNews = {
                                     editingNews = null
+                                    newsCreateFabState.formatToCreate = NewsPostFormatType.NEWS_ANNOUNCEMENT
                                     showNewsEditor = true
                                 },
                                 articleAiState = articleAiState,
@@ -1834,7 +1853,10 @@ private fun BuletinMainShell(
                                 onShowMessage = viewModel::showSnackbar,
                                 discussionAiState = discussionAiState,
                                 onSummarizeDiscussion = geminiViewModel::summarizeDiscussion,
-                                onClearDiscussionAi = geminiViewModel::clearDiscussionAiState
+                                onClearDiscussionAi = geminiViewModel::clearDiscussionAiState,
+                                documentAiState = documentAiState,
+                                onSummarizeDocument = geminiViewModel::summarizeDocument,
+                                onClearDocumentAi = geminiViewModel::clearDocumentAiState
                             )
                         }
 
@@ -2184,6 +2206,7 @@ private fun BuletinMainShell(
     if (showNewsEditor && currentUser != null) {
         AdminNewsEditorDialog(
             initial = editingNews,
+            initialFormatType = newsCreateFabState.formatToCreate,
             categories = newsCategories,
             coverPresets = newsCoverPresets,
             defaultAuthorName = userProfile?.displayName ?: currentUser.displayName ?: tr("Sekretariat SIB Toburon", "SIB Toburon Secretariat"),

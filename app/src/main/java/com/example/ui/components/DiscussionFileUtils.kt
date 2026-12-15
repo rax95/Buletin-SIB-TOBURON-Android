@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -50,8 +51,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.data.ParsedDiscussionDocument
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.tr
+import com.example.viewmodel.DocumentAiUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -329,7 +332,10 @@ fun DiscussionFileAttachmentCard(
     onResolveFileBase64: (suspend () -> Result<String>)? = null,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    documentAiState: DocumentAiUiState = DocumentAiUiState(),
+    onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
+    onClearDocumentAi: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -574,7 +580,10 @@ fun DiscussionFileAttachmentCard(
             encodedBase64 = encodedContent,
             onSaveToDevice = { saveLauncher.launch(fileName) },
             onOpenExternally = { openExternalViewerWithBase64(encodedContent) },
-            onDismiss = { viewerBase64Content = null }
+            onDismiss = { viewerBase64Content = null },
+            documentAiState = documentAiState,
+            onSummarizeDocument = onSummarizeDocument,
+            onClearDocumentAi = onClearDocumentAi
         )
     }
 }

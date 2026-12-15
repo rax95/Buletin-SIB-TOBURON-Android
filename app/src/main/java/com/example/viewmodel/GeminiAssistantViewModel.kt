@@ -6,10 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.ChurchSchedule
+import com.example.data.DiscussionDocumentType
 import com.example.data.DiscussionPost
 import com.example.data.DiscussionReply
 import com.example.data.InfoEntry
 import com.example.data.NewsArticle
+import com.example.data.ParsedDiscussionDocument
 import com.example.data.PedomanDevotional
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
@@ -25,6 +27,7 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -90,6 +93,13 @@ data class PedomanAiUiState(
     val errorMessage: String? = null
 )
 
+data class DocumentAiUiState(
+    val documentKey: String? = null,
+    val isLoading: Boolean = false,
+    val text: String = "",
+    val errorMessage: String? = null
+)
+
 data class GeminiChatMessage(
     val id: String,
     val isUser: Boolean,
@@ -145,6 +155,18 @@ class GeminiAssistantViewModel : ViewModel() {
                 You are a warm, respectful devotional summary assistant for the Gereja SIB Toburon app.
                 Summarize Christian daily devotionals accurately and concisely without inventing Bible verses, facts, or doctrine not present in the provided text.
                 Use clean, plain readable formatting with clear headings and concise bullet points.
+                """.trimIndent()
+            )
+        }
+    }
+
+    private val documentSystemInstruction: Content by lazy {
+        content {
+            text(
+                """
+                You are a helpful document and presentation summary assistant for the Gereja SIB Toburon community app.
+                Summarize uploaded church or community documents (PDF, DOCX, PPTX slides, TXT) clearly, accurately, and concisely without inventing facts, dates, or Bible verses not present in the source.
+                Use clean, plain readable formatting with short section headers and concise bullet points.
                 """.trimIndent()
             )
         }
@@ -228,6 +250,22 @@ class GeminiAssistantViewModel : ViewModel() {
         )
     }
 
+    private val primaryDocumentModel by lazy {
+        createModel(
+            modelName = PRIMARY_MODEL_NAME,
+            level = ThinkingLevel.LOW,
+            systemInstruction = documentSystemInstruction
+        )
+    }
+
+    private val fallbackDocumentModel by lazy {
+        createModel(
+            modelName = FALLBACK_MODEL_NAME,
+            level = ThinkingLevel.MINIMAL,
+            systemInstruction = documentSystemInstruction
+        )
+    }
+
     private val _messages = MutableStateFlow<List<GeminiChatMessage>>(emptyList())
     val messages: StateFlow<List<GeminiChatMessage>> = _messages.asStateFlow()
 
@@ -242,6 +280,11 @@ class GeminiAssistantViewModel : ViewModel() {
 
     private val _pedomanAiState = MutableStateFlow(PedomanAiUiState())
     val pedomanAiState: StateFlow<PedomanAiUiState> = _pedomanAiState.asStateFlow()
+
+    private val _documentAiState = MutableStateFlow(DocumentAiUiState())
+    val documentAiState: StateFlow<DocumentAiUiState> = _documentAiState.asStateFlow()
+
+    private var documentAiJob: Job? = null
 
     // Explicit multi-turn history sent to Gemini (excludes transient error states)
     private val modelHistory = mutableListOf<Content>()
@@ -836,6 +879,137 @@ class GeminiAssistantViewModel : ViewModel() {
         _pedomanAiState.value = PedomanAiUiState()
     }
 
+    fun summarizeDocument(
+        documentKey: String,
+        doc: ParsedDiscussionDocument,
+        sampledPageBitmaps: List<Bitmap> = emptyList()
+    ) {
+        val currentState = _documentAiState.value
+        if (currentState.documentKey == documentKey && currentState.isLoading) {
+            return
+        }
+
+        val appLang = AppLanguageManager.current()
+        val contextText = buildBalancedDocumentContextText(doc)
+        if (contextText.isBlank() && sampledPageBitmaps.isEmpty()) {
+            documentAiJob?.cancel()
+            _documentAiState.value = DocumentAiUiState(
+                documentKey = documentKey,
+                isLoading = false,
+                text = "",
+                errorMessage = AppLanguageManager.tr(
+                    "Dokumen ini tidak mempunyai teks atau halaman visual yang dapat diringkaskan.",
+                    "This document has no readable text or visual pages to summarize."
+                )
+            )
+            return
+        }
+
+        val detectedRefs = doc.verseLocations
+            .map { if (appLang == AppLanguage.MS) it.match.canonicalMalayRef else it.match.canonicalEnglishRef }
+            .distinct()
+            .take(20)
+        val prompt = buildDocumentSummaryPrompt(
+            fileName = doc.fileName,
+            docType = doc.type,
+            pageCount = doc.pageCount,
+            contextText = contextText,
+            detectedVerseRefs = detectedRefs,
+            hasSampledImages = sampledPageBitmaps.isNotEmpty(),
+            appLang = appLang
+        )
+
+        documentAiJob?.cancel()
+        documentAiJob = viewModelScope.launch {
+            _documentAiState.value = DocumentAiUiState(
+                documentKey = documentKey,
+                isLoading = true,
+                text = "",
+                errorMessage = null
+            )
+            try {
+                val resultText = runWithFallback(
+                    primary = primaryDocumentModel,
+                    fallback = fallbackDocumentModel
+                ) { model ->
+                    val buffer = StringBuilder()
+                    val stream = if (sampledPageBitmaps.isNotEmpty()) {
+                        val multimodalInput = content("user") {
+                            sampledPageBitmaps.forEach { bitmap -> image(bitmap) }
+                            text(prompt)
+                        }
+                        model.generateContentStream(multimodalInput)
+                    } else {
+                        model.generateContentStream(prompt)
+                    }
+                    stream.collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                            _documentAiState.value = DocumentAiUiState(
+                                documentKey = documentKey,
+                                isLoading = true,
+                                text = buffer.toString(),
+                                errorMessage = null
+                            )
+                        }
+                    }
+                    buffer.toString()
+                }
+
+                if (resultText.isNotBlank()) {
+                    _documentAiState.value = DocumentAiUiState(
+                        documentKey = documentKey,
+                        isLoading = false,
+                        text = resultText,
+                        errorMessage = null
+                    )
+                } else {
+                    _documentAiState.value = DocumentAiUiState(
+                        documentKey = documentKey,
+                        isLoading = false,
+                        text = "",
+                        errorMessage = AppLanguageManager.tr(
+                            "Gemini mengembalikan jawapan kosong.",
+                            "Gemini returned an empty response."
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Document AI summary timed out after fallback attempt", e)
+                _documentAiState.value = DocumentAiUiState(
+                    documentKey = documentKey,
+                    isLoading = false,
+                    text = "",
+                    errorMessage = AppLanguageManager.tr(
+                        "Permintaan AI tamat masa. Sila cuba lagi.",
+                        "AI request timed out. Please try again."
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Document AI summary failed", e)
+                _documentAiState.value = DocumentAiUiState(
+                    documentKey = documentKey,
+                    isLoading = false,
+                    text = "",
+                    errorMessage = formatGeminiErrorMessage(
+                        e = e,
+                        fallbackBm = "Gagal meringkaskan dokumen dengan Gemini AI.",
+                        fallbackEn = "Failed to summarize document with Gemini AI."
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearDocumentAiState() {
+        documentAiJob?.cancel()
+        documentAiJob = null
+        _documentAiState.value = DocumentAiUiState()
+    }
+
     private fun buildDiscussionTranscript(
         post: DiscussionPost,
         replies: List<DiscussionReply>
@@ -934,5 +1108,155 @@ class GeminiAssistantViewModel : ViewModel() {
             }
         }
         return sb.toString().trim()
+    }
+}
+
+internal const val MAX_DOCUMENT_AI_CONTEXT_CHARS = 24_000
+internal const val MAX_DOCUMENT_AI_IMAGE_PAGES = 4
+
+internal fun selectSampledPdfPageIndices(
+    totalPages: Int,
+    maxSamples: Int = MAX_DOCUMENT_AI_IMAGE_PAGES
+): List<Int> {
+    if (totalPages <= 0 || maxSamples <= 0) return emptyList()
+    if (totalPages <= maxSamples) return (0 until totalPages).toList()
+    if (maxSamples == 1) return listOf(0)
+
+    val indices = LinkedHashSet<Int>()
+    for (slot in 0 until maxSamples) {
+        val ratio = slot.toDouble() / (maxSamples - 1).toDouble()
+        val idx = (ratio * (totalPages - 1)).toInt().coerceIn(0, totalPages - 1)
+        indices.add(idx)
+    }
+    return indices.toList().sorted()
+}
+
+internal fun buildBalancedDocumentContextText(
+    doc: ParsedDiscussionDocument,
+    maxChars: Int = MAX_DOCUMENT_AI_CONTEXT_CHARS
+): String {
+    val rawText = when (doc) {
+        is ParsedDiscussionDocument.PdfDocument -> {
+            doc.pages
+                .filter { it.extractedText.isNotBlank() }
+                .joinToString("\n\n") { page ->
+                    if (doc.pageCount > 1) {
+                        "[Page ${page.pageNumber}]\n${page.extractedText.trim()}"
+                    } else {
+                        page.extractedText.trim()
+                    }
+                }
+        }
+        is ParsedDiscussionDocument.TextDocument -> {
+            val fromParagraphs = doc.paragraphs
+                .filter { it.text.isNotBlank() }
+                .joinToString("\n\n") { para ->
+                    if (para.isPageDivider) "[${para.text.trim()}]" else para.text.trim()
+                }
+            fromParagraphs.ifBlank { doc.rawPlainText.trim() }
+        }
+    }.trim()
+
+    if (rawText.isBlank()) return ""
+    if (rawText.length <= maxChars || maxChars < 200) return rawText.take(maxChars)
+
+    val markerMiddle = "\n\n[... bahagian tengah disampel / middle section sampled ...]\n\n"
+    val markerEnd = "\n\n[... bahagian akhir / closing section ...]\n\n"
+    val budget = (maxChars - markerMiddle.length - markerEnd.length).coerceAtLeast(300)
+    val startChars = (budget * 45) / 100
+    val midChars = (budget * 25) / 100
+    val endChars = (budget - startChars - midChars).coerceAtLeast(0)
+
+    val head = rawText.substring(0, startChars.coerceAtMost(rawText.length)).trimEnd()
+    val midCenter = rawText.length / 2
+    val midStart = (midCenter - midChars / 2).coerceIn(startChars, rawText.length)
+    val midEnd = (midStart + midChars).coerceAtMost((rawText.length - endChars).coerceAtLeast(midStart))
+    val mid = if (midEnd > midStart) rawText.substring(midStart, midEnd).trim() else ""
+    val tailStart = (rawText.length - endChars).coerceAtLeast(midEnd)
+    val tail = rawText.substring(tailStart).trimStart()
+
+    return buildString {
+        append(head)
+        if (mid.isNotBlank()) {
+            append(markerMiddle)
+            append(mid)
+        }
+        if (tail.isNotBlank()) {
+            append(markerEnd)
+            append(tail)
+        }
+    }.trim()
+}
+
+internal fun buildDocumentSummaryPrompt(
+    fileName: String,
+    docType: DiscussionDocumentType,
+    pageCount: Int,
+    contextText: String,
+    detectedVerseRefs: List<String>,
+    hasSampledImages: Boolean,
+    appLang: AppLanguage
+): String {
+    val formatLabel = docType.name
+    val unitLabel = when {
+        docType == DiscussionDocumentType.PPTX -> if (appLang == AppLanguage.EN) "slides" else "slaid"
+        docType == DiscussionDocumentType.PDF || docType == DiscussionDocumentType.DOCX ->
+            if (appLang == AppLanguage.EN) "pages" else "halaman"
+        else -> ""
+    }
+    val metaLine = buildString {
+        append("File: $fileName | Format: $formatLabel")
+        if (pageCount > 0 && unitLabel.isNotBlank()) {
+            append(" | Length: $pageCount $unitLabel")
+        }
+        if (detectedVerseRefs.isNotEmpty()) {
+            append(" | Detected Bible References: ${detectedVerseRefs.joinToString(", ")}")
+        }
+    }
+
+    return if (appLang == AppLanguage.EN) {
+        buildString {
+            appendLine("Summarize the following document clearly and concisely in English:")
+            appendLine("1. Overview (2-3 sentences explaining the main purpose and topic)")
+            appendLine(
+                if (docType == DiscussionDocumentType.PPTX) {
+                    "2. Key Slide Points (4-6 concise bullet points covering key themes across the presentation)"
+                } else {
+                    "2. Key Takeaways (4-6 concise bullet points highlighting the main points or sections)"
+                }
+            )
+            appendLine("3. Scripture & Action Items (list relevant Bible references, dates, or action items if mentioned in the document; omit if none)")
+            if (hasSampledImages) {
+                appendLine("\nNote: This PDF appears to be scanned/image-based, so representative page images are attached. Summarize only what is clearly visible on those pages.")
+            }
+            appendLine("\n[Document Metadata]")
+            appendLine(metaLine)
+            if (contextText.isNotBlank()) {
+                appendLine("\n[Document Content]")
+                appendLine(contextText)
+            }
+        }.trim()
+    } else {
+        buildString {
+            appendLine("Ringkaskan dokumen berikut secara jelas, padat dan mudah difahami dalam Bahasa Melayu:")
+            appendLine("1. Gambaran Keseluruhan (2-3 ayat tentang tujuan dan topik utama dokumen)")
+            appendLine(
+                if (docType == DiscussionDocumentType.PPTX) {
+                    "2. Poin Utama Slaid (4-6 poin ringkas yang merangkumi tema penting sepanjang pembentangan)"
+                } else {
+                    "2. Isi Penting (4-6 poin ringkas tentang bahagian atau mesej utama dokumen)"
+                }
+            )
+            appendLine("3. Rujukan Alkitab & Tindakan (senaraikan ayat Alkitab, tarikh, atau langkah tindakan jika dinyatakan dalam dokumen; nyatakan jika tiada)")
+            if (hasSampledImages) {
+                appendLine("\nNota: PDF ini kelihatan seperti dokumen imbasan/imej, jadi beberapa halaman wakil dilampirkan. Ringkaskan hanya maklumat yang jelas kelihatan pada halaman tersebut.")
+            }
+            appendLine("\n[Maklumat Dokumen]")
+            appendLine(metaLine)
+            if (contextText.isNotBlank()) {
+                appendLine("\n[Kandungan Dokumen]")
+                appendLine(contextText)
+            }
+        }.trim()
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import com.example.ui.components.DiscussionFileViewerDialog
@@ -67,6 +68,38 @@ class DiscussionFileViewerZoomTest {
             }
         }
 
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            runCatching {
+                composeRule.onNodeWithTag("doc_viewer_original_pages_list").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+
+        // Original view opens by default with zoom pill at 100%
+        composeRule.onNodeWithTag("doc_viewer_mode_pages").assertIsDisplayed()
+        composeRule.onNodeWithTag("doc_viewer_mode_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("doc_viewer_zoom_reset").assertIsDisplayed()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+
+        // Pinch out on Original View -> zoom percentage grows above 100%
+        composeRule.onNodeWithTag("doc_viewer_original_pages_list").performTouchInput {
+            val cy = centerY
+            val cx = centerX
+            val smallSpan = (width * 0.08f).coerceAtLeast(12f)
+            val largeSpan = (width * 0.42f).coerceAtLeast(60f)
+            pinch(
+                start0 = Offset(cx - smallSpan, cy),
+                end0 = Offset(cx - largeSpan, cy),
+                start1 = Offset(cx + smallSpan, cy),
+                end1 = Offset(cx + largeSpan, cy)
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("doc_viewer_pinch_hud").assertIsDisplayed()
+        composeRule.onNodeWithText("100%").assertDoesNotExist()
+
+        // Switch to Text & Verses mode to adjust text size via pinch
+        composeRule.onNodeWithTag("doc_viewer_mode_text").performClick()
         composeRule.waitUntil(timeoutMillis = 5000) {
             runCatching {
                 composeRule.onNodeWithTag("doc_viewer_text_list").assertIsDisplayed()

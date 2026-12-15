@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -143,11 +145,18 @@ import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LinkifiedText
+import com.example.ui.components.NewsCardFormatMetadataStrip
 import com.example.ui.components.NewsCommentComposerBar
 import com.example.ui.components.NewsCommentsSection
+import com.example.ui.components.NewsDetailFormattedContent
+import com.example.ui.components.NewsPostFormatBadge
+import com.example.ui.components.NewsPostFormatType
 import com.example.ui.components.UserReorderCategoriesDialog
+import com.example.ui.components.accentColor
+import com.example.ui.components.buildNewsShareText
 import com.example.ui.components.formatIndonesianTimestamp
 import com.example.ui.components.formatScheduleTimeDisplay
+import com.example.ui.components.parseNewsPostFormat
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
@@ -156,6 +165,7 @@ import com.example.ui.theme.EspressoInk
 import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.LocalIsChristmasTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.expressivePressScale
 import com.example.viewmodel.ArticleAiMode
 import com.example.viewmodel.ArticleAiUiState
@@ -1161,7 +1171,7 @@ private fun NewsListPane(
                                     )
                                 },
                                 isAdmin = isAdmin && allArticles.isEmpty(),
-                                primaryActionLabel = tr("Tulis Berita", "Write News"),
+                                primaryActionLabel = tr("Tambah Siaran", "Add Post"),
                                 onPrimaryAction = onAddNews
                             )
                         }
@@ -2037,6 +2047,15 @@ private fun NewsArticleCard(
     onTogglePin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val parsedFormat = remember(article.id, article.content, article.category) {
+        parseNewsPostFormat(article)
+    }
+    val customBadgeTag = when (parsedFormat.formatType) {
+        NewsPostFormatType.NEWS_ANNOUNCEMENT -> parsedFormat.highlightTag
+        NewsPostFormatType.OTHERS -> parsedFormat.topicTag
+        NewsPostFormatType.DEVOTIONAL -> ""
+    }
+    val formatAccent = parsedFormat.formatType.accentColor()
     val containerColor = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     } else {
@@ -2045,8 +2064,8 @@ private fun NewsArticleCard(
     val cardScale = fontScale.coerceIn(0.85f, 1.35f)
     val cardTitleScale = 1f + (cardScale - 1f) * 0.5f
     val fixedCardHeight = when {
-        isGridCard -> (284f + ((cardScale - 1f).coerceAtLeast(0f) * 72f)).dp
-        isCarouselCard -> (312f + ((cardScale - 1f).coerceAtLeast(0f) * 64f)).dp
+        isGridCard -> (304f + ((cardScale - 1f).coerceAtLeast(0f) * 76f)).dp
+        isCarouselCard -> (336f + ((cardScale - 1f).coerceAtLeast(0f) * 72f)).dp
         else -> null
     }
     val hasFixedHeight = fixedCardHeight != null
@@ -2054,7 +2073,10 @@ private fun NewsArticleCard(
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) formatAccent.copy(alpha = 0.6f) else formatAccent.copy(alpha = 0.24f)
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .then(
@@ -2152,6 +2174,17 @@ private fun NewsArticleCard(
                             )
                         }
                     }
+                }
+                if (!isPedomanCard) {
+                    NewsPostFormatBadge(
+                        formatType = parsedFormat.formatType,
+                        customTag = customBadgeTag,
+                        compact = isGridCard,
+                        modifier = Modifier
+                            .align(if (article.pinned && isGridCard) Alignment.TopStart else Alignment.BottomStart)
+                            .padding(if (isGridCard) 8.dp else 10.dp)
+                            .testTag("news_card_format_badge_${article.id}")
+                    )
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -2259,7 +2292,13 @@ private fun NewsArticleCard(
                     Text(
                         text = article.title,
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = if (isBoldText) FontFamily.SansSerif else MaterialTheme.typography.titleLarge.fontFamily,
+                            fontFamily = if (isBoldText) {
+                                FontFamily.SansSerif
+                            } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
+                                PlayfairDisplayFontFamily
+                            } else {
+                                MaterialTheme.typography.titleLarge.fontFamily
+                            },
                             fontSize = (
                                 when {
                                     isGridCard -> 14.5f
@@ -2307,6 +2346,14 @@ private fun NewsArticleCard(
                         maxLines = if (isGridCard || isCarouselCard) 2 else 3,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (parsedFormat.isStructured) {
+                        NewsCardFormatMetadataStrip(
+                            parsed = parsedFormat,
+                            cardScale = cardScale,
+                            isGridCard = isGridCard,
+                            modifier = Modifier.padding(top = if (isGridCard) 6.dp else 8.dp)
+                        )
+                    }
                     if (hasFixedHeight) {
                         Spacer(modifier = Modifier.weight(1f))
                     } else {
@@ -2364,6 +2411,7 @@ private fun NewsArticleCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewsDetailPane(
     article: NewsArticle,
@@ -2398,6 +2446,14 @@ private fun NewsDetailPane(
     val commentFocusRequester = remember { FocusRequester() }
     var commentDraft by remember(article.id) { mutableStateOf("") }
     var replyTarget by remember(article.id) { mutableStateOf<CommentReplyTarget?>(null) }
+    val parsedFormat = remember(article.id, article.content, article.category) {
+        parseNewsPostFormat(article)
+    }
+    val customBadgeTag = when (parsedFormat.formatType) {
+        NewsPostFormatType.NEWS_ANNOUNCEMENT -> parsedFormat.highlightTag
+        NewsPostFormatType.OTHERS -> parsedFormat.topicTag
+        NewsPostFormatType.DEVOTIONAL -> ""
+    }
 
     LaunchedEffect(article.id) {
         if (articleAiState.articleId != null && articleAiState.articleId != article.id) {
@@ -2506,6 +2562,32 @@ private fun NewsDetailPane(
                                 }
                             }
                         }
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(buildNewsShareText(article)))
+                                onShowMessage(AppLanguageManager.tr("Siaran disalin.", "Post copied."))
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("news_detail_copy_button")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.88f),
+                                shadowElevation = 2.dp,
+                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = tr("Salin siaran", "Copy post"),
+                                        tint = EspressoInk,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
                         if (isAdmin) {
                             IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                                 Surface(
@@ -2550,10 +2632,15 @@ private fun NewsDetailPane(
 
             Column(modifier = Modifier.padding(20.dp)) {
                 val lang = LocalAppLanguage.current
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    NewsPostFormatBadge(
+                        formatType = parsedFormat.formatType,
+                        customTag = customBadgeTag,
+                        modifier = Modifier.testTag("news_detail_format_badge")
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.primaryContainer
@@ -2649,7 +2736,13 @@ private fun NewsDetailPane(
                         Text(
                             text = article.title,
                             style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = if (isBoldText) FontFamily.SansSerif else MaterialTheme.typography.headlineMedium.fontFamily,
+                                fontFamily = if (isBoldText) {
+                                    FontFamily.SansSerif
+                                } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
+                                    PlayfairDisplayFontFamily
+                                } else {
+                                    MaterialTheme.typography.headlineMedium.fontFamily
+                                },
                                 fontSize = (24f * titleScale).sp,
                                 lineHeight = (30f * titleScale).sp,
                                 fontWeight = titleWeight
@@ -2666,46 +2759,15 @@ private fun NewsDetailPane(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        val summaryWeight = if (isBoldText) FontWeight.Bold else FontWeight.Medium
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            LinkifiedText(
-                                text = article.summary,
-                                fontFamily = FontFamily.SansSerif,
-                                fontWeight = summaryWeight,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontSize = (16f * fontScale).sp,
-                                    lineHeight = (24f * fontScale).sp,
-                                    fontWeight = summaryWeight
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .padding(14.dp)
-                                    .testTag("news_detail_summary_text")
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(modifier = Modifier.height(16.dp))
-                        val contentWeight = if (isBoldText) FontWeight.Bold else FontWeight.Normal
-                        LinkifiedText(
-                            text = article.content,
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = contentWeight,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = (17f * fontScale).sp,
-                                lineHeight = (27f * fontScale).sp,
-                                fontWeight = contentWeight
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("news_detail_content_text")
+                        NewsDetailFormattedContent(
+                            article = article,
+                            parsed = parsedFormat,
+                            fontScale = fontScale,
+                            isBoldText = isBoldText,
+                            onCopyVerse = { verse ->
+                                clipboard.setText(AnnotatedString(verse))
+                                onShowMessage(AppLanguageManager.tr("Ayat kunci disalin.", "Key verse copied."))
+                            }
                         )
                     }
                 }

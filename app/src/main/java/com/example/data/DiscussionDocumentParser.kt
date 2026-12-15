@@ -94,7 +94,8 @@ sealed interface ParsedDiscussionDocument {
         val rawPlainText: String,
         override val verseLocations: List<DocumentVerseLocation>,
         override val pageCount: Int = 1,
-        override val pageMarkers: List<DocumentPageMarker> = emptyList()
+        override val pageMarkers: List<DocumentPageMarker> = emptyList(),
+        val originalVisualDocument: OriginalVisualDocument? = null
     ) : ParsedDiscussionDocument
 
     data class PdfDocument(
@@ -221,12 +222,17 @@ object DiscussionDocumentParser {
             runningHint = BibleVerseDetector.resolveContextHintAfter(trimmed, runningHint)
         }
 
+        val originalDoc = runCatching {
+            OriginalOfficeParser.buildOriginalTxtDocument(decoded)
+        }.getOrNull()
+
         return ParsedDiscussionDocument.TextDocument(
             fileName = fileName,
             type = DiscussionDocumentType.TXT,
             paragraphs = parsedParagraphs,
             rawPlainText = decoded,
-            verseLocations = deduplicateLocationsPreservingOrder(verseLocations)
+            verseLocations = deduplicateLocationsPreservingOrder(verseLocations),
+            originalVisualDocument = originalDoc
         )
     }
 
@@ -415,6 +421,9 @@ object DiscussionDocumentParser {
         val plainJoined = parsedParagraphs
             .filter { !it.isPageDivider }
             .joinToString("\n\n") { it.text }
+        val originalDoc = runCatching {
+            OriginalOfficeParser.buildOriginalDocxDocument(rawBytes)
+        }.getOrNull()
         return ParsedDiscussionDocument.TextDocument(
             fileName = fileName,
             type = DiscussionDocumentType.DOCX,
@@ -422,7 +431,8 @@ object DiscussionDocumentParser {
             rawPlainText = plainJoined,
             verseLocations = deduplicateLocationsPreservingOrder(verseLocations),
             pageCount = totalPages,
-            pageMarkers = pageMarkers
+            pageMarkers = pageMarkers,
+            originalVisualDocument = originalDoc
         )
     }
 
@@ -594,6 +604,9 @@ object DiscussionDocumentParser {
         val plainJoined = parsedParagraphs
             .filter { !it.isPageDivider }
             .joinToString("\n\n") { it.text }
+        val originalDeck = runCatching {
+            OriginalOfficeParser.buildOriginalPptxDeck(rawBytes, orderedSlidePaths)
+        }.getOrNull()
         return ParsedDiscussionDocument.TextDocument(
             fileName = fileName,
             type = DiscussionDocumentType.PPTX,
@@ -601,7 +614,8 @@ object DiscussionDocumentParser {
             rawPlainText = plainJoined,
             verseLocations = deduplicateLocationsPreservingOrder(verseLocations),
             pageCount = totalSlides,
-            pageMarkers = pageMarkers
+            pageMarkers = pageMarkers,
+            originalVisualDocument = originalDeck
         )
     }
 
