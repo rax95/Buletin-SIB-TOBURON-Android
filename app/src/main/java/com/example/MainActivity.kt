@@ -155,9 +155,9 @@ import com.example.ui.components.AdminLyricsFileImportDialog
 import com.example.ui.components.AdminMemberAddDialog
 import com.example.ui.components.AdminMemberEditorDialog
 import com.example.ui.components.AdminMemberExportDialog
-import com.example.ui.components.AdminNewsEditorDialog
+import com.example.ui.components.AdminNewsEditorScreen
 import com.example.ui.components.AdminPhotoEditorDialog
-import com.example.ui.components.AdminScheduleEditorDialog
+import com.example.ui.components.AdminScheduleEditorScreen
 import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.ExpressiveFloatingNavBar
 import com.example.ui.components.ExpressiveFloatingNavRail
@@ -1185,16 +1185,19 @@ private fun BuletinMainShell(
                             showOwnFullMemberDetails = false
                             showGeminiAssistant = false
                             showKeepChecklistComposer = false
+                            showNewsEditor = false
+                            showScheduleEditor = false
                             currentTab = tab
                         }
                     )
                 }
             },
             floatingActionButton = {
-                val hideNewsDetailFab = currentTab == BulletinTab.NEWS && isViewingNewsDetail && !isExpandedScreen
+                val hideNewsDetailFab = currentTab == BulletinTab.NEWS && ((isViewingNewsDetail && !isExpandedScreen) || showNewsEditor)
+                val hideScheduleEditorFab = currentTab == BulletinTab.SCHEDULES && showScheduleEditor
                 val hideGalleryDetailFab = currentTab == BulletinTab.GALLERY && isViewingGalleryDetail
                 val hideInfoDetailFab = currentTab == BulletinTab.INFO && (isViewingInfoDetail || showKeepChecklistComposer)
-                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && currentTab != BulletinTab.PEDOMAN && !hideNewsDetailFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
+                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && currentTab != BulletinTab.PEDOMAN && !hideNewsDetailFab && !hideScheduleEditorFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
                     if (currentTab == BulletinTab.NEWS) {
                         NewsAdminFabWithMenu(
                             fabState = newsCreateFabState,
@@ -1546,6 +1549,8 @@ private fun BuletinMainShell(
                             showOwnFullMemberDetails = false
                             showGeminiAssistant = false
                             showKeepChecklistComposer = false
+                            showNewsEditor = false
+                            showScheduleEditor = false
                             currentTab = tab
                         }
                     )
@@ -1569,72 +1574,108 @@ private fun BuletinMainShell(
                     ) { activeTab ->
                     when (activeTab) {
                         BulletinTab.NEWS -> {
-                            NewsScreen(
-                                newsState = newsState,
-                                featuredSchedules = featuredSchedules,
-                                newsCategories = newsCategories,
-                                scheduleCategories = scheduleCategories,
-                                mainThemeConfig = mainThemeConfig,
-                                searchQuery = newsSearchQuery,
-                                selectedCategory = selectedNewsCategory,
-                                bookmarkedIds = bookmarkedNewsIds,
-                                commentsState = activeNewsComments,
-                                isPostingComment = isPostingNewsComment,
-                                currentUserId = currentUser?.uid,
-                                isGuest = isGuest,
-                                isAdmin = isAdmin,
-                                isBusy = isBusy,
-                                isExpandedScreen = isExpandedScreen,
-                                focusedNewsId = focusedNewsId,
-                                onConsumeFocusedNews = { focusedNewsId = null },
-                                onSearchQueryChange = viewModel::setNewsSearchQuery,
-                                onSelectCategory = viewModel::selectNewsCategory,
-                                onSaveCategory = viewModel::saveNewsCategory,
-                                onDeleteCategory = viewModel::deleteNewsCategory,
-                                onReorderCategories = viewModel::reorderNewsCategories,
-                                onToggleBookmark = { article ->
-                                    viewModel.toggleBookmark(article.id, "NEWS", article.title)
-                                },
-                                onObserveComments = viewModel::observeCommentsForNews,
-                                onPostComment = { newsId, text, parentId, replyToName, onDone ->
-                                    viewModel.postNewsComment(newsId, text, parentId, replyToName, onDone)
-                                },
-                                onDeleteComment = { newsId, commentId, onDone ->
-                                    viewModel.deleteNewsComment(newsId, commentId, onDone)
-                                },
-                                onDetailVisibilityChange = { visible ->
-                                    isViewingNewsDetail = visible
-                                },
-                                onOpenFeaturedSchedule = { schedule ->
-                                    focusedScheduleId = schedule.id
-                                    currentTab = BulletinTab.SCHEDULES
-                                },
-                                onRemoveFeaturedSchedule = { schedule, onDone ->
-                                    viewModel.toggleScheduleFeaturedInNews(schedule, onDone)
-                                },
-                                onTogglePinNews = viewModel::toggleNewsPinned,
-                                onEditNews = { article ->
-                                    editingNews = article
-                                    showNewsEditor = true
-                                },
-                                onDeleteNews = { article, onDone ->
-                                    viewModel.deleteNews(article.id, onDone)
-                                },
-                                onAddNews = {
-                                    editingNews = null
-                                    newsCreateFabState.formatToCreate = NewsPostFormatType.NEWS_ANNOUNCEMENT
-                                    showNewsEditor = true
-                                },
-                                articleAiState = articleAiState,
-                                pedomanAiState = pedomanAiState,
-                                onOpenGeminiAssistant = { showGeminiAssistant = true },
-                                onRunArticleAi = geminiViewModel::runArticleAiHelper,
-                                onClearArticleAi = geminiViewModel::clearArticleAiState,
-                                onSummarizePedoman = geminiViewModel::summarizePedoman,
-                                onClearPedomanAi = geminiViewModel::clearPedomanAiState,
-                                onOpenPedomanTab = { currentTab = BulletinTab.PEDOMAN },
-                                onShowMessage = viewModel::showSnackbar
-                            )
+                            AnimatedContent(
+                                targetState = showNewsEditor && isAdmin && currentUser != null,
+                                transitionSpec = { fadeIn(tween(durationMillis = 180)) togetherWith fadeOut(tween(durationMillis = 140)) },
+                                label = "news_tab_editor_transition",
+                                modifier = Modifier.fillMaxSize()
+                            ) { editingInTab ->
+                                if (editingInTab && currentUser != null) {
+                                    AdminNewsEditorScreen(
+                                        initial = editingNews,
+                                        initialFormatType = newsCreateFabState.formatToCreate,
+                                        categories = newsCategories,
+                                        coverPresets = newsCoverPresets,
+                                        defaultAuthorName = userProfile?.displayName ?: currentUser.displayName ?: tr("Sekretariat SIB Toburon", "SIB Toburon Secretariat"),
+                                        isBusy = isBusy,
+                                        onBack = { showNewsEditor = false },
+                                        onSave = { title, summary, content, categoryCode, author, preset, url, b64, pinned, published, notifyOnUpdate ->
+                                            viewModel.saveNews(
+                                                existingId = editingNews?.id,
+                                                title = title,
+                                                summary = summary,
+                                                content = content,
+                                                categoryCode = categoryCode,
+                                                authorName = author,
+                                                coverPreset = preset,
+                                                imageUrl = url,
+                                                imageBase64 = b64,
+                                                pinned = pinned,
+                                                published = published,
+                                                notifyOnUpdate = notifyOnUpdate,
+                                                onComplete = { showNewsEditor = false }
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    NewsScreen(
+                                        newsState = newsState,
+                                        featuredSchedules = featuredSchedules,
+                                        newsCategories = newsCategories,
+                                        scheduleCategories = scheduleCategories,
+                                        mainThemeConfig = mainThemeConfig,
+                                        searchQuery = newsSearchQuery,
+                                        selectedCategory = selectedNewsCategory,
+                                        bookmarkedIds = bookmarkedNewsIds,
+                                        commentsState = activeNewsComments,
+                                        isPostingComment = isPostingNewsComment,
+                                        currentUserId = currentUser?.uid,
+                                        isGuest = isGuest,
+                                        isAdmin = isAdmin,
+                                        isBusy = isBusy,
+                                        isExpandedScreen = isExpandedScreen,
+                                        focusedNewsId = focusedNewsId,
+                                        onConsumeFocusedNews = { focusedNewsId = null },
+                                        onSearchQueryChange = viewModel::setNewsSearchQuery,
+                                        onSelectCategory = viewModel::selectNewsCategory,
+                                        onSaveCategory = viewModel::saveNewsCategory,
+                                        onDeleteCategory = viewModel::deleteNewsCategory,
+                                        onReorderCategories = viewModel::reorderNewsCategories,
+                                        onToggleBookmark = { article ->
+                                            viewModel.toggleBookmark(article.id, "NEWS", article.title)
+                                        },
+                                        onObserveComments = viewModel::observeCommentsForNews,
+                                        onPostComment = { newsId, text, parentId, replyToName, onDone ->
+                                            viewModel.postNewsComment(newsId, text, parentId, replyToName, onDone)
+                                        },
+                                        onDeleteComment = { newsId, commentId, onDone ->
+                                            viewModel.deleteNewsComment(newsId, commentId, onDone)
+                                        },
+                                        onDetailVisibilityChange = { visible ->
+                                            isViewingNewsDetail = visible
+                                        },
+                                        onOpenFeaturedSchedule = { schedule ->
+                                            focusedScheduleId = schedule.id
+                                            currentTab = BulletinTab.SCHEDULES
+                                        },
+                                        onRemoveFeaturedSchedule = { schedule, onDone ->
+                                            viewModel.toggleScheduleFeaturedInNews(schedule, onDone)
+                                        },
+                                        onTogglePinNews = viewModel::toggleNewsPinned,
+                                        onEditNews = { article ->
+                                            editingNews = article
+                                            showNewsEditor = true
+                                        },
+                                        onDeleteNews = { article, onDone ->
+                                            viewModel.deleteNews(article.id, onDone)
+                                        },
+                                        onAddNews = {
+                                            editingNews = null
+                                            newsCreateFabState.formatToCreate = NewsPostFormatType.NEWS_ANNOUNCEMENT
+                                            showNewsEditor = true
+                                        },
+                                        articleAiState = articleAiState,
+                                        pedomanAiState = pedomanAiState,
+                                        onOpenGeminiAssistant = { showGeminiAssistant = true },
+                                        onRunArticleAi = geminiViewModel::runArticleAiHelper,
+                                        onClearArticleAi = geminiViewModel::clearArticleAiState,
+                                        onSummarizePedoman = geminiViewModel::summarizePedoman,
+                                        onClearPedomanAi = geminiViewModel::clearPedomanAiState,
+                                        onOpenPedomanTab = { currentTab = BulletinTab.PEDOMAN },
+                                        onShowMessage = viewModel::showSnackbar
+                                    )
+                                }
+                            }
                         }
 
                         BulletinTab.PEDOMAN -> {
@@ -1647,47 +1688,81 @@ private fun BuletinMainShell(
                         }
 
                         BulletinTab.SCHEDULES -> {
-                            SchedulesScreen(
-                                schedulesState = schedulesState,
-                                categories = scheduleCategories,
-                                selectedCategory = selectedScheduleCategory,
-                                bookmarkedIds = bookmarkedScheduleIds,
-                                isAdmin = isAdmin,
-                                isBusy = isBusy,
-                                isExpandedScreen = isExpandedScreen,
-                                focusedScheduleId = focusedScheduleId,
-                                onConsumeFocusedSchedule = { focusedScheduleId = null },
-                                onSelectCategory = viewModel::selectScheduleCategory,
-                                onSaveCategory = viewModel::saveScheduleCategory,
-                                onDeleteCategory = viewModel::deleteScheduleCategory,
-                                onReorderCategories = viewModel::reorderScheduleCategories,
-                                onToggleBookmark = { schedule ->
-                                    viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
-                                },
-                                onCopySchedule = { schedule ->
-                                    clipboard.setText(AnnotatedString(formatScheduleForShareCopy(schedule)))
-                                    viewModel.showSnackbar(
-                                        AppLanguageManager.tr(
-                                            "Jadual disalin untuk dikongsi.",
-                                            "Schedule copied for sharing."
-                                        )
+                            AnimatedContent(
+                                targetState = showScheduleEditor && isAdmin && currentUser != null,
+                                transitionSpec = { fadeIn(tween(durationMillis = 180)) togetherWith fadeOut(tween(durationMillis = 140)) },
+                                label = "schedules_tab_editor_transition",
+                                modifier = Modifier.fillMaxSize()
+                            ) { editingInTab ->
+                                if (editingInTab && currentUser != null) {
+                                    AdminScheduleEditorScreen(
+                                        initial = editingSchedule,
+                                        initialFormatType = scheduleFormatToCreate,
+                                        categories = scheduleCategories,
+                                        isBusy = isBusy,
+                                        onBack = { showScheduleEditor = false },
+                                        onSave = { title, desc, catCode, date, time, loc, speaker, recurring, published, pinned, notifyOnUpdate ->
+                                            viewModel.saveSchedule(
+                                                existingId = editingSchedule?.id,
+                                                title = title,
+                                                description = desc,
+                                                categoryCode = catCode,
+                                                dateLabel = date,
+                                                timeLabel = time,
+                                                location = loc,
+                                                speaker = speaker,
+                                                recurring = recurring,
+                                                published = published,
+                                                pinned = pinned,
+                                                notifyOnUpdate = notifyOnUpdate,
+                                                onComplete = { showScheduleEditor = false }
+                                            )
+                                        }
                                     )
-                                },
-                                onTogglePinSchedule = viewModel::toggleSchedulePinned,
-                                onToggleFeaturedInNews = viewModel::toggleScheduleFeaturedInNews,
-                                onEditSchedule = { schedule ->
-                                    editingSchedule = schedule
-                                    showScheduleEditor = true
-                                },
-                                onDeleteSchedule = { schedule, onDone ->
-                                    viewModel.deleteSchedule(schedule.id, onDone)
-                                },
-                                onAddSchedule = {
-                                    editingSchedule = null
-                                    scheduleFormatToCreate = ScheduleFormatType.STANDARD
-                                    showScheduleEditor = true
+                                } else {
+                                    SchedulesScreen(
+                                        schedulesState = schedulesState,
+                                        categories = scheduleCategories,
+                                        selectedCategory = selectedScheduleCategory,
+                                        bookmarkedIds = bookmarkedScheduleIds,
+                                        isAdmin = isAdmin,
+                                        isBusy = isBusy,
+                                        isExpandedScreen = isExpandedScreen,
+                                        focusedScheduleId = focusedScheduleId,
+                                        onConsumeFocusedSchedule = { focusedScheduleId = null },
+                                        onSelectCategory = viewModel::selectScheduleCategory,
+                                        onSaveCategory = viewModel::saveScheduleCategory,
+                                        onDeleteCategory = viewModel::deleteScheduleCategory,
+                                        onReorderCategories = viewModel::reorderScheduleCategories,
+                                        onToggleBookmark = { schedule ->
+                                            viewModel.toggleBookmark(schedule.id, "SCHEDULE", schedule.title)
+                                        },
+                                        onCopySchedule = { schedule ->
+                                            clipboard.setText(AnnotatedString(formatScheduleForShareCopy(schedule)))
+                                            viewModel.showSnackbar(
+                                                AppLanguageManager.tr(
+                                                    "Jadual disalin untuk dikongsi.",
+                                                    "Schedule copied for sharing."
+                                                )
+                                            )
+                                        },
+                                        onTogglePinSchedule = viewModel::toggleSchedulePinned,
+                                        onToggleFeaturedInNews = viewModel::toggleScheduleFeaturedInNews,
+                                        onEditSchedule = { schedule ->
+                                            editingSchedule = schedule
+                                            showScheduleEditor = true
+                                        },
+                                        onDeleteSchedule = { schedule, onDone ->
+                                            viewModel.deleteSchedule(schedule.id, onDone)
+                                        },
+                                        onAddSchedule = {
+                                            editingSchedule = null
+                                            scheduleFormatToCreate = ScheduleFormatType.STANDARD
+                                            showScheduleEditor = true
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
 
                         BulletinTab.INFO -> {
@@ -2203,62 +2278,6 @@ private fun BuletinMainShell(
     }
 
     // --- ADMIN EDITOR DIALOGS ---
-    if (showNewsEditor && currentUser != null) {
-        AdminNewsEditorDialog(
-            initial = editingNews,
-            initialFormatType = newsCreateFabState.formatToCreate,
-            categories = newsCategories,
-            coverPresets = newsCoverPresets,
-            defaultAuthorName = userProfile?.displayName ?: currentUser.displayName ?: tr("Sekretariat SIB Toburon", "SIB Toburon Secretariat"),
-            isBusy = isBusy,
-            onDismiss = { showNewsEditor = false },
-            onSave = { title, summary, content, categoryCode, author, preset, url, b64, pinned, published, notifyOnUpdate ->
-                viewModel.saveNews(
-                    existingId = editingNews?.id,
-                    title = title,
-                    summary = summary,
-                    content = content,
-                    categoryCode = categoryCode,
-                    authorName = author,
-                    coverPreset = preset,
-                    imageUrl = url,
-                    imageBase64 = b64,
-                    pinned = pinned,
-                    published = published,
-                    notifyOnUpdate = notifyOnUpdate,
-                    onComplete = { showNewsEditor = false }
-                )
-            }
-        )
-    }
-
-    if (showScheduleEditor && currentUser != null) {
-        AdminScheduleEditorDialog(
-            initial = editingSchedule,
-            initialFormatType = scheduleFormatToCreate,
-            categories = scheduleCategories,
-            isBusy = isBusy,
-            onDismiss = { showScheduleEditor = false },
-            onSave = { title, desc, catCode, date, time, loc, speaker, recurring, published, pinned, notifyOnUpdate ->
-                viewModel.saveSchedule(
-                    existingId = editingSchedule?.id,
-                    title = title,
-                    description = desc,
-                    categoryCode = catCode,
-                    dateLabel = date,
-                    timeLabel = time,
-                    location = loc,
-                    speaker = speaker,
-                    recurring = recurring,
-                    published = published,
-                    pinned = pinned,
-                    notifyOnUpdate = notifyOnUpdate,
-                    onComplete = { showScheduleEditor = false }
-                )
-            }
-        )
-    }
-
     if (showPhotoEditor && currentUser != null) {
         AdminPhotoEditorDialog(
             initial = editingPhoto,

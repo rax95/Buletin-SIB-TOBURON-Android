@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Schedule
@@ -53,9 +54,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -136,14 +140,15 @@ private enum class AdminSection {
  * Admin-only Control & Management Tab:
  * - Main Dashboard:
  *   - Top summary counters (News, Schedule, Gallery, Members).
+ *   - Top-right overflow (3-dot) menu:
+ *     - Theme
+ *     - News Preset Images
+ *     - Version Manager
  *   - Dedicated click-to-open sections:
  *     1. Member Registration QR & Link
  *     2. Church Members
  *     3. Manage Administrator
  *     4. Google Signed-in Users
- *     5. Theme
- *     6. News Preset Images
- *     7. Version Manager
  */
 @Composable
 fun AdminScreen(
@@ -202,6 +207,7 @@ fun AdminScreen(
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableStateOf<AdminSection?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var pendingDeleteMember by remember { mutableStateOf<ChurchMemberDetail?>(null) }
 
     BackHandler(enabled = activeSection != null) {
@@ -253,18 +259,18 @@ fun AdminScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 16.dp)
+                                            .padding(start = 18.dp, end = 6.dp, top = 14.dp, bottom = 14.dp)
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = tr("Panel Admin SIB Toburon", "SIB Toburon Admin Panel"),
-                                                style = MaterialTheme.typography.headlineSmall,
+                                                style = MaterialTheme.typography.titleLarge,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onPrimary,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Spacer(Modifier.height(2.dp))
@@ -297,7 +303,7 @@ fun AdminScreen(
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Visibility,
@@ -309,6 +315,125 @@ fun AdminScreen(
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        Box {
+                                            IconButton(
+                                                onClick = { showMoreMenu = true },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("admin_more_menu_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MoreVert,
+                                                    contentDescription = tr("Lagi pilihan admin", "More admin options"),
+                                                    tint = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+
+                                            DropdownMenu(
+                                                expanded = showMoreMenu,
+                                                onDismissRequest = { showMoreMenu = false },
+                                                shape = MaterialTheme.shapes.large,
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                modifier = Modifier.testTag("admin_more_menu")
+                                            ) {
+                                                val themeBadge = when {
+                                                    mainThemeConfig?.christmasMode == true -> tr("Krismas", "Christmas")
+                                                    mainThemeConfig?.hasCustomTheme() == true -> tr("Tersuai", "Custom")
+                                                    else -> tr("Asal", "Default")
+                                                }
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                text = tr("Tema", "Theme"),
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                            Text(
+                                                                text = themeBadge,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Palette,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showMoreMenu = false
+                                                        activeSection = AdminSection.MAIN_THEME
+                                                    },
+                                                    modifier = Modifier.testTag("admin_menu_main_theme")
+                                                )
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                text = tr("Gambar Praset Berita", "News Preset Images"),
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                            Text(
+                                                                text = tr(
+                                                                    "${newsCoverPresets.size} Praset",
+                                                                    "${newsCoverPresets.size} Presets"
+                                                                ),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Collections,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showMoreMenu = false
+                                                        activeSection = AdminSection.NEWS_PRESETS
+                                                    },
+                                                    modifier = Modifier.testTag("admin_menu_news_presets")
+                                                )
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(
+                                                                text = tr("Pengurus Versi", "Version Manager"),
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                            Text(
+                                                                text = "v$publishedVersionName",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.SystemUpdate,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showMoreMenu = false
+                                                        activeSection = AdminSection.VERSION_MANAGER
+                                                    },
+                                                    modifier = Modifier.testTag("admin_menu_version_manager")
                                                 )
                                             }
                                         }
@@ -522,73 +647,6 @@ fun AdminScreen(
                                         onClick = { activeSection = AdminSection.GOOGLE_USERS },
                                         cardTestTag = "admin_google_users_card",
                                         badgeTestTag = "admin_google_users_count"
-                                    )
-
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    )
-
-                                    AdminGroupedSettingsRow(
-                                        icon = Icons.Filled.Palette,
-                                        iconBgColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                        iconTintColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        title = tr("Tema", "Theme"),
-                                        subtitle = tr(
-                                            "Mod tema Krismas bersalji, teks tema & gambar latar kad utama",
-                                            "Christmas snowy theme mode, theme text & main card background"
-                                        ),
-                                        badgeText = when {
-                                            mainThemeConfig?.christmasMode == true -> tr("Krismas", "Christmas")
-                                            mainThemeConfig?.hasCustomTheme() == true -> tr("Tersuai", "Custom")
-                                            else -> tr("Asal", "Default")
-                                        },
-                                        onClick = { activeSection = AdminSection.MAIN_THEME },
-                                        cardTestTag = "admin_main_theme_card",
-                                        badgeTestTag = "admin_main_theme_badge"
-                                    )
-
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    )
-
-                                    AdminGroupedSettingsRow(
-                                        icon = Icons.Filled.Collections,
-                                        iconBgColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        iconTintColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        title = tr("Gambar Praset Berita", "News Preset Images"),
-                                        subtitle = tr(
-                                            "Tambah, edit atau padam praset gambar untuk tambah berita",
-                                            "Add, edit, or delete preset cover images for adding news"
-                                        ),
-                                        badgeText = tr(
-                                            "${newsCoverPresets.size} Praset",
-                                            "${newsCoverPresets.size} Presets"
-                                        ),
-                                        onClick = { activeSection = AdminSection.NEWS_PRESETS },
-                                        cardTestTag = "admin_news_presets_card",
-                                        badgeTestTag = "admin_news_presets_badge"
-                                    )
-
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    )
-
-                                    AdminGroupedSettingsRow(
-                                        icon = Icons.Filled.SystemUpdate,
-                                        iconBgColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                        iconTintColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        title = tr("Pengurus Versi", "Version Manager"),
-                                        subtitle = tr(
-                                            "Urus versi aplikasi & pautan muat turun terus",
-                                            "Manage app version & direct update download link"
-                                        ),
-                                        badgeText = "v$publishedVersionName",
-                                        onClick = { activeSection = AdminSection.VERSION_MANAGER },
-                                        cardTestTag = "admin_version_manager_card",
-                                        badgeTestTag = "admin_version_manager_badge"
                                     )
                                 }
                             }

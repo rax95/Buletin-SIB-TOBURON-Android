@@ -1,1 +1,9 @@
-{}
+{
+  "projectId": "gen-lang-client-0216024023",
+  "appId": "1:264188826522:android:2e31c20ee96aeace8f6023",
+  "apiKey": "AIzaSyCj4lj8J7shxalqWqaqvp1YTzMnqg9k0Rk",
+  "authDomain": "gen-lang-client-0216024023.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-android-buletins-c79f5777-052f-4011-8215-1d032fc8e6a8",
+  "storageBucket": "gen-lang-client-0216024023.firebasestorage.app",
+  "messagingSenderId": "264188826522"
+}

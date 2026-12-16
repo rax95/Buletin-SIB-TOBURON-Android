@@ -783,9 +783,14 @@ private fun BibleVerseAnchoredPopup(
                 ),
                 modifier = Modifier
                     .widthIn(min = 104.dp, max = 132.dp)
+                    .heightIn(max = 320.dp)
                     .testTag("bible_verse_translation_dropdown")
             ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp)
+                ) {
                     BibleTranslation.entries.forEach { option ->
                         val isSelected = option == selectedTranslation
                         Row(

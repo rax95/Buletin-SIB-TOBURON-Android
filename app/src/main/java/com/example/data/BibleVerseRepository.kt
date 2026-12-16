@@ -62,6 +62,14 @@ enum class BibleTranslation(
         aiDescription = "Alkitab Terjemahan Baru (TB — Bahasa Indonesia, LAI)",
         acceptLanguageHeader = "id-ID,id;q=0.9,ms-MY;q=0.8,en-US;q=0.7"
     ),
+    BDK(
+        versionId = 172,
+        code = "BDK",
+        displayName = "Buuk Do Kinorohingan",
+        languageLabel = "Boros Dusun",
+        aiDescription = "Buuk Do Kinorohingan (BDK — Boros Dusun / Kadazandusun, bible.com version 172)",
+        acceptLanguageHeader = "ms-MY,ms;q=0.9,en-US;q=0.8,en;q=0.7"
+    ),
     NIV(
         versionId = 111,
         code = "NIV",

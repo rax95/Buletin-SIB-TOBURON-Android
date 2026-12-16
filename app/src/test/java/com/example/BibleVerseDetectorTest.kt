@@ -1,11 +1,41 @@
 package com.example
 
+import com.example.data.BibleTranslation
 import com.example.data.BibleVerseDetector
+import com.example.data.BibleVerseRepository
+import com.example.data.DetectedBibleVerseMatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BibleVerseDetectorTest {
+
+    @Test
+    fun `bdk translation 172 metadata and bible com url resolve accurately`() {
+        val bdk = BibleTranslation.BDK
+        assertEquals(172, bdk.versionId)
+        assertEquals("BDK", bdk.code)
+        assertEquals("Buuk Do Kinorohingan", bdk.displayName)
+        assertEquals("https://www.bible.com/bible/172", bdk.baseUrl)
+        assertEquals("Buuk Do Kinorohingan (BDK) • bible.com/172", bdk.bibleComLabel)
+        assertEquals(bdk, BibleTranslation.fromCode("BDK"))
+        assertEquals(bdk, BibleTranslation.fromCode(" bdk "))
+
+        val match = DetectedBibleVerseMatch(
+            start = 0,
+            endExclusive = 12,
+            displayText = "Yohanes 3:16",
+            canonicalEnglishRef = "John 3:16",
+            canonicalMalayRef = "Yohanes 3:16",
+            usfmBook = "JHN",
+            chapter = 3,
+            verseSpec = "16"
+        )
+        assertEquals(
+            "https://www.bible.com/bible/172/JHN.3.16.BDK",
+            BibleVerseRepository.bibleComUrlForMatch(match, bdk)
+        )
+    }
 
     @Test
     fun contextualAyat_afterMultiDigitExplicitReference_preservesFullChapter() {
