@@ -154,9 +154,11 @@ import com.example.ui.components.NewsPostFormatType
 import com.example.ui.components.UserReorderCategoriesDialog
 import com.example.ui.components.accentColor
 import com.example.ui.components.buildNewsShareText
+import com.example.ui.components.extractReadableNewsContent
 import com.example.ui.components.formatIndonesianTimestamp
 import com.example.ui.components.formatScheduleTimeDisplay
 import com.example.ui.components.parseNewsPostFormat
+import com.example.ui.components.resolveNewsSummaryPreview
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
@@ -347,7 +349,7 @@ fun NewsScreen(
                 val matchesQuery = q.isEmpty() ||
                     article.title.contains(q, ignoreCase = true) ||
                     article.summary.contains(q, ignoreCase = true) ||
-                    article.content.contains(q, ignoreCase = true)
+                    extractReadableNewsContent(article).contains(q, ignoreCase = true)
                 matchesCat && matchesQuery
             }
             .sortedWith(
@@ -1428,7 +1430,7 @@ private fun NewsCategoryGridPane(
                 val matchesQuery = q.isEmpty() ||
                     article.title.contains(q, ignoreCase = true) ||
                     article.summary.contains(q, ignoreCase = true) ||
-                    article.content.contains(q, ignoreCase = true)
+                    extractReadableNewsContent(article).contains(q, ignoreCase = true)
                 matchesCategory && matchesQuery
             }
             .sortedWith(
@@ -2321,7 +2323,7 @@ private fun NewsArticleCard(
                     )
                     Spacer(modifier = Modifier.height(if (isGridCard) 4.dp else 6.dp))
                     LinkifiedText(
-                        text = article.summary,
+                        text = resolveNewsSummaryPreview(article),
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = cardSummaryWeight,
                         style = MaterialTheme.typography.bodyMedium.copy(

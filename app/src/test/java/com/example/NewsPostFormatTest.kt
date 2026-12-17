@@ -202,13 +202,13 @@ class NewsPostFormatTest {
         composeRule.onNodeWithTag("news_format_structured_card_others").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("news_others_topic_input").performScrollTo().assertIsDisplayed()
 
-        // Switch back to News/Announcement format tab and save
+        // Switch back to News/Announcement format tab -> no News & Announcement structured card or + Image header button
         composeRule.onNodeWithTag("news_format_tab_news_announcement").performScrollTo().performClick()
-        composeRule.onNodeWithTag("news_format_structured_card_news_announcement").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("news_format_structured_card_news_announcement").assertDoesNotExist()
+        composeRule.onNodeWithTag("add_inline_image_button").assertDoesNotExist()
 
         composeRule.onNodeWithTag("news_title_input").performScrollTo().performTextInput("Mesyuarat Agung Tahunan")
         composeRule.onNodeWithTag("news_summary_input").performScrollTo().performTextInput("Semua anggota baptisan dijemput hadir.")
-        composeRule.onNodeWithTag("news_announcement_datetime_input").performScrollTo().performTextInput("Ahad, 11 Jan • 10:30 AM")
         composeRule.onNodeWithTag("news_content_input").performScrollTo().performTextInput("Agenda merangkumi laporan kewangan dan pelan tahunan.")
         composeRule.onNodeWithTag("save_news_button").performClick()
 
@@ -218,7 +218,6 @@ class NewsPostFormatTest {
         val parsedSaved = parseNewsPostContent(savedContent, savedCategory)
         assertTrue(parsedSaved.isStructured)
         assertEquals(NewsPostFormatType.NEWS_ANNOUNCEMENT, parsedSaved.formatType)
-        assertEquals("Ahad, 11 Jan • 10:30 AM", parsedSaved.eventDateTime)
         assertTrue(parsedSaved.body.contains("Agenda merangkumi laporan kewangan"))
     }
 

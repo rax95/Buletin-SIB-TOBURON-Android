@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.notifications.BulletinNotificationManager
+import com.example.ui.components.buildAutoNewsSummaryPreview
 import com.example.ui.i18n.AppLanguageManager
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -478,8 +479,10 @@ class BulletinRepository(
         return try {
             val uid = requireUserId()
             val cleanTitle = title.trim()
-            val cleanSummary = summary.trim()
             val cleanContent = content.trim()
+            val cleanSummary = summary.trim().ifEmpty {
+                buildAutoNewsSummaryPreview(cleanContent, fallbackTitle = cleanTitle)
+            }
             val cleanCategory = categoryCode.trim()
             val cleanAuthor = authorName.trim().ifBlank { "Admin SIB Toburon" }.take(80)
             val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() }
@@ -490,9 +493,6 @@ class BulletinRepository(
             }
             require(cleanTitle.isNotEmpty()) {
                 AppLanguageManager.tr("Tajuk berita wajib diisi.", "News title is required.")
-            }
-            require(cleanSummary.isNotEmpty()) {
-                AppLanguageManager.tr("Ringkasan berita wajib diisi.", "News summary is required.")
             }
             require(cleanContent.isNotEmpty()) {
                 AppLanguageManager.tr("Kandungan berita wajib diisi.", "News content is required.")
@@ -570,8 +570,10 @@ class BulletinRepository(
             val uid = requireUserId()
             require(newsId.isNotBlank()) { AppLanguageManager.tr("ID berita tidak sah.", "Invalid news ID.") }
             val cleanTitle = title.trim()
-            val cleanSummary = summary.trim()
             val cleanContent = content.trim()
+            val cleanSummary = summary.trim().ifEmpty {
+                buildAutoNewsSummaryPreview(cleanContent, fallbackTitle = cleanTitle)
+            }
             val cleanCategory = categoryCode.trim()
             val cleanAuthor = authorName.trim().ifBlank { "Admin SIB Toburon" }.take(80)
             val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() }
@@ -582,9 +584,6 @@ class BulletinRepository(
             }
             require(cleanTitle.isNotEmpty()) {
                 AppLanguageManager.tr("Tajuk berita wajib diisi.", "News title is required.")
-            }
-            require(cleanSummary.isNotEmpty()) {
-                AppLanguageManager.tr("Ringkasan berita wajib diisi.", "News summary is required.")
             }
             require(cleanContent.isNotEmpty()) {
                 AppLanguageManager.tr("Kandungan berita wajib diisi.", "News content is required.")

@@ -6,6 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,32 +33,33 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -244,6 +248,9 @@ private fun AdminNewsEditorContent(
         )
     }
 
+    var showHeaderImageDialog by remember { mutableStateOf(false) }
+    var activeInlineImageTarget by remember { mutableStateOf<InlineImageInsertTarget?>(null) }
+
     fun handlePickedNewsUri(uri: Uri?) {
         if (uri == null) return
         draft.isEncodingPhoto = true
@@ -298,7 +305,7 @@ private fun AdminNewsEditorContent(
         }
     }
 
-    val horizontalPad = if (isDialogLayout) 20.dp else 16.dp
+    val horizontalPad = if (isDialogLayout) 18.dp else 16.dp
 
     Column(modifier = modifier) {
         Surface(
@@ -310,78 +317,64 @@ private fun AdminNewsEditorContent(
             tonalElevation = if (isDialogLayout) 0.dp else 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = if (isDialogLayout) 20.dp else 8.dp,
-                        end = if (isDialogLayout) 20.dp else 16.dp,
-                        top = if (isDialogLayout) 18.dp else 10.dp,
+                        start = if (isDialogLayout) 18.dp else 8.dp,
+                        end = if (isDialogLayout) 18.dp else 16.dp,
+                        top = if (isDialogLayout) 16.dp else 10.dp,
                         bottom = 10.dp
                     )
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (!isDialogLayout) {
-                        IconButton(
-                            onClick = onDismiss,
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("news_editor_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = tr("Kembali", "Back")
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = selectedFormat.containerColor(),
-                        modifier = Modifier.size(38.dp)
+                if (!isDialogLayout) {
+                    IconButton(
+                        onClick = onDismiss,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("news_editor_back_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = selectedFormat.icon(),
-                                contentDescription = null,
-                                tint = selectedFormat.onContainerColor(),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = editorTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("news_editor_dialog_title")
-                        )
-                        Text(
-                            text = selectedFormat.localizedSubtitle(lang),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("Kembali", "Back")
                         )
                     }
                 }
-
-                NewsFormatSelectorRow(
-                    selectedFormat = selectedFormat,
-                    lang = lang,
-                    onSelectFormat = { format ->
-                        draft.switchFormat(format, selectableCategories, selectablePresets)
-                    },
-                    modifier = Modifier.padding(start = if (isDialogLayout) 0.dp else 8.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = selectedFormat.containerColor(),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = selectedFormat.icon(),
+                            contentDescription = null,
+                            tint = selectedFormat.onContainerColor(),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = editorTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("news_editor_dialog_title")
+                    )
+                    Text(
+                        text = selectedFormat.localizedSubtitle(lang),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -402,27 +395,68 @@ private fun AdminNewsEditorContent(
         }
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = bodyModifier
         ) {
-            OutlinedTextField(
-                value = draft.title,
-                onValueChange = { draft.title = it; draft.validationError = null },
-                label = {
+            // Mockup Top Row: Category pills + Title on left, Header Image card on right
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
-                        when (selectedFormat) {
-                            NewsPostFormatType.NEWS_ANNOUNCEMENT -> tr("Tajuk Berita / Pengumuman *", "News / Announcement Title *")
-                            NewsPostFormatType.DEVOTIONAL -> tr("Tajuk Renungan *", "Devotional Title *")
-                            NewsPostFormatType.OTHERS -> tr("Tajuk Siaran *", "Post Title *")
+                        text = tr("Kategori", "Category"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    NewsFormatSelectorRow(
+                        selectedFormat = selectedFormat,
+                        lang = lang,
+                        onSelectFormat = { format ->
+                            draft.switchFormat(format, selectableCategories, selectablePresets)
                         }
                     )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("news_title_input")
-            )
+                    OutlinedTextField(
+                        value = draft.title,
+                        onValueChange = { draft.title = it; draft.validationError = null },
+                        label = {
+                            Text(
+                                when (selectedFormat) {
+                                    NewsPostFormatType.NEWS_ANNOUNCEMENT -> tr("Tajuk Berita / Pengumuman *", "News/Announcement Title *")
+                                    NewsPostFormatType.DEVOTIONAL -> tr("Tajuk Renungan *", "Devotional Title *")
+                                    NewsPostFormatType.OTHERS -> tr("Tajuk Siaran *", "Post Title *")
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("news_title_input")
+                    )
+                }
+
+                HeaderImageSlotCard(
+                    draft = draft,
+                    onClick = { showHeaderImageDialog = true },
+                    modifier = Modifier
+                        .width(114.dp)
+                        .padding(top = 4.dp)
+                )
+            }
+
+            if (draft.photoStatusNote != null) {
+                Text(
+                    text = draft.photoStatusNote ?: "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
 
             OutlinedTextField(
                 value = draft.summary,
@@ -430,10 +464,18 @@ private fun AdminNewsEditorContent(
                 label = {
                     Text(
                         when (selectedFormat) {
-                            NewsPostFormatType.NEWS_ANNOUNCEMENT -> tr("Ringkasan Berita / Pengumuman *", "Brief Summary *")
-                            NewsPostFormatType.DEVOTIONAL -> tr("Tema / Pengenalan Singkat *", "Theme / Brief Intro *")
-                            NewsPostFormatType.OTHERS -> tr("Ringkasan Singkat *", "Short Summary *")
+                            NewsPostFormatType.NEWS_ANNOUNCEMENT -> tr("Ringkasan Singkat / Kapsyen (Pilihan)", "Brief summary/Caption (Optional)")
+                            NewsPostFormatType.DEVOTIONAL -> tr("Tema / Pengenalan Singkat (Pilihan)", "Brief summary/Intro (Optional)")
+                            NewsPostFormatType.OTHERS -> tr("Ringkasan Singkat / Kapsyen (Pilihan)", "Brief summary/Caption (Optional)")
                         }
+                    )
+                },
+                placeholder = {
+                    Text(
+                        tr(
+                            "Kosongkan untuk jana automatik daripada kandungan penuh",
+                            "Leave blank to auto-generate preview from full content"
+                        )
                     )
                 },
                 maxLines = 3,
@@ -443,27 +485,18 @@ private fun AdminNewsEditorContent(
                     .testTag("news_summary_input")
             )
 
-            NewsFormatStructuredEditorCard(draft = draft)
-
-            OutlinedTextField(
-                value = draft.bodyContent,
-                onValueChange = { draft.bodyContent = it; draft.validationError = null },
-                label = {
-                    Text(
-                        when (selectedFormat) {
-                            NewsPostFormatType.NEWS_ANNOUNCEMENT -> tr("Isi Lengkap Warta / Pengumuman *", "Full Bulletin / Announcement Content *")
-                            NewsPostFormatType.DEVOTIONAL -> tr("Isi Renungan *", "Devotional Reflection *")
-                            NewsPostFormatType.OTHERS -> tr("Kandungan Siaran *", "Post Content *")
-                        }
-                    )
-                },
-                minLines = 4,
-                maxLines = 9,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("news_content_input")
+            // Mockup Large Tonal Full Content Container with paragraphs + inline images + italic captions
+            NewsFullContentComposerCard(
+                draft = draft,
+                onOpenInsertImageDialog = { target ->
+                    activeInlineImageTarget = target
+                }
             )
+
+            // Post format specific structured details (shown for Devotional and Others)
+            if (selectedFormat != NewsPostFormatType.NEWS_ANNOUNCEMENT) {
+                NewsFormatStructuredEditorCard(draft = draft)
+            }
 
             OutlinedTextField(
                 value = draft.authorName,
@@ -480,7 +513,7 @@ private fun AdminNewsEditorContent(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Text(tr("Kategori", "Category"), style = MaterialTheme.typography.labelLarge)
+            Text(tr("Tag Bahagian", "Section Tag"), style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -497,121 +530,6 @@ private fun AdminNewsEditorContent(
                     )
                 }
             }
-
-            Text(tr("Gambar Sampul", "Cover Image"), style = MaterialTheme.typography.labelLarge)
-            BulletinCoverImage(
-                coverPreset = draft.coverPreset,
-                imageUrl = draft.imageUrl.takeIf { it.isNotBlank() },
-                imageBase64 = draft.imageBase64,
-                contentDescription = tr("Pratonton sampul", "Cover preview"),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(12.dp))
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = { launchNewsPhotoPicker() },
-                    enabled = !draft.isEncodingPhoto,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    if (draft.isEncodingPhoto) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(tr("Galeri Telefon", "Phone Gallery"))
-                }
-                OutlinedButton(
-                    onClick = { openDocumentLauncher.launch(arrayOf("image/*")) },
-                    enabled = !draft.isEncodingPhoto,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.FolderOpen,
-                        contentDescription = tr("Pilih fail gambar", "Choose image file"),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(tr("Fail", "File"))
-                }
-                if (!draft.imageBase64.isNullOrBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            draft.imageBase64 = null
-                            draft.selectedPresetCode = null
-                            draft.photoStatusNote = null
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = tr("Padam foto dimuat naik", "Remove uploaded photo"),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-            if (draft.photoStatusNote != null) {
-                Text(
-                    text = draft.photoStatusNote ?: "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Text(tr("Praset Gambar", "Preset Images"), style = MaterialTheme.typography.labelMedium)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                selectablePresets.forEach { preset ->
-                    val presetCode = preset.resolvedCode()
-                    FilterChip(
-                        selected = draft.selectedPresetCode == presetCode,
-                        onClick = {
-                            draft.selectedPresetCode = presetCode
-                            draft.coverPreset = preset.effectiveCoverPreset()
-                            draft.imageUrl = preset.imageUrl.orEmpty()
-                            draft.imageBase64 = preset.imageBase64
-                            draft.hasCustomCoverChoice = true
-                            draft.photoStatusNote = null
-                        },
-                        leadingIcon = {
-                            BulletinCoverImage(
-                                coverPreset = preset.effectiveCoverPreset(),
-                                imageUrl = preset.imageUrl,
-                                imageBase64 = preset.imageBase64,
-                                contentDescription = preset.localizedLabel(lang),
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                            )
-                        },
-                        label = { Text(preset.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.testTag("news_cover_preset_chip_$presetCode")
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = draft.imageUrl,
-                onValueChange = {
-                    draft.imageUrl = it
-                    draft.selectedPresetCode = null
-                    draft.hasCustomCoverChoice = true
-                    if (it.isNotBlank() && draft.imageBase64 == null) {
-                        draft.coverPreset = CoverPreset.CUSTOM
-                    }
-                },
-                label = { Text(tr("Atau URL Gambar HTTPS (Pilihan)", "Or HTTPS Image URL (Optional)")) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -685,26 +603,28 @@ private fun AdminNewsEditorContent(
                     enabled = !isBusy && !draft.isEncodingPhoto,
                     onClick = {
                         val t = draft.title.trim()
-                        val s = draft.summary.trim()
-                        val b = draft.bodyContent.trim()
                         when {
                             t.isEmpty() -> draft.validationError = AppLanguageManager.tr(
                                 "Tajuk siaran wajib diisi.",
                                 "Post title is required."
                             )
-                            s.isEmpty() -> draft.validationError = AppLanguageManager.tr(
-                                "Ringkasan siaran wajib diisi.",
-                                "Post summary is required."
-                            )
-                            b.isEmpty() -> draft.validationError = AppLanguageManager.tr(
+                            !draft.hasValidContentForSave() -> draft.validationError = AppLanguageManager.tr(
                                 "Isi kandungan wajib diisi.",
                                 "Post content is required."
                             )
+                            draft.totalBase64CharLength() > MAX_NEWS_TOTAL_BASE64_CHARS -> {
+                                draft.validationError = AppLanguageManager.tr(
+                                    "Jumlah saiz foto terlalu besar untuk disimpan. Kurangkan gambar atau gunakan URL.",
+                                    "Total image size exceeds the post limit. Remove some images or use URLs."
+                                )
+                            }
                             else -> {
+                                val structuredContent = draft.buildStructuredContent()
+                                val resolvedSummary = draft.resolvedSummaryForSave()
                                 onSave(
                                     t,
-                                    s,
-                                    draft.buildStructuredContent(),
+                                    resolvedSummary,
+                                    structuredContent,
                                     draft.categoryCode,
                                     draft.authorName,
                                     draft.coverPreset,
@@ -723,6 +643,112 @@ private fun AdminNewsEditorContent(
                 ) {
                     Text(if (isBusy) tr("Menyimpan…", "Saving…") else tr("Simpan", "Save"))
                 }
+            }
+        }
+    }
+
+    if (showHeaderImageDialog) {
+        NewsHeaderImagePickerDialog(
+            draft = draft,
+            selectablePresets = selectablePresets,
+            lang = lang,
+            onPickGallery = { launchNewsPhotoPicker() },
+            onPickFile = { openDocumentLauncher.launch(arrayOf("image/*")) },
+            onDismiss = { showHeaderImageDialog = false }
+        )
+    }
+
+    activeInlineImageTarget?.let { target ->
+        NewsInlineImagePickerDialog(
+            target = target,
+            currentInlineCount = draft.inlineImagesCount(),
+            currentTotalBase64Chars = draft.totalBase64CharLength(),
+            onDismiss = { activeInlineImageTarget = null },
+            onConfirm = { pickedBase64, pickedUrl, caption ->
+                when (target) {
+                    is InlineImageInsertTarget.AtParagraphCursor -> {
+                        draft.insertImageAtParagraphCursor(
+                            paragraphId = target.paragraphId,
+                            cursorPosition = target.cursorPosition,
+                            imageBase64 = pickedBase64,
+                            imageUrl = pickedUrl,
+                            caption = caption
+                        )
+                    }
+                    is InlineImageInsertTarget.NextToRow -> {
+                        draft.addImageNextToRow(
+                            rowId = target.rowId,
+                            imageBase64 = pickedBase64,
+                            imageUrl = pickedUrl,
+                            caption = caption
+                        )
+                    }
+                }
+                activeInlineImageTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun HeaderImageSlotCard(
+    draft: NewsEditorDraftState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier
+            .height(128.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("news_header_image_picker")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            BulletinCoverImage(
+                coverPreset = draft.coverPreset,
+                imageUrl = draft.imageUrl.takeIf { it.isNotBlank() },
+                imageBase64 = draft.imageBase64,
+                contentDescription = tr("Pilih gambar utama", "Select header image"),
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.08f),
+                                Color.Black.copy(alpha = 0.62f)
+                            )
+                        )
+                    )
+            )
+            Column(
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AddPhotoAlternate,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = tr("Gambar utama", "Header image"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2
+                )
             }
         }
     }

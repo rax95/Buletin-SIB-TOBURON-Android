@@ -177,7 +177,7 @@ fun NotificationSettingsCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = tr("Notifikasi Tolak", "Push Notification"),
+                    text = tr("Notifikasi Secara Langsung", "Push Notification"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -185,7 +185,7 @@ fun NotificationSettingsCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = tr("Terima Notifikasi Tolak", "Receive Push Notification"),
+                    text = tr("Terima Notifikasi Secara Langsung", "Receive Push Notification"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -297,7 +297,7 @@ fun PushNotificationOptInDialog(
             ) {
                 Text(
                     text = tr(
-                        "Terima makluman masa nyata setiap kali warta, jadual kegiatan, foto galeri, atau info baharu diterbitkan walaupun aplikasi ditutup.",
+                        "Terima notifikasi secara langsung setiap kali berita, jadual kegiatan, foto galeri, atau info baharu diterbitkan walaupun aplikasi ditutup.",
                         "Receive real-time push alerts whenever new news, event schedules, gallery photos, or info entries are published, even when closed."
                     ),
                     style = MaterialTheme.typography.bodyMedium,

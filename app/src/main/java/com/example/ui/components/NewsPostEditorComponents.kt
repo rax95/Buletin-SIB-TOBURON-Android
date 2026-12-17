@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -31,10 +33,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,7 +51,6 @@ import com.example.data.NewsArticle
 import com.example.data.NewsCategory
 import com.example.data.NewsCoverPresetItem
 import com.example.ui.i18n.AppLanguage
-import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.ExpressiveMotion
@@ -181,11 +184,22 @@ class NewsEditorDraftState(
     defaultAuthorName: String
 ) {
     private val parsedInitial = initial?.let { parseNewsPostFormat(it) }
+    private var nextBlockSeq = 100
 
     var selectedFormat by mutableStateOf(parsedInitial?.formatType ?: initialFormatType)
     var title by mutableStateOf(initial?.title ?: "")
     var summary by mutableStateOf(initial?.summary ?: "")
+    var bodyBlocks by mutableStateOf(
+        parseNewsBodyBlocks(parsedInitial?.body ?: initial?.content ?: "")
+    )
     var bodyContent by mutableStateOf(parsedInitial?.body ?: initial?.content ?: "")
+    var activeParagraphId by mutableStateOf<String?>(
+        bodyBlocks.filterIsInstance<NewsBodyBlock.Paragraph>().firstOrNull()?.id
+    )
+    var activeParagraphCursor by mutableIntStateOf(0)
+    var promptInsertAfterParagraphId by mutableStateOf<String?>(null)
+    var promptAnchorYInBlockPx by mutableStateOf<Float?>(null)
+
     var hasCustomCategoryChoice by mutableStateOf(initial != null)
     var categoryCode by mutableStateOf(
         initial?.category?.takeIf { it.isNotBlank() }
@@ -228,6 +242,180 @@ class NewsEditorDraftState(
     var isEncodingPhoto by mutableStateOf(false)
     var photoStatusNote by mutableStateOf<String?>(null)
 
+    private fun allocateBlockId(prefix: String = "blk"): String = "${prefix}_${nextBlockSeq++}"
+
+    private fun syncEncodedBody() {
+        bodyContent = encodeNewsBodyBlocks(bodyBlocks)
+    }
+
+    fun isCursorBetweenParagraphs(
+        paragraphId: String,
+        text: String,
+        cursorPos: Int
+    ): Boolean {
+        if (text.isBlank()) return false
+        val safe = cursorPos.coerceIn(0, text.length)
+        val charBefore = if (safe > 0) text[safe - 1] else null
+        val charAfter = if (safe < text.length) text[safe] else null
+        if (charBefore == '\n' || charAfter == '\n') {
+            return true
+        }
+        val blockIdx = bodyBlocks.indexOfFirst { it.id == paragraphId }
+        val hasBlockBefore = blockIdx > 0
+        val hasBlockAfter = blockIdx >= 0 && blockIdx < bodyBlocks.lastIndex
+        if (safe == 0 && hasBlockBefore) return true
+        if (safe == text.length && hasBlockAfter) return true
+        return safe == text.length && text.contains('\n')
+    }
+
+    fun handleParagraphTap(paragraphId: String, tappedOffset: Int, tapYPx: Float?) {
+        val para = bodyBlocks.firstOrNull { it.id == paragraphId } as? NewsBodyBlock.Paragraph ?: return
+        val safeCursor = tappedOffset.coerceIn(0, para.text.length)
+        activeParagraphId = paragraphId
+        activeParagraphCursor = safeCursor
+        if (isCursorBetweenParagraphs(paragraphId, para.text, safeCursor)) {
+            promptInsertAfterParagraphId = paragraphId
+            promptAnchorYInBlockPx = tapYPx
+        } else {
+            promptInsertAfterParagraphId = null
+            promptAnchorYInBlockPx = null
+        }
+    }
+
+    fun updateActiveParagraphCursor(paragraphId: String, cursorPos: Int) {
+        val para = bodyBlocks.firstOrNull { it.id == paragraphId } as? NewsBodyBlock.Paragraph ?: return
+        val safeCursor = cursorPos.coerceIn(0, para.text.length)
+        activeParagraphId = paragraphId
+        activeParagraphCursor = safeCursor
+        if (!isCursorBetweenParagraphs(paragraphId, para.text, safeCursor) && promptInsertAfterParagraphId == paragraphId) {
+            promptInsertAfterParagraphId = null
+            promptAnchorYInBlockPx = null
+        }
+    }
+
+    fun updateParagraphText(paragraphId: String, newText: String, cursorPos: Int) {
+        val oldText = (bodyBlocks.firstOrNull { it.id == paragraphId } as? NewsBodyBlock.Paragraph)?.text.orEmpty()
+        bodyBlocks = bodyBlocks.map { block ->
+            if (block is NewsBodyBlock.Paragraph && block.id == paragraphId) {
+                block.copy(text = newText)
+            } else {
+                block
+            }
+        }
+        activeParagraphId = paragraphId
+        activeParagraphCursor = cursorPos.coerceIn(0, newText.length)
+        // When writer adds a new line inside non-empty prose, offer "Add image here?" prompt
+        val addedNewline = newText.count { it == '\n' } > oldText.count { it == '\n' } &&
+            newText.substring(0, activeParagraphCursor).isNotBlank()
+        if (addedNewline) {
+            promptInsertAfterParagraphId = paragraphId
+            promptAnchorYInBlockPx = null
+        } else if (promptInsertAfterParagraphId == paragraphId) {
+            promptInsertAfterParagraphId = null
+            promptAnchorYInBlockPx = null
+        }
+        validationError = null
+        syncEncodedBody()
+    }
+
+    fun insertImageAtParagraphCursor(
+        paragraphId: String,
+        cursorPosition: Int,
+        imageBase64: String?,
+        imageUrl: String?,
+        caption: String
+    ) {
+        val newImage = NewsInlineImage(
+            id = allocateBlockId("img"),
+            imageBase64 = imageBase64?.takeIf { it.isNotBlank() },
+            imageUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() },
+            caption = caption.trim()
+        )
+        val updated = splitParagraphBlockForInlineImage(
+            blocks = bodyBlocks,
+            paragraphId = paragraphId,
+            cursorPosition = cursorPosition,
+            newImage = newImage,
+            nextBlockIdProvider = { allocateBlockId("blk") }
+        )
+        bodyBlocks = updated
+        val insertedRowIdx = updated.indexOfFirst { block ->
+            block is NewsBodyBlock.ImageRow && block.images.any { it.id == newImage.id }
+        }
+        val nextParagraph = if (insertedRowIdx >= 0) {
+            updated.drop(insertedRowIdx + 1).filterIsInstance<NewsBodyBlock.Paragraph>().firstOrNull()
+        } else {
+            updated.filterIsInstance<NewsBodyBlock.Paragraph>().lastOrNull()
+        }
+        if (nextParagraph != null) {
+            activeParagraphId = nextParagraph.id
+            activeParagraphCursor = 0
+        }
+        promptInsertAfterParagraphId = null
+        promptAnchorYInBlockPx = null
+        validationError = null
+        syncEncodedBody()
+    }
+
+    fun addImageNextToRow(
+        rowId: String,
+        imageBase64: String?,
+        imageUrl: String?,
+        caption: String
+    ) {
+        val newImage = NewsInlineImage(
+            id = allocateBlockId("img"),
+            imageBase64 = imageBase64?.takeIf { it.isNotBlank() },
+            imageUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() },
+            caption = caption.trim()
+        )
+        bodyBlocks = addImageNextToRow(
+            blocks = bodyBlocks,
+            rowId = rowId,
+            newImage = newImage
+        )
+        validationError = null
+        syncEncodedBody()
+    }
+
+    fun updateInlineImageCaption(rowId: String, imageId: String, caption: String) {
+        bodyBlocks = updateInlineImageCaptionInBlocks(
+            blocks = bodyBlocks,
+            rowId = rowId,
+            imageId = imageId,
+            newCaption = caption
+        )
+        syncEncodedBody()
+    }
+
+    fun removeInlineImage(rowId: String, imageId: String) {
+        bodyBlocks = removeInlineImageFromBlocks(
+            blocks = bodyBlocks,
+            rowId = rowId,
+            imageId = imageId,
+            fallbackBlockIdProvider = { allocateBlockId("p") }
+        )
+        syncEncodedBody()
+    }
+
+    fun inlineImagesCount(): Int = bodyBlocks
+        .filterIsInstance<NewsBodyBlock.ImageRow>()
+        .sumOf { it.images.size }
+
+    fun totalBase64CharLength(): Int {
+        val coverLen = imageBase64?.length ?: 0
+        val inlineLen = bodyBlocks
+            .filterIsInstance<NewsBodyBlock.ImageRow>()
+            .sumOf { row -> row.images.sumOf { it.imageBase64?.length ?: 0 } }
+        return coverLen + inlineLen
+    }
+
+    fun hasValidContentForSave(): Boolean {
+        val hasText = bodyBlocks.any { it is NewsBodyBlock.Paragraph && it.text.trim().isNotEmpty() }
+        val hasInlineImage = bodyBlocks.any { it is NewsBodyBlock.ImageRow && it.images.any { img -> img.hasVisualSource() } }
+        return hasText || hasInlineImage
+    }
+
     fun switchFormat(
         format: NewsPostFormatType,
         selectableCategories: List<DynamicCategoryItem>,
@@ -248,28 +436,41 @@ class NewsEditorDraftState(
         }
     }
 
-    fun buildStructuredContent(): String = buildStructuredNewsContent(
-        NewsPostStructuredData(
-            formatType = selectedFormat,
-            isStructured = true,
-            highlightTag = highlightTag,
-            eventDateTime = eventDateTime,
-            eventLocation = eventLocation,
-            actionNote = actionNote,
-            scriptureRef = scriptureRef,
-            scriptureQuote = scriptureQuote,
-            keyTakeaway = keyTakeaway,
-            closingPrayer = closingPrayer,
-            topicTag = topicTag,
-            highlightIntro = highlightIntro,
-            keyPoints = keyPointsText
-                .split('\n')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() },
-            footnote = footnote,
-            body = bodyContent.trim()
+    fun resolvedSummaryForSave(): String {
+        val explicit = summary.trim()
+        if (explicit.isNotEmpty()) return explicit
+        return buildAutoNewsSummaryPreview(
+            rawContentOrBody = buildStructuredContent(),
+            fallbackTitle = title
         )
-    )
+    }
+
+    fun buildStructuredContent(): String {
+        val encodedBody = encodeNewsBodyBlocks(bodyBlocks).trim()
+        bodyContent = encodedBody
+        return buildStructuredNewsContent(
+            NewsPostStructuredData(
+                formatType = selectedFormat,
+                isStructured = true,
+                highlightTag = highlightTag,
+                eventDateTime = eventDateTime,
+                eventLocation = eventLocation,
+                actionNote = actionNote,
+                scriptureRef = scriptureRef,
+                scriptureQuote = scriptureQuote,
+                keyTakeaway = keyTakeaway,
+                closingPrayer = closingPrayer,
+                topicTag = topicTag,
+                highlightIntro = highlightIntro,
+                keyPoints = keyPointsText
+                    .split('\n')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() },
+                footnote = footnote,
+                body = encodedBody
+            )
+        )
+    }
 
     companion object {
         fun defaultCategoryFor(
@@ -313,6 +514,7 @@ class NewsEditorDraftState(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewsFormatSelectorRow(
     selectedFormat: NewsPostFormatType,
@@ -320,31 +522,64 @@ fun NewsFormatSelectorRow(
     onSelectFormat: (NewsPostFormatType) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        itemsIndexed(NewsPostFormatType.entries) { _, format ->
+        NewsPostFormatType.entries.forEach { format ->
             val isSelected = selectedFormat == format
-            FilterChip(
-                selected = isSelected,
-                onClick = { onSelectFormat(format) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = format.icon(),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = format.localizedLabel(lang),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
-                },
-                modifier = Modifier.testTag("news_format_tab_${format.code.lowercase()}")
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable { onSelectFormat(format) }
+                    .testTag("news_format_tab_${format.code.lowercase()}")
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    },
+                    border = if (isSelected) {
+                        null
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                    },
+                    modifier = Modifier.heightIn(min = 34.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = format.icon(),
+                            contentDescription = null,
+                            tint = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = format.localizedShortLabel(lang),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -355,6 +590,8 @@ fun NewsFormatStructuredEditorCard(
     modifier: Modifier = Modifier
 ) {
     val selectedFormat = draft.selectedFormat
+    if (selectedFormat == NewsPostFormatType.NEWS_ANNOUNCEMENT) return
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = selectedFormat.containerColor().copy(alpha = 0.24f),
@@ -379,9 +616,9 @@ fun NewsFormatStructuredEditorCard(
                 )
                 Text(
                     text = when (selectedFormat) {
-                        NewsPostFormatType.NEWS_ANNOUNCEMENT -> tr("Format Warta & Pengumuman", "News & Announcement Format")
                         NewsPostFormatType.DEVOTIONAL -> tr("Format Renungan Rohani", "Devotional Format")
                         NewsPostFormatType.OTHERS -> tr("Format Sorotan & Lain-lain", "Spotlight & Others Format")
+                        NewsPostFormatType.NEWS_ANNOUNCEMENT -> ""
                     },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
@@ -390,77 +627,12 @@ fun NewsFormatStructuredEditorCard(
             }
 
             when (selectedFormat) {
-                NewsPostFormatType.NEWS_ANNOUNCEMENT -> NewsAnnouncementStructuredFields(draft)
                 NewsPostFormatType.DEVOTIONAL -> NewsDevotionalStructuredFields(draft)
                 NewsPostFormatType.OTHERS -> NewsOthersStructuredFields(draft)
+                NewsPostFormatType.NEWS_ANNOUNCEMENT -> Unit
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NewsAnnouncementStructuredFields(draft: NewsEditorDraftState) {
-    val quickTags = listOf(
-        tr("Rasmi", "Official"),
-        tr("Penting", "Urgent"),
-        tr("Acara", "Event"),
-        tr("Kemas Kini", "Update")
-    )
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        quickTags.forEach { tagLabel ->
-            FilterChip(
-                selected = draft.highlightTag.equals(tagLabel, ignoreCase = true),
-                onClick = {
-                    draft.highlightTag = if (draft.highlightTag.equals(tagLabel, ignoreCase = true)) "" else tagLabel
-                },
-                label = { Text(tagLabel, style = MaterialTheme.typography.labelSmall) }
-            )
-        }
-    }
-    OutlinedTextField(
-        value = draft.highlightTag,
-        onValueChange = { draft.highlightTag = it },
-        label = { Text(tr("Label Sorotan (Pilihan)", "Highlight Badge (Optional)")) },
-        placeholder = { Text(tr("cth. Rasmi / Penting", "e.g. Official / Urgent")) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_announcement_tag_input")
-    )
-    OutlinedTextField(
-        value = draft.eventDateTime,
-        onValueChange = { draft.eventDateTime = it },
-        label = { Text(tr("Tarikh & Masa (Pilihan)", "Date & Time (Optional)")) },
-        placeholder = { Text(tr("cth. Ahad, 21 Dis • 8:00 AM", "e.g. Sun, 21 Dec • 8:00 AM")) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_announcement_datetime_input")
-    )
-    OutlinedTextField(
-        value = draft.eventLocation,
-        onValueChange = { draft.eventLocation = it },
-        label = { Text(tr("Lokasi / Sasaran Jemaat (Pilihan)", "Location / Audience (Optional)")) },
-        placeholder = { Text(tr("cth. Gereja SIB Toburon Tengah", "e.g. SIB Toburon Sanctuary")) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_announcement_location_input")
-    )
-    OutlinedTextField(
-        value = draft.actionNote,
-        onValueChange = { draft.actionNote = it },
-        label = { Text(tr("Tindakan / Nota Penting (Pilihan)", "Action / Key Note (Optional)")) },
-        placeholder = { Text(tr("cth. Sila sahkan kehadiran sebelum Jumaat", "e.g. Please RSVP by Friday")) },
-        maxLines = 2,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_announcement_action_input")
-    )
 }
 
 @Composable

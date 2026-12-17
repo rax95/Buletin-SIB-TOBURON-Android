@@ -1,8 +1,14 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +39,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,11 +71,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -90,6 +103,8 @@ fun AdminScheduleEditorScreen(
     initial: ChurchSchedule?,
     initialFormatType: ScheduleFormatType = ScheduleFormatType.STANDARD,
     categories: List<DynamicCategoryItem> = ScheduleCategory.defaultCategoryItems(),
+    existingSchedules: List<ChurchSchedule> = emptyList(),
+    memberNames: List<String> = emptyList(),
     isBusy: Boolean,
     onBack: () -> Unit,
     onSave: (
@@ -123,6 +138,8 @@ fun AdminScheduleEditorScreen(
                 initial = initial,
                 initialFormatType = initialFormatType,
                 categories = categories,
+                existingSchedules = existingSchedules,
+                memberNames = memberNames,
                 isBusy = isBusy,
                 isDialogLayout = false,
                 onDismiss = onBack,
@@ -138,6 +155,8 @@ fun AdminScheduleEditorDialog(
     initial: ChurchSchedule?,
     initialFormatType: ScheduleFormatType = ScheduleFormatType.STANDARD,
     categories: List<DynamicCategoryItem> = ScheduleCategory.defaultCategoryItems(),
+    existingSchedules: List<ChurchSchedule> = emptyList(),
+    memberNames: List<String> = emptyList(),
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (
@@ -177,6 +196,8 @@ fun AdminScheduleEditorDialog(
                 initial = initial,
                 initialFormatType = initialFormatType,
                 categories = categories,
+                existingSchedules = existingSchedules,
+                memberNames = memberNames,
                 isBusy = isBusy,
                 isDialogLayout = true,
                 onDismiss = onDismiss,
@@ -193,6 +214,8 @@ private fun AdminScheduleEditorContent(
     initial: ChurchSchedule?,
     initialFormatType: ScheduleFormatType,
     categories: List<DynamicCategoryItem>,
+    existingSchedules: List<ChurchSchedule>,
+    memberNames: List<String>,
     isBusy: Boolean,
     isDialogLayout: Boolean,
     onDismiss: () -> Unit,
@@ -211,7 +234,11 @@ private fun AdminScheduleEditorContent(
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val lang = LocalAppLanguage.current
+    var rememberedRecords by remember(context) {
+        mutableStateOf(ScheduleNameHistoryStore.loadRecords(context))
+    }
     val selectableCategories = remember(categories, initial?.category) {
         val base = categories.ifEmpty { ScheduleCategory.defaultCategoryItems() }
         val existingCode = initial?.category?.trim().orEmpty()
@@ -642,9 +669,43 @@ private fun AdminScheduleEditorContent(
                     .testTag("schedule_location_input")
             )
             if (formatType != ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                var speakerFocused by remember(initial?.id) { mutableStateOf(false) }
+                val speakerSuggestions = remember(
+                    speaker,
+                    rememberedRecords,
+                    existingSchedules,
+                    memberNames
+                ) {
+                    ScheduleNameSuggestionEngine.suggestNames(
+                        currentInput = speaker,
+                        targetRoleKey = SCHEDULE_ROLE_SPEAKER,
+                        rememberedRecords = rememberedRecords,
+                        existingSchedules = existingSchedules,
+                        memberNames = memberNames
+                    )
+                }
+
+                var speakerFieldValue by remember(initial?.id) {
+                    mutableStateOf(
+                        TextFieldValue(
+                            text = speaker,
+                            selection = TextRange(speaker.length)
+                        )
+                    )
+                }
+                if (speakerFieldValue.text != speaker) {
+                    speakerFieldValue = TextFieldValue(
+                        text = speaker,
+                        selection = TextRange(speaker.length)
+                    )
+                }
+
                 OutlinedTextField(
-                    value = speaker,
-                    onValueChange = { speaker = it },
+                    value = speakerFieldValue,
+                    onValueChange = { newVal ->
+                        speakerFieldValue = newVal
+                        speaker = newVal.text
+                    },
                     label = { Text(tr("Pelayan Firman / Penyelaras", "Speaker / Coordinator")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -656,8 +717,30 @@ private fun AdminScheduleEditorContent(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { speakerFocused = it.isFocused }
                         .focusRequester(speakerFocusRequester)
+                        .testTag("schedule_speaker_input")
                 )
+
+                AnimatedVisibility(
+                    visible = speakerFocused && speakerSuggestions.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    ScheduleNameSuggestionsBar(
+                        roleLabel = tr("Pelayan Firman / Penyelaras", "Speaker / Coordinator"),
+                        suggestions = speakerSuggestions,
+                        onSelectSuggestion = { chosenName ->
+                            val updated = ScheduleNameSuggestionEngine.applySuggestedName(speaker, chosenName)
+                            speaker = updated
+                            speakerFieldValue = TextFieldValue(
+                                text = updated,
+                                selection = TextRange(updated.length)
+                            )
+                        },
+                        modifier = Modifier.testTag("schedule_speaker_suggestions")
+                    )
+                }
             }
             if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
                 val orderedFields = remember { IbadahAhadSibttField.entries }
@@ -667,6 +750,8 @@ private fun AdminScheduleEditorContent(
                 val fullWidthFields = remember {
                     IbadahAhadSibttField.entries.filter { it.isMultiline }
                 }
+                var focusedSibttField by remember(initial?.id) { mutableStateOf<IbadahAhadSibttField?>(null) }
+
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -698,6 +783,13 @@ private fun AdminScheduleEditorContent(
                                         validationError = null
                                     },
                                     focusRequester = sibttFocusRequesters.getValue(field),
+                                    onFocusChanged = { focused ->
+                                        if (focused) {
+                                            focusedSibttField = field
+                                        } else if (focusedSibttField == field) {
+                                            focusedSibttField = null
+                                        }
+                                    },
                                     imeAction = ImeAction.Next,
                                     onImeAction = {
                                         nextField?.let { sibttFocusRequesters[it]?.requestFocus() }
@@ -711,6 +803,48 @@ private fun AdminScheduleEditorContent(
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
+
+                        val activeRowField = focusedSibttField?.takeIf { it in rowFields }
+                        val rowSuggestions = remember(
+                            activeRowField,
+                            activeRowField?.let { sibttValues[it].orEmpty() },
+                            rememberedRecords,
+                            existingSchedules,
+                            memberNames
+                        ) {
+                            if (activeRowField == null) {
+                                emptyList()
+                            } else {
+                                ScheduleNameSuggestionEngine.suggestNames(
+                                    currentInput = sibttValues[activeRowField].orEmpty(),
+                                    targetRoleKey = activeRowField.name,
+                                    rememberedRecords = rememberedRecords,
+                                    existingSchedules = existingSchedules,
+                                    memberNames = memberNames
+                                )
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = activeRowField != null && rowSuggestions.isNotEmpty(),
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            if (activeRowField != null) {
+                                ScheduleNameSuggestionsBar(
+                                    roleLabel = activeRowField.label,
+                                    suggestions = rowSuggestions,
+                                    onSelectSuggestion = { chosenName ->
+                                        val currentVal = sibttValues[activeRowField].orEmpty()
+                                        sibttValues[activeRowField] = ScheduleNameSuggestionEngine.applySuggestedName(
+                                            currentInput = currentVal,
+                                            suggestedName = chosenName
+                                        )
+                                        validationError = null
+                                    },
+                                    modifier = Modifier.testTag("sibtt_name_suggestions_bar")
+                                )
+                            }
+                        }
                     }
 
                     fullWidthFields.forEach { field ->
@@ -722,6 +856,11 @@ private fun AdminScheduleEditorContent(
                                 validationError = null
                             },
                             focusRequester = sibttFocusRequesters.getValue(field),
+                            onFocusChanged = { focused ->
+                                if (focused) {
+                                    focusedSibttField = null
+                                }
+                            },
                             imeAction = ImeAction.Default,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -879,10 +1018,22 @@ private fun AdminScheduleEditorContent(
                                 "Keterangan kegiatan terlalu panjang (maks $MAX_SCHEDULE_DESCRIPTION_LENGTH aksara).",
                                 "Event details are too long (max $MAX_SCHEDULE_DESCRIPTION_LENGTH characters)."
                             )
-                            else -> onSave(
-                                t, d, categoryCode, dt, tm, loc, resolvedSpeaker, recurring, published, pinned,
-                                initial != null && initial.published && published && notifyOnUpdate
-                            )
+                            else -> {
+                                if (formatType == ScheduleFormatType.IBADAH_AHAD_SIBTT) {
+                                    ScheduleNameHistoryStore.recordIbadahAhadEntries(context, sibttValues)
+                                } else if (resolvedSpeaker.isNotBlank()) {
+                                    ScheduleNameHistoryStore.recordNamesForRole(
+                                        context = context,
+                                        roleKey = SCHEDULE_ROLE_SPEAKER,
+                                        rawInput = resolvedSpeaker
+                                    )
+                                }
+                                rememberedRecords = ScheduleNameHistoryStore.loadRecords(context)
+                                onSave(
+                                    t, d, categoryCode, dt, tm, loc, resolvedSpeaker, recurring, published, pinned,
+                                    initial != null && initial.published && published && notifyOnUpdate
+                                )
+                            }
                         }
                     },
                     modifier = Modifier
@@ -982,11 +1133,125 @@ private fun AdminScheduleEditorContent(
 }
 
 @Composable
+private fun ScheduleNameSuggestionsBar(
+    roleLabel: String,
+    suggestions: List<ScheduleNameSuggestion>,
+    onSelectSuggestion: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = tr("Cadangan berkaitan", "Related suggestions") + " • $roleLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = tr("Ketik untuk isi", "Tap to fill"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                suggestions.forEachIndexed { index, item ->
+                    val isRoleMatched = item.source == NameSuggestionSource.ROLE_HISTORY
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isRoleMatched) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isRoleMatched) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelectSuggestion(item.name) }
+                            .testTag("schedule_name_suggestion_$index")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (item.source) {
+                                    NameSuggestionSource.ROLE_HISTORY,
+                                    NameSuggestionSource.SCHEDULE_HISTORY -> Icons.Filled.History
+                                    NameSuggestionSource.MEMBER_DIRECTORY -> Icons.Filled.Person
+                                },
+                                contentDescription = null,
+                                tint = if (isRoleMatched) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isRoleMatched) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isRoleMatched) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun IbadahAhadGridInputBox(
     field: IbadahAhadSibttField,
     value: String,
     onValueChange: (String) -> Unit,
     focusRequester: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit = {},
     imeAction: ImeAction = if (field.isMultiline) ImeAction.Default else ImeAction.Next,
     onImeAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1031,9 +1296,27 @@ private fun IbadahAhadGridInputBox(
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
+                    var fieldValue by remember(field) {
+                        mutableStateOf(
+                            TextFieldValue(
+                                text = value,
+                                selection = TextRange(value.length)
+                            )
+                        )
+                    }
+                    if (fieldValue.text != value) {
+                        fieldValue = TextFieldValue(
+                            text = value,
+                            selection = TextRange(value.length)
+                        )
+                    }
+
                     BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
+                        value = fieldValue,
+                        onValueChange = { newVal ->
+                            fieldValue = newVal
+                            onValueChange(newVal.text)
+                        },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Medium
@@ -1068,6 +1351,7 @@ private fun IbadahAhadGridInputBox(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { onFocusChanged(it.isFocused) }
                             .focusRequester(focusRequester)
                             .testTag("sibtt_field_${field.name.lowercase()}")
                     )

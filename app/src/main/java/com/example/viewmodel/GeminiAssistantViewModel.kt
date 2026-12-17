@@ -13,6 +13,8 @@ import com.example.data.InfoEntry
 import com.example.data.NewsArticle
 import com.example.data.ParsedDiscussionDocument
 import com.example.data.PedomanDevotional
+import com.example.ui.components.extractReadableNewsContent
+import com.example.ui.components.resolveNewsSummaryPreview
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.google.firebase.Firebase
@@ -521,14 +523,16 @@ class GeminiAssistantViewModel : ViewModel() {
         }
         val appLang = AppLanguageManager.current()
         val targetLanguageLabel = if (appLang == AppLanguage.EN) "English" else "Bahasa Melayu"
+        val readableContent = extractReadableNewsContent(article)
+        val previewSummary = resolveNewsSummaryPreview(article)
         val prompt = when (mode) {
             ArticleAiMode.SUMMARY -> """
                 Summarize the following church bulletin article into 3-4 concise bullet points in $targetLanguageLabel.
                 Include any dates, times, locations, or action items mentioned.
 
                 Title: ${article.title}
-                Summary: ${article.summary}
-                Content: ${article.content}
+                Summary: $previewSummary
+                Content: $readableContent
             """.trimIndent()
 
             ArticleAiMode.TRANSLATE -> """
@@ -538,8 +542,8 @@ class GeminiAssistantViewModel : ViewModel() {
                 Preserve formatting, dates, names, and links cleanly.
 
                 Title: ${article.title}
-                Summary: ${article.summary}
-                Content: ${article.content}
+                Summary: $previewSummary
+                Content: $readableContent
             """.trimIndent()
         }
 
@@ -1087,7 +1091,7 @@ class GeminiAssistantViewModel : ViewModel() {
         if (recentNews.isNotEmpty()) {
             sb.appendLine("Latest Church News:")
             recentNews.forEach { n ->
-                sb.appendLine("- ${n.title}: ${n.summary.ifBlank { n.content.take(180) }}")
+                sb.appendLine("- ${n.title}: ${n.summary.ifBlank { extractReadableNewsContent(n).take(180) }}")
             }
         }
         val upcomingSchedules = schedules.filter { it.published }.take(8)

@@ -66,7 +66,8 @@ class InTabEditorsTest {
         composeRule.onNodeWithTag("news_format_structured_card_others").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("news_format_tab_news_announcement").performScrollTo().performClick()
-        composeRule.onNodeWithTag("news_format_structured_card_news_announcement").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("news_format_structured_card_news_announcement").assertDoesNotExist()
+        composeRule.onNodeWithTag("add_inline_image_button").assertDoesNotExist()
 
         // Back button invokes onBack
         composeRule.onNodeWithTag("news_editor_back_button").performClick()

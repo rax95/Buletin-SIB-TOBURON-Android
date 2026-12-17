@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,12 +11,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +31,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
@@ -38,12 +45,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -51,6 +63,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.CoverPreset
 import com.example.data.NewsArticle
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
@@ -375,52 +390,48 @@ fun NewsDetailFormattedContent(
                     )
                 }
 
-                // Editorial Lead Deck with sharp left accent rail
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                        LinkifiedText(
-                            text = article.summary,
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = summaryWeight,
-                            style = MaterialTheme.typography.bodyLarge.copy(
+                if (article.summary.isNotBlank()) {
+                    // Editorial Lead Deck with sharp left accent rail
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            LinkifiedText(
+                                text = article.summary,
                                 fontFamily = FontFamily.SansSerif,
-                                fontSize = (16f * fontScale).sp,
-                                lineHeight = (24f * fontScale).sp,
-                                fontWeight = summaryWeight
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(14.dp)
-                                .testTag("news_detail_summary_text")
-                        )
+                                fontWeight = summaryWeight,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = (16f * fontScale).sp,
+                                    lineHeight = (24f * fontScale).sp,
+                                    fontWeight = summaryWeight
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(14.dp)
+                                    .testTag("news_detail_summary_text")
+                            )
+                        }
                     }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                LinkifiedText(
-                    text = parsed.body.ifBlank { article.content },
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = contentWeight,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = (17f * fontScale).sp,
-                        lineHeight = (27f * fontScale).sp,
-                        fontWeight = contentWeight
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                NewsBodyRichContentRenderer(
+                    rawBody = parsed.body.ifBlank { article.content },
+                    fontScale = fontScale,
+                    contentWeight = contentWeight,
+                    lineHeightSp = 27f * fontScale,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("news_detail_content_text")
@@ -529,43 +540,39 @@ fun NewsDetailFormattedContent(
                     }
                 }
 
-                // Contemplative Theme Intro
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    LinkifiedText(
-                        text = article.summary,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = summaryWeight,
-                        style = MaterialTheme.typography.bodyLarge.copy(
+                if (article.summary.isNotBlank()) {
+                    // Contemplative Theme Intro
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        LinkifiedText(
+                            text = article.summary,
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = (15.5f * fontScale).sp,
-                            lineHeight = (23.5f * fontScale).sp,
-                            fontWeight = summaryWeight
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(14.dp)
-                            .testTag("news_detail_summary_text")
-                    )
+                            fontWeight = summaryWeight,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = (15.5f * fontScale).sp,
+                                lineHeight = (23.5f * fontScale).sp,
+                                fontWeight = summaryWeight
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(14.dp)
+                                .testTag("news_detail_summary_text")
+                        )
+                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
                 // Main Reflection Body
-                LinkifiedText(
-                    text = parsed.body.ifBlank { article.content },
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = contentWeight,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = (17f * fontScale).sp,
-                        lineHeight = (28f * fontScale).sp,
-                        fontWeight = contentWeight
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                NewsBodyRichContentRenderer(
+                    rawBody = parsed.body.ifBlank { article.content },
+                    fontScale = fontScale,
+                    contentWeight = contentWeight,
+                    lineHeightSp = 28f * fontScale,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("news_detail_content_text")
@@ -719,27 +726,29 @@ fun NewsDetailFormattedContent(
                     }
                 }
 
-                // Summary Lead
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    LinkifiedText(
-                        text = article.summary,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = summaryWeight,
-                        style = MaterialTheme.typography.bodyLarge.copy(
+                if (article.summary.isNotBlank()) {
+                    // Summary Lead
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        LinkifiedText(
+                            text = article.summary,
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = (16f * fontScale).sp,
-                            lineHeight = (24f * fontScale).sp,
-                            fontWeight = summaryWeight
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .padding(14.dp)
-                            .testTag("news_detail_summary_text")
-                    )
+                            fontWeight = summaryWeight,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = (16f * fontScale).sp,
+                                lineHeight = (24f * fontScale).sp,
+                                fontWeight = summaryWeight
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .padding(14.dp)
+                                .testTag("news_detail_summary_text")
+                        )
+                    }
                 }
 
                 // Key Highlights Numbered Bento Block
@@ -802,17 +811,11 @@ fun NewsDetailFormattedContent(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                LinkifiedText(
-                    text = parsed.body.ifBlank { article.content },
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = contentWeight,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = (17f * fontScale).sp,
-                        lineHeight = (27f * fontScale).sp,
-                        fontWeight = contentWeight
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                NewsBodyRichContentRenderer(
+                    rawBody = parsed.body.ifBlank { article.content },
+                    fontScale = fontScale,
+                    contentWeight = contentWeight,
+                    lineHeightSp = 27f * fontScale,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("news_detail_content_text")
@@ -986,6 +989,191 @@ private fun AnnouncementBriefRow(
                     fontWeight = FontWeight.SemiBold
                 ),
                 color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+fun NewsBodyRichContentRenderer(
+    rawBody: String,
+    fontScale: Float,
+    contentWeight: FontWeight,
+    lineHeightSp: Float,
+    modifier: Modifier = Modifier
+) {
+    val blocks = remember(rawBody) { parseNewsBodyBlocks(rawBody) }
+    var zoomedImage by remember { mutableStateOf<NewsInlineImage?>(null) }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier
+    ) {
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is NewsBodyBlock.Paragraph -> {
+                    if (block.text.isNotBlank()) {
+                        LinkifiedText(
+                            text = block.text,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = contentWeight,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = (17f * fontScale).sp,
+                                lineHeight = lineHeightSp.sp,
+                                fontWeight = contentWeight
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("news_detail_paragraph_$index")
+                        )
+                    }
+                }
+
+                is NewsBodyBlock.ImageRow -> {
+                    if (block.images.size == 1) {
+                        val img = block.images.first()
+                        NewsInlineFigure(
+                            image = img,
+                            fontScale = fontScale,
+                            isSideBySide = false,
+                            onImageClick = { zoomedImage = img },
+                            modifier = Modifier
+                                .fillMaxWidth(0.76f)
+                                .widthIn(max = 360.dp)
+                                .testTag("news_detail_image_row_$index")
+                        )
+                    } else if (block.images.size >= 2) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("news_detail_image_row_$index")
+                        ) {
+                            block.images.forEach { img ->
+                                NewsInlineFigure(
+                                    image = img,
+                                    fontScale = fontScale,
+                                    isSideBySide = true,
+                                    onImageClick = { zoomedImage = img },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    zoomedImage?.let { activeImg ->
+        Dialog(
+            onDismissRequest = { zoomedImage = null },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp)
+                    ) {
+                        BulletinCoverImage(
+                            coverPreset = CoverPreset.CUSTOM,
+                            imageUrl = activeImg.imageUrl,
+                            imageBase64 = activeImg.imageBase64,
+                            contentDescription = activeImg.caption.ifBlank { tr("Gambar artikel", "Article photo") },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .heightIn(max = 540.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+                        if (activeImg.caption.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = activeImg.caption,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontStyle = FontStyle.Italic
+                                ),
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { zoomedImage = null },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = tr("Tutup pratonton gambar", "Close image preview"),
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsInlineFigure(
+    image: NewsInlineImage,
+    fontScale: Float,
+    isSideBySide: Boolean,
+    onImageClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onImageClick)
+        ) {
+            BulletinCoverImage(
+                coverPreset = CoverPreset.CUSTOM,
+                imageUrl = image.imageUrl,
+                imageBase64 = image.imageBase64,
+                contentDescription = image.caption.ifBlank { tr("Gambar dalam kandungan", "Inline content photo") },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(if (isSideBySide) 1.25f else 1.48f)
+            )
+        }
+        if (image.caption.isNotBlank()) {
+            Text(
+                text = image.caption,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontStyle = FontStyle.Italic,
+                    fontSize = ((if (isSideBySide) 13f else 14f) * fontScale).sp,
+                    lineHeight = ((if (isSideBySide) 18f else 20f) * fontScale).sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("news_detail_image_caption_${image.id}")
             )
         }
     }

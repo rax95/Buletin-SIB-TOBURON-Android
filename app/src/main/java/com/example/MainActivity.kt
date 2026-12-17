@@ -1695,10 +1695,18 @@ private fun BuletinMainShell(
                                 modifier = Modifier.fillMaxSize()
                             ) { editingInTab ->
                                 if (editingInTab && currentUser != null) {
+                                    val existingSchedulesList = (schedulesState as? UiState.Success)?.data.orEmpty()
+                                    val congregationMemberNames = remember(membersState) {
+                                        (membersState as? UiState.Success)?.data
+                                            ?.mapNotNull { it.fullName.trim().takeIf { name -> name.isNotBlank() } }
+                                            .orEmpty()
+                                    }
                                     AdminScheduleEditorScreen(
                                         initial = editingSchedule,
                                         initialFormatType = scheduleFormatToCreate,
                                         categories = scheduleCategories,
+                                        existingSchedules = existingSchedulesList,
+                                        memberNames = congregationMemberNames,
                                         isBusy = isBusy,
                                         onBack = { showScheduleEditor = false },
                                         onSave = { title, desc, catCode, date, time, loc, speaker, recurring, published, pinned, notifyOnUpdate ->
