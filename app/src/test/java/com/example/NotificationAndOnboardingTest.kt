@@ -90,13 +90,17 @@ class NotificationAndOnboardingTest {
     }
 
     @Test
-    fun `gallery and info notification toggles filter alert delivery properly`() {
+    fun `gallery, info, and discussion notification toggles filter alert delivery properly`() {
+        assertTrue(BulletinNotificationManager.isDiscussionNotificationsEnabled(context))
+        assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_DISCUSSION))
+
         BulletinNotificationManager.savePreferences(
             context = context,
             newsEnabled = true,
             schedulesEnabled = false,
             galleryEnabled = true,
             infoEnabled = false,
+            discussionsEnabled = true,
             masterEnabled = true,
             optedOut = false
         )
@@ -105,14 +109,49 @@ class NotificationAndOnboardingTest {
         assertFalse(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_SCHEDULE))
         assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_GALLERY))
         assertFalse(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_INFO))
+        assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_DISCUSSION))
         assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_APP_UPDATE))
+
+        BulletinNotificationManager.savePreferences(
+            context = context,
+            newsEnabled = true,
+            schedulesEnabled = true,
+            galleryEnabled = true,
+            infoEnabled = true,
+            discussionsEnabled = false,
+            masterEnabled = true,
+            optedOut = false
+        )
+        assertFalse(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_DISCUSSION))
+
+        BulletinNotificationManager.optInPushNotifications(context = context, isAdmin = false)
+        assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_DISCUSSION))
+
+        BulletinNotificationManager.savePreferences(
+            context = context,
+            newsEnabled = true,
+            schedulesEnabled = true,
+            galleryEnabled = true,
+            infoEnabled = true,
+            discussionsEnabled = true,
+            adminMembersEnabled = false,
+            masterEnabled = true,
+            optedOut = false
+        )
+        assertFalse(BulletinNotificationManager.isAdminMemberNotificationsEnabled(context))
+        assertFalse(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_MEMBER_REGISTERED))
+        assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_NEWS))
+
+        BulletinNotificationManager.optInPushNotifications(context = context, isAdmin = true)
+        assertTrue(BulletinNotificationManager.isAlertEnabledForType(context, BulletinNotificationManager.TYPE_MEMBER_REGISTERED))
 
         assertFalse(
             BulletinNotificationManager.anyPublicCategoryEnabled(
                 newsEnabled = false,
                 schedulesEnabled = false,
                 galleryEnabled = false,
-                infoEnabled = false
+                infoEnabled = false,
+                discussionsEnabled = false
             )
         )
         assertTrue(
@@ -121,6 +160,15 @@ class NotificationAndOnboardingTest {
                 schedulesEnabled = false,
                 galleryEnabled = false,
                 infoEnabled = true
+            )
+        )
+        assertTrue(
+            BulletinNotificationManager.anyPublicCategoryEnabled(
+                newsEnabled = false,
+                schedulesEnabled = false,
+                galleryEnabled = false,
+                infoEnabled = false,
+                discussionsEnabled = true
             )
         )
     }

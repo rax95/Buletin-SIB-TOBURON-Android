@@ -13,11 +13,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -42,7 +39,6 @@ import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,7 +64,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,8 +81,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.CoverPreset
 import com.example.data.ImageUtils
-import com.example.data.NewsCoverPresetItem
-import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.tr
 import kotlinx.coroutines.launch
@@ -112,6 +105,7 @@ fun NewsFullContentComposerCard(
 ) {
     val selectedFormat = draft.selectedFormat
     val blocks = draft.bodyBlocks
+    var zoomedEditorImage by remember { mutableStateOf<NewsInlineImage?>(null) }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,6 +204,9 @@ fun NewsFullContentComposerCard(
                                 onCaptionChange = { imageId, caption ->
                                     draft.updateInlineImageCaption(block.id, imageId, caption)
                                 },
+                                onImageClick = { img ->
+                                    zoomedEditorImage = img
+                                },
                                 onRemoveImage = { imageId ->
                                     draft.removeInlineImage(block.id, imageId)
                                 },
@@ -224,6 +221,15 @@ fun NewsFullContentComposerCard(
                 }
             }
         }
+    }
+
+    zoomedEditorImage?.let { activeImg ->
+        ZoomableNewsImageDialog(
+            imageUrl = activeImg.imageUrl,
+            imageBase64 = activeImg.imageBase64,
+            caption = activeImg.caption,
+            onDismiss = { zoomedEditorImage = null }
+        )
     }
 }
 
@@ -419,6 +425,7 @@ private fun NewsParagraphBlockEditor(
 private fun NewsInlineImageRowEditor(
     rowBlock: NewsBodyBlock.ImageRow,
     onCaptionChange: (imageId: String, caption: String) -> Unit,
+    onImageClick: (NewsInlineImage) -> Unit,
     onRemoveImage: (imageId: String) -> Unit,
     onAddImageNextToRow: () -> Unit
 ) {
@@ -436,6 +443,7 @@ private fun NewsInlineImageRowEditor(
                 image = img,
                 isSideBySide = false,
                 onCaptionChange = { onCaptionChange(img.id, it) },
+                onImageClick = { onImageClick(img) },
                 onRemove = { onRemoveImage(img.id) },
                 modifier = Modifier
                     .fillMaxWidth(0.76f)
@@ -452,6 +460,7 @@ private fun NewsInlineImageRowEditor(
                         image = img,
                         isSideBySide = true,
                         onCaptionChange = { onCaptionChange(img.id, it) },
+                        onImageClick = { onImageClick(img) },
                         onRemove = { onRemoveImage(img.id) },
                         modifier = Modifier.weight(1f)
                     )
@@ -486,6 +495,7 @@ private fun NewsInlineEditableFigure(
     image: NewsInlineImage,
     isSideBySide: Boolean,
     onCaptionChange: (String) -> Unit,
+    onImageClick: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -515,16 +525,15 @@ private fun NewsInlineEditableFigure(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onImageClick)
+                .testTag("editor_inline_image_clickable_${image.id}")
         ) {
-            BulletinCoverImage(
+            BulletinOriginalRatioImage(
                 coverPreset = CoverPreset.CUSTOM,
                 imageUrl = image.imageUrl,
                 imageBase64 = image.imageBase64,
                 contentDescription = image.caption.ifBlank { tr("Pratonton gambar artikel", "Inline image preview") },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(if (isSideBySide) 1.25f else 1.48f)
+                modifier = Modifier.fillMaxWidth()
             )
 
             Surface(
@@ -603,7 +612,6 @@ fun NewsInlineImagePickerDialog(
     val scope = rememberCoroutineScope()
 
     var pickedBase64 by remember { mutableStateOf<String?>(null) }
-    var urlText by remember { mutableStateOf("") }
     var captionText by remember { mutableStateOf("") }
     var isEncoding by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
@@ -625,12 +633,11 @@ fun NewsInlineImagePickerDialog(
                 val projected = currentTotalBase64Chars + encoded.base64.length
                 if (projected > MAX_NEWS_TOTAL_BASE64_CHARS) {
                     localError = AppLanguageManager.tr(
-                        "Had saiz jumlah foto artikel telah dicapai. Gunakan URL gambar atau padam foto lain.",
-                        "Article total photo size limit reached. Use an image URL or remove another photo."
+                        "Had saiz jumlah foto artikel telah dicapai. Padam atau tukar foto lain.",
+                        "Article total photo size limit reached. Remove or replace another photo."
                     )
                 } else {
                     pickedBase64 = encoded.base64
-                    urlText = ""
                     statusNote = AppLanguageManager.tr(
                         "Foto dimuatkan (${encoded.sizeKb} KB • ${encoded.width}×${encoded.height})",
                         "Photo ready (${encoded.sizeKb} KB • ${encoded.width}×${encoded.height})"
@@ -715,15 +722,15 @@ fun NewsInlineImagePickerDialog(
                     }
                 }
 
-                if (!pickedBase64.isNullOrBlank() || urlText.trim().startsWith("http")) {
-                    BulletinCoverImage(
+                if (!pickedBase64.isNullOrBlank()) {
+                    BulletinOriginalRatioImage(
                         coverPreset = CoverPreset.CUSTOM,
-                        imageUrl = urlText.trim().takeIf { it.isNotBlank() },
+                        imageUrl = null,
                         imageBase64 = pickedBase64,
                         contentDescription = captionText.ifBlank { tr("Pratonton gambar baharu", "New image preview") },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(150.dp)
+                            .heightIn(max = 260.dp)
                             .clip(RoundedCornerShape(14.dp))
                     )
                 }
@@ -767,20 +774,6 @@ fun NewsInlineImagePickerDialog(
                 }
 
                 OutlinedTextField(
-                    value = urlText,
-                    onValueChange = {
-                        urlText = it
-                        if (it.isNotBlank()) pickedBase64 = null
-                        localError = null
-                    },
-                    label = { Text(tr("Atau URL Gambar HTTPS (Pilihan)", "Or HTTPS Image URL (Optional)")) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("inline_image_url_input")
-                )
-
-                OutlinedTextField(
                     value = captionText,
                     onValueChange = { captionText = it },
                     label = { Text(tr("Kapsyen Condong (Pilihan)", "Italic Caption (Optional)")) },
@@ -815,7 +808,6 @@ fun NewsInlineImagePickerDialog(
                     Button(
                         enabled = !isEncoding,
                         onClick = {
-                            val cleanUrl = urlText.trim().takeIf { it.isNotBlank() }
                             when {
                                 currentInlineCount >= MAX_TOTAL_INLINE_IMAGES -> {
                                     localError = AppLanguageManager.tr(
@@ -823,14 +815,14 @@ fun NewsInlineImagePickerDialog(
                                         "Maximum $MAX_TOTAL_INLINE_IMAGES inline images allowed per post."
                                     )
                                 }
-                                pickedBase64.isNullOrBlank() && cleanUrl == null -> {
+                                pickedBase64.isNullOrBlank() -> {
                                     localError = AppLanguageManager.tr(
-                                        "Sila pilih gambar daripada peranti atau masukkan URL gambar.",
-                                        "Please pick an image from your device or enter an image URL."
+                                        "Sila pilih gambar daripada galeri atau fail peranti.",
+                                        "Please pick an image from your gallery or device files."
                                     )
                                 }
                                 else -> {
-                                    onConfirm(pickedBase64, cleanUrl, captionText.trim())
+                                    onConfirm(pickedBase64, null, captionText.trim())
                                 }
                             }
                         },
@@ -846,16 +838,14 @@ fun NewsInlineImagePickerDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewsHeaderImagePickerDialog(
     draft: NewsEditorDraftState,
-    selectablePresets: List<NewsCoverPresetItem>,
-    lang: AppLanguage,
     onPickGallery: () -> Unit,
     onPickFile: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val hasHeaderImage = draft.hasHeaderImage()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -912,16 +902,61 @@ fun NewsHeaderImagePickerDialog(
                     }
                 }
 
-                BulletinCoverImage(
-                    coverPreset = draft.coverPreset,
-                    imageUrl = draft.imageUrl.takeIf { it.isNotBlank() },
-                    imageBase64 = draft.imageBase64,
-                    contentDescription = tr("Pratonton gambar utama", "Header image preview"),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                )
+                if (hasHeaderImage) {
+                    BulletinOriginalRatioImage(
+                        coverPreset = CoverPreset.CUSTOM,
+                        imageUrl = draft.imageUrl.trim().takeIf { it.isNotBlank() },
+                        imageBase64 = draft.imageBase64,
+                        contentDescription = tr("Pratonton gambar utama", "Header image preview"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = draft.selectedFormat.containerColor().copy(alpha = 0.42f),
+                        border = BorderStroke(
+                            1.dp,
+                            draft.selectedFormat.accentColor().copy(alpha = 0.30f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("news_header_title_preview")
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Text(
+                                text = tr("PRATONTON PENGEPALA TAJUK", "TITLE HEADER PREVIEW"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = draft.selectedFormat.accentColor()
+                            )
+                            Text(
+                                text = draft.title.trim().ifBlank {
+                                    tr(
+                                        "Tajuk siaran anda akan menjadi pengepala",
+                                        "Your post title will become the header"
+                                    )
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = tr(
+                                    "Tiada gambar dipilih. Muat naik gambar daripada galeri atau fail, atau biarkan kosong untuk menjadikan tajuk sebagai pengepala.",
+                                    "No header image chosen. Upload an image from gallery or files, or leave blank to use the Title as header."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
@@ -930,6 +965,7 @@ fun NewsHeaderImagePickerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
+                            .testTag("news_header_gallery_button")
                     ) {
                         if (draft.isEncodingPhoto) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -942,7 +978,9 @@ fun NewsHeaderImagePickerDialog(
                     OutlinedButton(
                         onClick = onPickFile,
                         enabled = !draft.isEncodingPhoto,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("news_header_file_button")
                     ) {
                         Icon(
                             Icons.Filled.FolderOpen,
@@ -952,18 +990,23 @@ fun NewsHeaderImagePickerDialog(
                         Spacer(Modifier.width(4.dp))
                         Text(tr("Fail", "File"))
                     }
-                    if (!draft.imageBase64.isNullOrBlank()) {
+                    if (hasHeaderImage) {
                         OutlinedButton(
                             onClick = {
                                 draft.imageBase64 = null
+                                draft.imageUrl = ""
+                                draft.coverPreset = CoverPreset.CUSTOM
                                 draft.selectedPresetCode = null
+                                draft.hasCustomCoverChoice = false
                                 draft.photoStatusNote = null
                             },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("news_header_image_clear_button")
                         ) {
                             Icon(
                                 Icons.Filled.Delete,
-                                contentDescription = tr("Padam foto dimuat naik", "Remove uploaded photo"),
+                                contentDescription = tr("Padam gambar utama", "Clear header image"),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -977,55 +1020,6 @@ fun NewsHeaderImagePickerDialog(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-
-                Text(tr("Praset Gambar", "Preset Images"), style = MaterialTheme.typography.labelMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    selectablePresets.forEach { preset ->
-                        val presetCode = preset.resolvedCode()
-                        FilterChip(
-                            selected = draft.selectedPresetCode == presetCode,
-                            onClick = {
-                                draft.selectedPresetCode = presetCode
-                                draft.coverPreset = preset.effectiveCoverPreset()
-                                draft.imageUrl = preset.imageUrl.orEmpty()
-                                draft.imageBase64 = preset.imageBase64
-                                draft.hasCustomCoverChoice = true
-                                draft.photoStatusNote = null
-                            },
-                            leadingIcon = {
-                                BulletinCoverImage(
-                                    coverPreset = preset.effectiveCoverPreset(),
-                                    imageUrl = preset.imageUrl,
-                                    imageBase64 = preset.imageBase64,
-                                    contentDescription = preset.localizedLabel(lang),
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                )
-                            },
-                            label = { Text(preset.localizedLabel(lang), style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("news_cover_preset_chip_$presetCode")
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = draft.imageUrl,
-                    onValueChange = {
-                        draft.imageUrl = it
-                        draft.selectedPresetCode = null
-                        draft.hasCustomCoverChoice = true
-                        if (it.isNotBlank() && draft.imageBase64 == null) {
-                            draft.coverPreset = CoverPreset.CUSTOM
-                        }
-                    },
-                    label = { Text(tr("Atau URL Gambar HTTPS (Pilihan)", "Or HTTPS Image URL (Optional)")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Row(

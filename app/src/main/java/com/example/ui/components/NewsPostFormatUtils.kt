@@ -520,6 +520,60 @@ fun resolveNewsSummaryPreview(article: NewsArticle, maxChars: Int = 150): String
     }
 }
 
+fun buildNewsFullContentExcerpt(article: NewsArticle, maxChars: Int = 200): String {
+    val parsed = parseNewsPostFormat(article)
+    val bodySource = if (parsed.isStructured) parsed.body else article.content
+    val blocks = parseNewsBodyBlocks(bodySource)
+
+    val paragraphText = blocks
+        .filterIsInstance<NewsBodyBlock.Paragraph>()
+        .map { it.text.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(" ")
+
+    val structuredFallback = if (paragraphText.isBlank() && parsed.isStructured) {
+        listOf(
+            parsed.highlightIntro,
+            parsed.scriptureQuote,
+            parsed.keyTakeaway,
+            parsed.keyPoints.joinToString(" "),
+            parsed.closingPrayer,
+            parsed.footnote
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+    } else {
+        ""
+    }
+
+    val captionFallback = if (paragraphText.isBlank() && structuredFallback.isBlank()) {
+        blocks
+            .filterIsInstance<NewsBodyBlock.ImageRow>()
+            .flatMap { it.images }
+            .mapNotNull { it.caption.trim().takeIf(String::isNotEmpty) }
+            .joinToString(" ")
+    } else {
+        ""
+    }
+
+    val rawCandidate = paragraphText
+        .ifBlank { structuredFallback }
+        .ifBlank { captionFallback }
+        .ifBlank { article.summary.trim() }
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    if (rawCandidate.isEmpty() || rawCandidate.length <= maxChars) return rawCandidate
+
+    val hardLimit = (maxChars - 1).coerceAtLeast(16)
+    val slice = rawCandidate.substring(0, hardLimit.coerceAtMost(rawCandidate.length))
+    val lastSpace = slice.lastIndexOf(' ')
+    val clipped = if (lastSpace >= hardLimit / 2) {
+        slice.substring(0, lastSpace)
+    } else {
+        slice
+    }.trimEnd(',', ';', ':', '-', ' ')
+    return "${clipped}…"
+}
+
 fun buildNewsShareText(article: NewsArticle): String = buildString {
     appendLine(article.title.trim())
     val summaryPreview = resolveNewsSummaryPreview(article)

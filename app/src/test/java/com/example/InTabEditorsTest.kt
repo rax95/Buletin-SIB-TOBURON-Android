@@ -56,14 +56,14 @@ class InTabEditorsTest {
             }
         }
 
-        // Verify in-tab screen is shown and popup dialog is not used
+        // Verify in-tab screen is shown and popup dialog / structured format cards are not used
         composeRule.onNodeWithTag("admin_news_editor_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("admin_news_editor_dialog").assertDoesNotExist()
-        composeRule.onNodeWithTag("news_format_structured_card_devotional").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("news_format_structured_card_devotional").assertDoesNotExist()
 
         // Switch to Others and then to News/Announcement
         composeRule.onNodeWithTag("news_format_tab_others").performScrollTo().performClick()
-        composeRule.onNodeWithTag("news_format_structured_card_others").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("news_format_structured_card_others").assertDoesNotExist()
 
         composeRule.onNodeWithTag("news_format_tab_news_announcement").performScrollTo().performClick()
         composeRule.onNodeWithTag("news_format_structured_card_news_announcement").assertDoesNotExist()

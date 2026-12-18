@@ -133,7 +133,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.BibleVerseDetector
+import com.example.data.BibleVerseRepository
 import com.example.data.DetectedBibleVerseMatch
 import com.example.data.DiscussionDocumentParser
 import com.example.data.DiscussionDocumentType
@@ -2355,6 +2358,10 @@ private fun DocumentTextReaderPane(
         return
     }
 
+    val context = LocalContext.current
+    remember(context) { BibleVerseRepository.ensureTranslationLoaded(context) }
+    val selectedTranslation by BibleVerseRepository.selectedTranslation.collectAsStateWithLifecycle()
+
     val palette = resolveReaderPalette(themeMode)
     val fontFamily = when (fontStyle) {
         ReaderFontStyle.SANS -> FontFamily.SansSerif
@@ -2465,11 +2472,10 @@ private fun DocumentTextReaderPane(
                                 items = uniqueQuickVerses,
                                 key = { it.canonicalEnglishRef }
                             ) { verse ->
-                                val label = if (lang == AppLanguage.MS) {
-                                    verse.canonicalMalayRef
-                                } else {
-                                    verse.canonicalEnglishRef
-                                }
+                                val label = BibleVerseDetector.formatReferenceForTranslation(
+                                    match = verse,
+                                    translation = selectedTranslation
+                                )
                                 var chipCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                                 Surface(
                                     shape = RoundedCornerShape(50),
@@ -2680,6 +2686,10 @@ private fun DetectedDocumentVersesSheet(
     onTapVerse: (DocumentVerseLocation, LayoutCoordinates?) -> Unit,
     onJumpToLocation: (DocumentVerseLocation) -> Unit
 ) {
+    val context = LocalContext.current
+    remember(context) { BibleVerseRepository.ensureTranslationLoaded(context) }
+    val selectedTranslation by BibleVerseRepository.selectedTranslation.collectAsStateWithLifecycle()
+
     Surface(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2739,11 +2749,10 @@ private fun DetectedDocumentVersesSheet(
                     items = verseLocations,
                     key = { idx, loc -> "${loc.match.canonicalEnglishRef}_${loc.pageNumber ?: 0}_$idx" }
                 ) { idx, loc ->
-                    val refLabel = if (lang == AppLanguage.MS) {
-                        loc.match.canonicalMalayRef
-                    } else {
-                        loc.match.canonicalEnglishRef
-                    }
+                    val refLabel = BibleVerseDetector.formatReferenceForTranslation(
+                        match = loc.match,
+                        translation = selectedTranslation
+                    )
                     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
                     Surface(

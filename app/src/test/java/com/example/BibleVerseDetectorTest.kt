@@ -181,4 +181,60 @@ class BibleVerseDetectorTest {
             matches.map { it.canonicalEnglishRef }
         )
     }
+
+    @Test
+    fun referenceForTranslation_followsBibleTranslationInsteadOfAppLanguage() {
+        val johnMatches = BibleVerseDetector.extractDetectedBibleVerses("Baca John 1:1 dan Mazmur 23:1 serta Wahyu 21:4.")
+        assertEquals(3, johnMatches.size)
+
+        val john = johnMatches[0]
+        assertEquals("Yohanes 1:1", john.referenceForTranslation(BibleTranslation.BM))
+        assertEquals("Yohanes 1:1", john.referenceForTranslation(BibleTranslation.TB))
+        assertEquals("Yohanis 1:1", john.referenceForTranslation(BibleTranslation.BDK))
+        assertEquals("John 1:1", john.referenceForTranslation(BibleTranslation.NIV))
+        assertEquals("John 1:1", john.referenceForTranslation(BibleTranslation.NLT))
+        assertEquals("John 1:1", john.referenceForTranslation(BibleTranslation.NKJV))
+
+        val psalm = johnMatches[1]
+        assertEquals("Mazmur 23:1", psalm.referenceForTranslation(BibleTranslation.BM))
+        assertEquals("Sinding 23:1", psalm.referenceForTranslation(BibleTranslation.BDK))
+        assertEquals("Psalms 23:1", psalm.referenceForTranslation(BibleTranslation.NIV))
+
+        val rev = johnMatches[2]
+        assertEquals("Wahyu 21:4", rev.referenceForTranslation(BibleTranslation.TB))
+        assertEquals("Pinointalang 21:4", rev.referenceForTranslation(BibleTranslation.BDK))
+        assertEquals("Revelation 21:4", rev.referenceForTranslation(BibleTranslation.NKJV))
+
+        // Manually constructed match (canonicalDusunRef defaults to canonicalMalayRef) still formats BDK via USFM
+        val manualMatch = DetectedBibleVerseMatch(
+            start = 0,
+            endExclusive = 8,
+            displayText = "John 1:1",
+            canonicalEnglishRef = "John 1:1",
+            canonicalMalayRef = "Yohanes 1:1",
+            usfmBook = "JHN",
+            chapter = 1,
+            verseSpec = "1"
+        )
+        assertEquals("Yohanis 1:1", manualMatch.referenceForTranslation(BibleTranslation.BDK))
+        assertEquals("Yohanes 1:1", manualMatch.referenceForTranslation(BibleTranslation.BM))
+        assertEquals("John 1:1", manualMatch.referenceForTranslation(BibleTranslation.NIV))
+    }
+
+    @Test
+    fun dusunBookNames_areDetectedAndFormattedAccurately() {
+        val text = "Basao Yohanis 1:1, Sinding 23:1 om Pinointalang 21:4."
+        val matches = BibleVerseDetector.extractDetectedBibleVerses(text)
+
+        assertEquals(listOf("John 1:1", "Psalms 23:1", "Revelation 21:4"), matches.map { it.canonicalEnglishRef })
+        assertEquals(
+            listOf("Yohanis 1:1", "Sinding 23:1", "Pinointalang 21:4"),
+            matches.map { it.referenceForTranslation(BibleTranslation.BDK) }
+        )
+        assertEquals(
+            listOf("Yohanes 1:1", "Mazmur 23:1", "Wahyu 21:4"),
+            matches.map { it.referenceForTranslation(BibleTranslation.BM) }
+        )
+    }
 }
+

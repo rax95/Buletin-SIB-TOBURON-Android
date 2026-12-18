@@ -443,22 +443,24 @@ class BulletinRepository(
         eventType: String,
         targetId: String,
         topic: String,
-        authorId: String
+        authorId: String,
+        replyId: String? = null
     ): Map<String, Any> {
         val safeTitle = title.trim().take(160).let { if (it.length < 2) "SIB Toburon" else it }
         val safeBody = body.trim().take(320).let {
             if (it.length < 2) AppLanguageManager.tr("Kemas kini terbaharu tersedia.", "A new update is available.") else it
         }
-        return mapOf(
-            "title" to safeTitle,
-            "body" to safeBody,
-            "eventType" to eventType,
-            "targetId" to targetId,
-            "topic" to topic,
-            "published" to true,
-            "authorId" to authorId,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
+        return buildMap {
+            put("title", safeTitle)
+            put("body", safeBody)
+            put("eventType", eventType)
+            put("targetId", targetId)
+            put("topic", topic)
+            put("published", true)
+            put("authorId", authorId)
+            replyId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("replyId", it) }
+            put("createdAt", FieldValue.serverTimestamp())
+        }
     }
 
     // --- NEWS MUTATIONS (ADMIN) ---
@@ -1898,7 +1900,7 @@ class BulletinRepository(
         val cleanMyKad = myKadNumber?.trim()?.takeIf { it.isNotEmpty() }
         val cleanPhone = phoneNumber?.trim()?.takeIf { it.isNotEmpty() }
         val cleanBirth = birthDateIso.trim()
-        val cleanDenom = if (baptismStatus == BaptismStatus.DIBAPTIS) denomination.trim() else ""
+        val cleanDenom = ""
         val cleanSpouse = if (maritalStatus == MaritalStatus.BERKAHWIN) {
             spouseName?.trim()?.takeIf { it.isNotEmpty() }
         } else {
@@ -1911,8 +1913,11 @@ class BulletinRepository(
         require(cleanName.length in 2..120) {
             AppLanguageManager.tr("Nama penuh mestilah 2 hingga 120 aksara.", "Full name must be 2 to 120 characters.")
         }
-        require(cleanMyKad == null || cleanMyKad.length <= 30) {
-            AppLanguageManager.tr("Nombor MyKad terlalu panjang (maks 30 aksara).", "MyKad number is too long (max 30 characters).")
+        require(isValidOptionalMyKad(cleanMyKad)) {
+            AppLanguageManager.tr(
+                "Format nombor MyKad mestilah xxxxxx-xx-xxxx.",
+                "MyKad number must follow xxxxxx-xx-xxxx format."
+            )
         }
         require(cleanPhone == null || cleanPhone.length <= 25) {
             AppLanguageManager.tr("Nombor telefon terlalu panjang (maks 25 aksara).", "Phone number is too long (max 25 characters).")
@@ -1922,11 +1927,6 @@ class BulletinRepository(
         }
         require(calculateAgeFromIsoDate(cleanBirth) != null) {
             AppLanguageManager.tr("Tarikh lahir tidak sah atau melebihi tarikh hari ini.", "Invalid date of birth or date is in the future.")
-        }
-        if (baptismStatus == BaptismStatus.DIBAPTIS) {
-            require(cleanDenom.length in 1..80) {
-                AppLanguageManager.tr("Sila masukkan nama denominasi gereja (maks 80 aksara).", "Please enter church denomination (max 80 characters).")
-            }
         }
         require(cleanSpouse == null || cleanSpouse.length <= 120) {
             AppLanguageManager.tr("Nama pasangan terlalu panjang (maks 120 aksara).", "Spouse name is too long (max 120 characters).")
@@ -4256,8 +4256,32 @@ class BulletinRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            docRef.set(payload).await()
-            if (fileChunks.isNotEmpty()) {
+            val notifRef = db.collection("notification_events").document()
+            val postPreview = cleanContent.replace('\n', ' ').trim().ifBlank {
+                cleanFileName ?: AppLanguageManager.tr(
+                    "Foto baharu dikongsi dalam perbincangan.",
+                    "A new photo was shared in the discussion."
+                )
+            }
+            val notifPayload = buildNotificationEventPayload(
+                title = AppLanguageManager.tr(
+                    "Perbincangan Baharu: $cleanTitle",
+                    "New Discussion: $cleanTitle"
+                ),
+                body = "$cleanAuthor: $postPreview",
+                eventType = BulletinNotificationManager.TYPE_DISCUSSION,
+                targetId = docRef.id,
+                topic = BulletinNotificationManager.TOPIC_DISCUSSIONS,
+                authorId = uid
+            )
+
+            if (fileChunks.isEmpty()) {
+                val batch = db.batch()
+                batch.set(docRef, payload)
+                batch.set(notifRef, notifPayload)
+                batch.commit().await()
+            } else {
+                docRef.set(payload).await()
                 try {
                     writeDiscussionFileChunks(docRef.collection("file_chunks"), uid, fileChunks)
                 } catch (chunkErr: Exception) {
@@ -4267,6 +4291,7 @@ class BulletinRepository(
                     }
                     throw chunkErr
                 }
+                runCatching { notifRef.set(notifPayload).await() }
             }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -4476,7 +4501,8 @@ class BulletinRepository(
         fileSizeBytes: Long? = null,
         fileBase64: String? = null,
         parentReplyId: String? = null,
-        replyToAuthorName: String? = null
+        replyToAuthorName: String? = null,
+        discussionTitle: String? = null
     ): Result<Unit> {
         val cleanDiscussionId = discussionId.trim()
         var docPath = "$COLLECTION_DISCUSSIONS/$cleanDiscussionId/replies"
@@ -4552,8 +4578,42 @@ class BulletinRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            docRef.set(payload).await()
-            if (fileChunks.isNotEmpty()) {
+            val cleanDiscTitle = discussionTitle?.trim()?.takeIf { it.isNotBlank() }
+            val replyPreview = cleanText.replace('\n', ' ').trim().ifBlank {
+                cleanFileName ?: AppLanguageManager.tr(
+                    "Menghantar gambar dalam perbincangan.",
+                    "Shared an image in the discussion."
+                )
+            }
+            val notifTitle = if (cleanDiscTitle != null) {
+                AppLanguageManager.tr(
+                    "Balasan Baharu: $cleanDiscTitle",
+                    "New Reply: $cleanDiscTitle"
+                )
+            } else {
+                AppLanguageManager.tr(
+                    "Balasan Perbincangan: $cleanAuthor",
+                    "Discussion Reply: $cleanAuthor"
+                )
+            }
+            val notifRef = db.collection("notification_events").document()
+            val notifPayload = buildNotificationEventPayload(
+                title = notifTitle,
+                body = "$cleanAuthor: $replyPreview",
+                eventType = BulletinNotificationManager.TYPE_DISCUSSION,
+                targetId = cleanDiscussionId,
+                topic = BulletinNotificationManager.TOPIC_DISCUSSIONS,
+                authorId = uid,
+                replyId = docRef.id
+            )
+
+            if (fileChunks.isEmpty()) {
+                val batch = db.batch()
+                batch.set(docRef, payload)
+                batch.set(notifRef, notifPayload)
+                batch.commit().await()
+            } else {
+                docRef.set(payload).await()
                 try {
                     writeDiscussionFileChunks(docRef.collection("file_chunks"), uid, fileChunks)
                 } catch (chunkErr: Exception) {
@@ -4563,6 +4623,7 @@ class BulletinRepository(
                     }
                     throw chunkErr
                 }
+                runCatching { notifRef.set(notifPayload).await() }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

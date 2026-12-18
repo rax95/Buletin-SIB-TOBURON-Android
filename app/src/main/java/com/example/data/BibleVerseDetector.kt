@@ -6,7 +6,8 @@ data class BibleBookEntry(
     val englishName: String,
     val malayName: String,
     val usfmCode: String,
-    val aliases: List<String>
+    val aliases: List<String>,
+    val dusunName: String = malayName
 )
 
 data class DetectedBibleVerseMatch(
@@ -15,84 +16,91 @@ data class DetectedBibleVerseMatch(
     val displayText: String,
     val canonicalEnglishRef: String,
     val canonicalMalayRef: String,
+    val canonicalDusunRef: String = canonicalMalayRef,
     val usfmBook: String = "",
     val chapter: Int = 0,
     val verseSpec: String = ""
-)
+) {
+    fun referenceForTranslation(translation: BibleTranslation): String =
+        BibleVerseDetector.formatReferenceForTranslation(this, translation)
+}
 
 object BibleVerseDetector {
 
     private val BIBLE_BOOKS: List<BibleBookEntry> = listOf(
         // Old Testament
-        BibleBookEntry("Genesis", "Kejadian", "GEN", listOf("Genesis", "Gen", "Kejadian", "Kej")),
-        BibleBookEntry("Exodus", "Keluaran", "EXO", listOf("Exodus", "Exod", "Ex", "Keluaran", "Kel")),
-        BibleBookEntry("Leviticus", "Imamat", "LEV", listOf("Leviticus", "Lev", "Imamat", "Im")),
-        BibleBookEntry("Numbers", "Bilangan", "NUM", listOf("Numbers", "Num", "Bilangan", "Bil")),
-        BibleBookEntry("Deuteronomy", "Ulangan", "DEU", listOf("Deuteronomy", "Deut", "Deu", "Ulangan", "Ul")),
-        BibleBookEntry("Joshua", "Yosua", "JOS", listOf("Joshua", "Josh", "Yosua", "Yos")),
-        BibleBookEntry("Judges", "Hakim-hakim", "JDG", listOf("Judges", "Judg", "Jdg", "Hakim-hakim", "Hakim-Hakim", "Hakim", "Hak")),
-        BibleBookEntry("Ruth", "Rut", "RUT", listOf("Ruth", "Rut")),
-        BibleBookEntry("1 Samuel", "1 Samuel", "1SA", listOf("1 Samuel", "1 Sam", "I Samuel", "I Sam", "1Sam", "1Sm")),
-        BibleBookEntry("2 Samuel", "2 Samuel", "2SA", listOf("2 Samuel", "2 Sam", "II Samuel", "II Sam", "2Sam", "2Sm")),
-        BibleBookEntry("1 Kings", "1 Raja-raja", "1KI", listOf("1 Kings", "1 Kgs", "1 Ki", "I Kings", "I Kgs", "1 Raja-raja", "1 Raja-Raja", "1 Raja", "1 Raj", "1Raj")),
-        BibleBookEntry("2 Kings", "2 Raja-raja", "2KI", listOf("2 Kings", "2 Kgs", "2 Ki", "II Kings", "II Kgs", "2 Raja-raja", "2 Raja-Raja", "2 Raja", "2 Raj", "2Raj")),
-        BibleBookEntry("1 Chronicles", "1 Tawarikh", "1CH", listOf("1 Chronicles", "1 Chron", "1 Chr", "I Chronicles", "I Chron", "1 Tawarikh", "1 Taw", "1Taw")),
-        BibleBookEntry("2 Chronicles", "2 Tawarikh", "2CH", listOf("2 Chronicles", "2 Chron", "2 Chr", "II Chronicles", "II Chron", "2 Tawarikh", "2 Taw", "2Taw")),
-        BibleBookEntry("Ezra", "Ezra", "EZR", listOf("Ezra", "Ezr")),
-        BibleBookEntry("Nehemiah", "Nehemia", "NEH", listOf("Nehemiah", "Neh", "Nehemia")),
-        BibleBookEntry("Esther", "Ester", "EST", listOf("Esther", "Est", "Ester")),
-        BibleBookEntry("Job", "Ayub", "JOB", listOf("Job", "Ayub", "Ayb")),
-        BibleBookEntry("Psalms", "Mazmur", "PSA", listOf("Psalms", "Psalm", "Psa", "Ps", "Mazmur", "Mzm", "Maz", "Mz")),
-        BibleBookEntry("Proverbs", "Amsal", "PRO", listOf("Proverbs", "Prov", "Pro", "Prv", "Amsal", "Ams")),
-        BibleBookEntry("Ecclesiastes", "Pengkhotbah", "ECC", listOf("Ecclesiastes", "Eccl", "Ecc", "Pengkhotbah", "Pengkhutbah", "Pengk", "Pkh")),
-        BibleBookEntry("Song of Solomon", "Kidung Agung", "SNG", listOf("Song of Solomon", "Song of Songs", "Song", "Kidung Agung", "Kidung", "Kid")),
-        BibleBookEntry("Isaiah", "Yesaya", "ISA", listOf("Isaiah", "Isa", "Yesaya", "Yes")),
-        BibleBookEntry("Jeremiah", "Yeremia", "JER", listOf("Jeremiah", "Jer", "Yeremia", "Yer")),
-        BibleBookEntry("Lamentations", "Ratapan", "LAM", listOf("Lamentations", "Lam", "Ratapan", "Rat")),
-        BibleBookEntry("Ezekiel", "Yehezkiel", "EZK", listOf("Ezekiel", "Ezek", "Ezk", "Yehezkiel", "Yeh")),
-        BibleBookEntry("Daniel", "Daniel", "DAN", listOf("Daniel", "Dan")),
-        BibleBookEntry("Hosea", "Hosea", "HOS", listOf("Hosea", "Hos")),
-        BibleBookEntry("Joel", "Yoel", "JOL", listOf("Joel", "Yoel", "Yl")),
-        BibleBookEntry("Amos", "Amos", "AMO", listOf("Amos")),
-        BibleBookEntry("Obadiah", "Obaja", "OBA", listOf("Obadiah", "Obad", "Obaja")),
-        BibleBookEntry("Jonah", "Yunus", "JON", listOf("Jonah", "Jon", "Yunus", "Yun")),
-        BibleBookEntry("Micah", "Mikha", "MIC", listOf("Micah", "Mic", "Mikha", "Mik")),
-        BibleBookEntry("Nahum", "Nahum", "NAM", listOf("Nahum", "Nah")),
-        BibleBookEntry("Habakkuk", "Habakuk", "HAB", listOf("Habakkuk", "Hab", "Habakuk")),
-        BibleBookEntry("Zephaniah", "Zefanya", "ZEP", listOf("Zephaniah", "Zeph", "Zep", "Zefanya", "Zef")),
-        BibleBookEntry("Haggai", "Hagai", "HAG", listOf("Haggai", "Hag", "Hagai")),
-        BibleBookEntry("Zechariah", "Zakharia", "ZEC", listOf("Zechariah", "Zech", "Zec", "Zakharia", "Zak")),
-        BibleBookEntry("Malachi", "Maleakhi", "MAL", listOf("Malachi", "Mal", "Maleakhi")),
+        BibleBookEntry("Genesis", "Kejadian", "GEN", listOf("Genesis", "Gen", "Kejadian", "Kej", "Kinawansayan"), "Kinawansayan"),
+        BibleBookEntry("Exodus", "Keluaran", "EXO", listOf("Exodus", "Exod", "Ex", "Keluaran", "Kel", "Kinosoliwanan", "Koposoliwanan"), "Kinosoliwanan"),
+        BibleBookEntry("Leviticus", "Imamat", "LEV", listOf("Leviticus", "Lev", "Imamat", "Im", "Oturan"), "Oturan"),
+        BibleBookEntry("Numbers", "Bilangan", "NUM", listOf("Numbers", "Num", "Bilangan", "Bil", "Pongintaban"), "Pongintaban"),
+        BibleBookEntry("Deuteronomy", "Ulangan", "DEU", listOf("Deuteronomy", "Deut", "Deu", "Ulangan", "Ul", "Ponugutan"), "Ponugutan"),
+        BibleBookEntry("Joshua", "Yosua", "JOS", listOf("Joshua", "Josh", "Yosua", "Yos"), "Yosua"),
+        BibleBookEntry("Judges", "Hakim-hakim", "JDG", listOf("Judges", "Judg", "Jdg", "Hakim-hakim", "Hakim-Hakim", "Hakim", "Hak", "Gompomutus"), "Gompomutus"),
+        BibleBookEntry("Ruth", "Rut", "RUT", listOf("Ruth", "Rut"), "Rut"),
+        BibleBookEntry("1 Samuel", "1 Samuel", "1SA", listOf("1 Samuel", "1 Sam", "I Samuel", "I Sam", "1Sam", "1Sm", "1 Somuil"), "1 Somuil"),
+        BibleBookEntry("2 Samuel", "2 Samuel", "2SA", listOf("2 Samuel", "2 Sam", "II Samuel", "II Sam", "2Sam", "2Sm", "2 Somuil"), "2 Somuil"),
+        BibleBookEntry("1 Kings", "1 Raja-raja", "1KI", listOf("1 Kings", "1 Kgs", "1 Ki", "I Kings", "I Kgs", "1 Raja-raja", "1 Raja-Raja", "1 Raja", "1 Raj", "1Raj", "1 Raja'"), "1 Raja'"),
+        BibleBookEntry("2 Kings", "2 Raja-raja", "2KI", listOf("2 Kings", "2 Kgs", "2 Ki", "II Kings", "II Kgs", "2 Raja-raja", "2 Raja-Raja", "2 Raja", "2 Raj", "2Raj", "2 Raja'"), "2 Raja'"),
+        BibleBookEntry("1 Chronicles", "1 Tawarikh", "1CH", listOf("1 Chronicles", "1 Chron", "1 Chr", "I Chronicles", "I Chron", "1 Tawarikh", "1 Taw", "1Taw", "1 Susui"), "1 Susui"),
+        BibleBookEntry("2 Chronicles", "2 Tawarikh", "2CH", listOf("2 Chronicles", "2 Chron", "2 Chr", "II Chronicles", "II Chron", "2 Tawarikh", "2 Taw", "2Taw", "2 Susui"), "2 Susui"),
+        BibleBookEntry("Ezra", "Ezra", "EZR", listOf("Ezra", "Ezr", "Isra"), "Isra"),
+        BibleBookEntry("Nehemiah", "Nehemia", "NEH", listOf("Nehemiah", "Neh", "Nehemia", "Nohomia"), "Nohomia"),
+        BibleBookEntry("Esther", "Ester", "EST", listOf("Esther", "Est", "Ester", "Isto"), "Isto"),
+        BibleBookEntry("Job", "Ayub", "JOB", listOf("Job", "Ayub", "Ayb"), "Ayub"),
+        BibleBookEntry("Psalms", "Mazmur", "PSA", listOf("Psalms", "Psalm", "Psa", "Ps", "Mazmur", "Mzm", "Maz", "Mz", "Sinding"), "Sinding"),
+        BibleBookEntry("Proverbs", "Amsal", "PRO", listOf("Proverbs", "Prov", "Pro", "Prv", "Amsal", "Ams", "Boros Dot Aralom"), "Boros Dot Aralom"),
+        BibleBookEntry("Ecclesiastes", "Pengkhotbah", "ECC", listOf("Ecclesiastes", "Eccl", "Ecc", "Pengkhotbah", "Pengkhutbah", "Pengk", "Pkh", "Gomponuduk"), "Gomponuduk"),
+        BibleBookEntry("Song of Solomon", "Kidung Agung", "SNG", listOf("Song of Solomon", "Song of Songs", "Song", "Kidung Agung", "Kidung", "Kid", "Sinding Dit Abantug"), "Sinding Dit Abantug"),
+        BibleBookEntry("Isaiah", "Yesaya", "ISA", listOf("Isaiah", "Isa", "Yesaya", "Yes", "Yosaya"), "Yosaya"),
+        BibleBookEntry("Jeremiah", "Yeremia", "JER", listOf("Jeremiah", "Jer", "Yeremia", "Yer", "Yoromia"), "Yoromia"),
+        BibleBookEntry("Lamentations", "Ratapan", "LAM", listOf("Lamentations", "Lam", "Ratapan", "Rat", "Koihadan"), "Koihadan"),
+        BibleBookEntry("Ezekiel", "Yehezkiel", "EZK", listOf("Ezekiel", "Ezek", "Ezk", "Yehezkiel", "Yeh", "Yohoskiol"), "Yohoskiol"),
+        BibleBookEntry("Daniel", "Daniel", "DAN", listOf("Daniel", "Dan", "Daniol"), "Daniol"),
+        BibleBookEntry("Hosea", "Hosea", "HOS", listOf("Hosea", "Hos", "Hosia"), "Hosia"),
+        BibleBookEntry("Joel", "Yoel", "JOL", listOf("Joel", "Yoel", "Yl", "Yoil"), "Yoil"),
+        BibleBookEntry("Amos", "Amos", "AMO", listOf("Amos"), "Amos"),
+        BibleBookEntry("Obadiah", "Obaja", "OBA", listOf("Obadiah", "Obad", "Obaja", "Obadia"), "Obadia"),
+        BibleBookEntry("Jonah", "Yunus", "JON", listOf("Jonah", "Jon", "Yunus", "Yun"), "Yunus"),
+        BibleBookEntry("Micah", "Mikha", "MIC", listOf("Micah", "Mic", "Mikha", "Mik", "Mika"), "Mika"),
+        BibleBookEntry("Nahum", "Nahum", "NAM", listOf("Nahum", "Nah"), "Nahum"),
+        BibleBookEntry("Habakkuk", "Habakuk", "HAB", listOf("Habakkuk", "Hab", "Habakuk"), "Habakuk"),
+        BibleBookEntry("Zephaniah", "Zefanya", "ZEP", listOf("Zephaniah", "Zeph", "Zep", "Zefanya", "Zef", "Sipania"), "Sipania"),
+        BibleBookEntry("Haggai", "Hagai", "HAG", listOf("Haggai", "Hag", "Hagai"), "Hagai"),
+        BibleBookEntry("Zechariah", "Zakharia", "ZEC", listOf("Zechariah", "Zech", "Zec", "Zakharia", "Zak", "Sakaria"), "Sakaria"),
+        BibleBookEntry("Malachi", "Maleakhi", "MAL", listOf("Malachi", "Mal", "Maleakhi", "Maliaki"), "Maliaki"),
 
         // New Testament
-        BibleBookEntry("Matthew", "Matius", "MAT", listOf("Matthew", "Matt", "Mt", "Matius", "Mat")),
-        BibleBookEntry("Mark", "Markus", "MRK", listOf("Mark", "Mrk", "Mk", "Markus")),
-        BibleBookEntry("Luke", "Lukas", "LUK", listOf("Luke", "Luk", "Lk", "Lukas")),
-        BibleBookEntry("John", "Yohanes", "JHN", listOf("John", "Jhn", "Joh", "Jn", "Yohanes", "Yoh")),
-        BibleBookEntry("Acts", "Kisah Para Rasul", "ACT", listOf("Acts", "Act", "Kisah Para Rasul", "Kisah Rasul-rasul", "Kisah Rasul", "Kis", "KPR")),
-        BibleBookEntry("Romans", "Roma", "ROM", listOf("Romans", "Rom", "Roma", "Rm")),
-        BibleBookEntry("1 Corinthians", "1 Korintus", "1CO", listOf("1 Corinthians", "1 Cor", "1 Co", "I Corinthians", "I Cor", "1 Korintus", "1 Kor", "1Kor", "I Kor")),
-        BibleBookEntry("2 Corinthians", "2 Korintus", "2CO", listOf("2 Corinthians", "2 Cor", "2 Co", "II Corinthians", "II Cor", "2 Korintus", "2 Kor", "2Kor", "II Kor")),
-        BibleBookEntry("Galatians", "Galatia", "GAL", listOf("Galatians", "Gal", "Galatia")),
-        BibleBookEntry("Ephesians", "Efesus", "EPH", listOf("Ephesians", "Eph", "Efesus", "Efe", "Ef")),
-        BibleBookEntry("Philippians", "Filipi", "PHP", listOf("Philippians", "Phil", "Php", "Filipi", "Flp", "Fil")),
-        BibleBookEntry("Colossians", "Kolose", "COL", listOf("Colossians", "Col", "Kolose", "Kol")),
-        BibleBookEntry("1 Thessalonians", "1 Tesalonika", "1TH", listOf("1 Thessalonians", "1 Thess", "1 Thes", "I Thessalonians", "I Thess", "1 Tesalonika", "1 Tes", "1Tes", "I Tes")),
-        BibleBookEntry("2 Thessalonians", "2 Tesalonika", "2TH", listOf("2 Thessalonians", "2 Thess", "2 Thes", "II Thessalonians", "II Thess", "2 Tesalonika", "2 Tes", "2Tes", "II Tes")),
-        BibleBookEntry("1 Timothy", "1 Timotius", "1TI", listOf("1 Timothy", "1 Tim", "I Timothy", "I Tim", "1 Timotius", "1Tim", "I Tim")),
-        BibleBookEntry("2 Timothy", "2 Timotius", "2TI", listOf("2 Timothy", "2 Tim", "II Timothy", "II Tim", "2 Timotius", "2Tim", "II Tim")),
-        BibleBookEntry("Titus", "Titus", "TIT", listOf("Titus", "Tit")),
-        BibleBookEntry("Philemon", "Filemon", "PHM", listOf("Philemon", "Phlm", "Phm", "Filemon", "Flm")),
-        BibleBookEntry("Hebrews", "Ibrani", "HEB", listOf("Hebrews", "Heb", "Ibrani", "Ibr")),
-        BibleBookEntry("James", "Yakobus", "JAS", listOf("James", "Jas", "Yakobus", "Yak")),
-        BibleBookEntry("1 Peter", "1 Petrus", "1PE", listOf("1 Peter", "1 Pet", "I Peter", "I Pet", "1 Petrus", "1 Ptr", "1Ptr", "1Pet", "I Ptr")),
-        BibleBookEntry("2 Peter", "2 Petrus", "2PE", listOf("2 Peter", "2 Pet", "II Peter", "II Pet", "2 Petrus", "2 Ptr", "2Ptr", "2Pet", "II Ptr")),
-        BibleBookEntry("1 John", "1 Yohanes", "1JN", listOf("1 John", "1 Jn", "1 Joh", "I John", "I Jn", "1 Yohanes", "1 Yoh", "1Yoh", "1Jn", "1Joh", "I Yoh")),
-        BibleBookEntry("2 John", "2 Yohanes", "2JN", listOf("2 John", "2 Jn", "2 Joh", "II John", "II Jn", "2 Yohanes", "2 Yoh", "2Yoh", "2Jn", "2Joh", "II Yoh")),
-        BibleBookEntry("3 John", "3 Yohanes", "3JN", listOf("3 John", "3 Jn", "3 Joh", "III John", "III Jn", "3 Yohanes", "3 Yoh", "3Yoh", "3Jn", "3Joh", "III Yoh")),
-        BibleBookEntry("Jude", "Yudas", "JUD", listOf("Jude", "Jud", "Yudas", "Yud")),
-        BibleBookEntry("Revelation", "Wahyu", "REV", listOf("Revelation", "Revelations", "Rev", "Wahyu", "Wah", "Why"))
+        BibleBookEntry("Matthew", "Matius", "MAT", listOf("Matthew", "Matt", "Mt", "Matius", "Mat"), "Matius"),
+        BibleBookEntry("Mark", "Markus", "MRK", listOf("Mark", "Mrk", "Mk", "Markus"), "Markus"),
+        BibleBookEntry("Luke", "Lukas", "LUK", listOf("Luke", "Luk", "Lk", "Lukas"), "Lukas"),
+        BibleBookEntry("John", "Yohanes", "JHN", listOf("John", "Jhn", "Joh", "Jn", "Yohanes", "Yoh", "Yohanis"), "Yohanis"),
+        BibleBookEntry("Acts", "Kisah Para Rasul", "ACT", listOf("Acts", "Act", "Kisah Para Rasul", "Kisah Rasul-rasul", "Kisah Rasul", "Kis", "KPR", "Winonsoi Di Rasu"), "Winonsoi Di Rasu"),
+        BibleBookEntry("Romans", "Roma", "ROM", listOf("Romans", "Rom", "Roma", "Rm", "Rum"), "Rum"),
+        BibleBookEntry("1 Corinthians", "1 Korintus", "1CO", listOf("1 Corinthians", "1 Cor", "1 Co", "I Corinthians", "I Cor", "1 Korintus", "1 Kor", "1Kor", "I Kor"), "1 Korintus"),
+        BibleBookEntry("2 Corinthians", "2 Korintus", "2CO", listOf("2 Corinthians", "2 Cor", "2 Co", "II Corinthians", "II Cor", "2 Korintus", "2 Kor", "2Kor", "II Kor"), "2 Korintus"),
+        BibleBookEntry("Galatians", "Galatia", "GAL", listOf("Galatians", "Gal", "Galatia"), "Galatia"),
+        BibleBookEntry("Ephesians", "Efesus", "EPH", listOf("Ephesians", "Eph", "Efesus", "Efe", "Ef", "Iposus"), "Iposus"),
+        BibleBookEntry("Philippians", "Filipi", "PHP", listOf("Philippians", "Phil", "Php", "Filipi", "Flp", "Fil", "Pilipi"), "Pilipi"),
+        BibleBookEntry("Colossians", "Kolose", "COL", listOf("Colossians", "Col", "Kolose", "Kol", "Kolosi"), "Kolosi"),
+        BibleBookEntry("1 Thessalonians", "1 Tesalonika", "1TH", listOf("1 Thessalonians", "1 Thess", "1 Thes", "I Thessalonians", "I Thess", "1 Tesalonika", "1 Tes", "1Tes", "I Tes", "1 Tosolunika"), "1 Tosolunika"),
+        BibleBookEntry("2 Thessalonians", "2 Tesalonika", "2TH", listOf("2 Thessalonians", "2 Thess", "2 Thes", "II Thessalonians", "II Thess", "2 Tesalonika", "2 Tes", "2Tes", "II Tes", "2 Tosolunika"), "2 Tosolunika"),
+        BibleBookEntry("1 Timothy", "1 Timotius", "1TI", listOf("1 Timothy", "1 Tim", "I Timothy", "I Tim", "1 Timotius", "1Tim", "I Tim"), "1 Timotius"),
+        BibleBookEntry("2 Timothy", "2 Timotius", "2TI", listOf("2 Timothy", "2 Tim", "II Timothy", "II Tim", "2 Timotius", "2Tim", "II Tim"), "2 Timotius"),
+        BibleBookEntry("Titus", "Titus", "TIT", listOf("Titus", "Tit"), "Titus"),
+        BibleBookEntry("Philemon", "Filemon", "PHM", listOf("Philemon", "Phlm", "Phm", "Filemon", "Flm", "Pilimun"), "Pilimun"),
+        BibleBookEntry("Hebrews", "Ibrani", "HEB", listOf("Hebrews", "Heb", "Ibrani", "Ibr"), "Ibrani"),
+        BibleBookEntry("James", "Yakobus", "JAS", listOf("James", "Jas", "Yakobus", "Yak", "Yakub"), "Yakub"),
+        BibleBookEntry("1 Peter", "1 Petrus", "1PE", listOf("1 Peter", "1 Pet", "I Peter", "I Pet", "1 Petrus", "1 Ptr", "1Ptr", "1Pet", "I Ptr", "1 Pitrus"), "1 Pitrus"),
+        BibleBookEntry("2 Peter", "2 Petrus", "2PE", listOf("2 Peter", "2 Pet", "II Peter", "II Pet", "2 Petrus", "2 Ptr", "2Ptr", "2Pet", "II Ptr", "2 Pitrus"), "2 Pitrus"),
+        BibleBookEntry("1 John", "1 Yohanes", "1JN", listOf("1 John", "1 Jn", "1 Joh", "I John", "I Jn", "1 Yohanes", "1 Yoh", "1Yoh", "1Jn", "1Joh", "I Yoh", "1 Yohanis"), "1 Yohanis"),
+        BibleBookEntry("2 John", "2 Yohanes", "2JN", listOf("2 John", "2 Jn", "2 Joh", "II John", "II Jn", "2 Yohanes", "2 Yoh", "2Yoh", "2Jn", "2Joh", "II Yoh", "2 Yohanis"), "2 Yohanis"),
+        BibleBookEntry("3 John", "3 Yohanes", "3JN", listOf("3 John", "3 Jn", "3 Joh", "III John", "III Jn", "3 Yohanes", "3 Yoh", "3Yoh", "3Jn", "3Joh", "III Yoh", "3 Yohanis"), "3 Yohanis"),
+        BibleBookEntry("Jude", "Yudas", "JUD", listOf("Jude", "Jud", "Yudas", "Yud"), "Yudas"),
+        BibleBookEntry("Revelation", "Wahyu", "REV", listOf("Revelation", "Revelations", "Rev", "Wahyu", "Wah", "Why", "Pinointalang"), "Pinointalang")
     )
+
+    private val BOOK_BY_USFM: Map<String, BibleBookEntry> =
+        BIBLE_BOOKS.associateBy { it.usfmCode.uppercase(Locale.ROOT) }
 
     private val SINGLE_CHAPTER_MAX_VERSES: Map<String, Int> = mapOf(
         "OBA" to 21,
@@ -103,7 +111,7 @@ object BibleVerseDetector {
     )
 
     // Short aliases that collide with common Malay/English words when lowercase (e.g. Malay "dan" = "and")
-    private val CASE_SENSITIVE_SHORT_ALIASES = setOf("dan", "song", "job", "act")
+    private val CASE_SENSITIVE_SHORT_ALIASES = setOf("dan", "song", "job", "act", "rum")
 
     private val ALIAS_TO_BOOK: Map<String, BibleBookEntry> = buildMap {
         BIBLE_BOOKS.forEach { entry ->
@@ -120,6 +128,45 @@ object BibleVerseDetector {
             return null
         }
         return ALIAS_TO_BOOK[lower]
+    }
+
+    fun formatReferenceForTranslation(
+        match: DetectedBibleVerseMatch,
+        translation: BibleTranslation
+    ): String {
+        val book = BOOK_BY_USFM[match.usfmBook.trim().uppercase(Locale.ROOT)]
+        val chapterVersePart = if (book != null) {
+            when {
+                match.canonicalMalayRef.startsWith("${book.malayName} ") ->
+                    match.canonicalMalayRef.removePrefix("${book.malayName} ").trim()
+                match.canonicalEnglishRef.startsWith("${book.englishName} ") ->
+                    match.canonicalEnglishRef.removePrefix("${book.englishName} ").trim()
+                match.chapter > 0 && match.verseSpec.isNotBlank() ->
+                    "${match.chapter}:${match.verseSpec}"
+                else -> ""
+            }
+        } else {
+            ""
+        }
+        return when (translation) {
+            BibleTranslation.BM,
+            BibleTranslation.TB -> {
+                if (match.canonicalMalayRef.isNotBlank()) match.canonicalMalayRef
+                else if (book != null && chapterVersePart.isNotBlank()) "${book.malayName} $chapterVersePart"
+                else match.canonicalEnglishRef
+            }
+            BibleTranslation.BDK -> {
+                if (book != null && chapterVersePart.isNotBlank()) "${book.dusunName} $chapterVersePart"
+                else match.canonicalDusunRef
+            }
+            BibleTranslation.NIV,
+            BibleTranslation.NLT,
+            BibleTranslation.NKJV -> {
+                if (match.canonicalEnglishRef.isNotBlank()) match.canonicalEnglishRef
+                else if (book != null && chapterVersePart.isNotBlank()) "${book.englishName} $chapterVersePart"
+                else match.canonicalMalayRef
+            }
+        }
     }
 
     private val BOOK_ALTERNATION: String = ALIAS_TO_BOOK.keys
@@ -240,6 +287,7 @@ object BibleVerseDetector {
                     displayText = displayText,
                     canonicalEnglishRef = "${book.englishName} $chapter:${rawVerseSpec.englishSpec}",
                     canonicalMalayRef = "${book.malayName} $chapter:${rawVerseSpec.displaySpec}",
+                    canonicalDusunRef = "${book.dusunName} $chapter:${rawVerseSpec.displaySpec}",
                     usfmBook = book.usfmCode,
                     chapter = chapter,
                     verseSpec = rawVerseSpec.englishSpec
@@ -271,6 +319,7 @@ object BibleVerseDetector {
                     displayText = displayText,
                     canonicalEnglishRef = "${book.englishName} 1:${rawVerseSpec.englishSpec}",
                     canonicalMalayRef = "${book.malayName} 1:${rawVerseSpec.displaySpec}",
+                    canonicalDusunRef = "${book.dusunName} 1:${rawVerseSpec.displaySpec}",
                     usfmBook = book.usfmCode,
                     chapter = 1,
                     verseSpec = rawVerseSpec.englishSpec
@@ -417,6 +466,7 @@ object BibleVerseDetector {
                     displayText = displayText,
                     canonicalEnglishRef = "${activeBook.englishName} $resolvedChapter:${verseSpec.englishSpec}",
                     canonicalMalayRef = "${activeBook.malayName} $resolvedChapter:${verseSpec.displaySpec}",
+                    canonicalDusunRef = "${activeBook.dusunName} $resolvedChapter:${verseSpec.displaySpec}",
                     usfmBook = activeBook.usfmCode,
                     chapter = resolvedChapter,
                     verseSpec = verseSpec.englishSpec

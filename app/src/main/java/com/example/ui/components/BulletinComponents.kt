@@ -3,17 +3,27 @@ package com.example.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -25,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -37,19 +48,34 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Size
 import com.example.R
 import com.example.data.CoverPreset
 import com.example.data.rememberBase64ImageBitmap
@@ -60,6 +86,8 @@ import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.expressivePressScale
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun BulletinCoverImage(
@@ -68,7 +96,8 @@ fun BulletinCoverImage(
     imageBase64: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    useOriginalSize: Boolean = false
 ) {
     val context = LocalContext.current
     val decodedBitmap = rememberBase64ImageBitmap(imageBase64)
@@ -90,10 +119,12 @@ fun BulletinCoverImage(
         }
         !imageUrl.isNullOrBlank() -> {
             AsyncImage(
-                model = remember(context, imageUrl, fallbackRes) {
+                model = remember(context, imageUrl, fallbackRes, useOriginalSize) {
                     ImageRequest.Builder(context)
                         .data(imageUrl)
-                        .size(800, 600)
+                        .apply {
+                            if (useOriginalSize) size(Size.ORIGINAL) else size(800, 600)
+                        }
                         .fallback(fallbackRes)
                         .error(fallbackRes)
                         .crossfade(true)
@@ -117,6 +148,330 @@ fun BulletinCoverImage(
                 contentScale = contentScale,
                 modifier = modifier
             )
+        }
+    }
+}
+
+@Composable
+fun BulletinOriginalRatioImage(
+    coverPreset: CoverPreset,
+    imageUrl: String?,
+    imageBase64: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val decodedBitmap = rememberBase64ImageBitmap(imageBase64)
+    val fallbackRes = when (coverPreset) {
+        CoverPreset.SANCTUARY -> R.drawable.img_hero_sanctuary
+        CoverPreset.WORSHIP -> R.drawable.img_news_worship
+        CoverPreset.FELLOWSHIP -> R.drawable.img_gallery_fellowship
+        CoverPreset.CUSTOM -> R.drawable.img_hero_sanctuary
+    }
+
+    when {
+        decodedBitmap != null -> {
+            val naturalRatio = if (decodedBitmap.height > 0 && decodedBitmap.width > 0) {
+                (decodedBitmap.width.toFloat() / decodedBitmap.height.toFloat()).coerceIn(0.2f, 5f)
+            } else {
+                1f
+            }
+            Image(
+                bitmap = decodedBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .aspectRatio(naturalRatio)
+            )
+        }
+        !imageUrl.isNullOrBlank() -> {
+            var loadedRatio by remember(imageUrl) { mutableStateOf<Float?>(null) }
+            val ratioModifier = if (loadedRatio != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(loadedRatio!!)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 320.dp)
+            }
+            AsyncImage(
+                model = remember(context, imageUrl, fallbackRes) {
+                    ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .size(Size.ORIGINAL)
+                        .fallback(fallbackRes)
+                        .error(fallbackRes)
+                        .crossfade(true)
+                        .build()
+                },
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                onSuccess = { success ->
+                    val d = success.result.drawable
+                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                        loadedRatio = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.2f, 5f)
+                    }
+                },
+                modifier = modifier.then(ratioModifier)
+            )
+        }
+        else -> {
+            var fallbackRatio by remember(fallbackRes) { mutableStateOf<Float?>(null) }
+            val ratioModifier = if (fallbackRatio != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(fallbackRatio!!)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 320.dp)
+            }
+            AsyncImage(
+                model = remember(context, fallbackRes) {
+                    ImageRequest.Builder(context)
+                        .data(fallbackRes)
+                        .size(Size.ORIGINAL)
+                        .crossfade(false)
+                        .build()
+                },
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                onSuccess = { success ->
+                    val d = success.result.drawable
+                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                        fallbackRatio = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.2f, 5f)
+                    }
+                },
+                modifier = modifier.then(ratioModifier)
+            )
+        }
+    }
+}
+
+@Composable
+fun ZoomableNewsImageDialog(
+    imageUrl: String?,
+    imageBase64: String?,
+    caption: String,
+    onDismiss: () -> Unit
+) {
+    var scale by remember(imageUrl, imageBase64) { mutableFloatStateOf(1f) }
+    var offset by remember(imageUrl, imageBase64) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(raw: Offset, targetScale: Float, size: IntSize): Offset {
+        if (targetScale <= 1.01f || size.width <= 0 || size.height <= 0) {
+            return Offset.Zero
+        }
+        val maxX = (size.width * (targetScale - 1f)) / 2f
+        val maxY = (size.height * (targetScale - 1f)) / 2f
+        return Offset(
+            x = raw.x.coerceIn(-maxX, maxX),
+            y = raw.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            color = Color.Black.copy(alpha = 0.94f),
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .testTag("news_image_zoom_dialog")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .onSizeChanged { newSize ->
+                            containerSize = newSize
+                            offset = clampOffset(offset, scale, newSize)
+                        }
+                        .pointerInput(imageUrl, imageBase64) {
+                            detectTapGestures(
+                                onDoubleTap = { tapOffset ->
+                                    if (scale > 1.1f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        val targetScale = 2.5f
+                                        val center = Offset(
+                                            x = containerSize.width / 2f,
+                                            y = containerSize.height / 2f
+                                        )
+                                        val focalOffset = (center - tapOffset) * (targetScale - 1f)
+                                        scale = targetScale
+                                        offset = clampOffset(focalOffset, targetScale, containerSize)
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(imageUrl, imageBase64) {
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var pastTouchSlop = false
+                                var totalPan = Offset.Zero
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2 || scale > 1.02f) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        if (!pastTouchSlop) {
+                                            totalPan += panChange
+                                            if (
+                                                pressedCount >= 2 ||
+                                                abs(zoomChange - 1f) > 0.01f ||
+                                                totalPan.getDistance() > touchSlop
+                                            ) {
+                                                pastTouchSlop = true
+                                            }
+                                        }
+                                        if (pastTouchSlop && (zoomChange != 1f || panChange != Offset.Zero)) {
+                                            val oldScale = scale
+                                            val newScale = (oldScale * zoomChange).coerceIn(1f, 5f)
+                                            val ratio = if (oldScale > 0f) newScale / oldScale else 1f
+                                            val center = Offset(
+                                                x = containerSize.width / 2f,
+                                                y = containerSize.height / 2f
+                                            )
+                                            val updatedOffset = if (newScale > 1.02f) {
+                                                val focalAnchor = if (centroid != Offset.Unspecified) {
+                                                    (centroid - center) * (1f - ratio)
+                                                } else {
+                                                    Offset.Zero
+                                                }
+                                                val candidate = (offset * ratio) + focalAnchor + panChange
+                                                clampOffset(candidate, newScale, containerSize)
+                                            } else {
+                                                Offset.Zero
+                                            }
+                                            scale = if (newScale <= 1.02f) 1f else newScale
+                                            offset = updatedOffset
+                                            event.changes.forEach { change ->
+                                                if (change.positionChanged()) change.consume()
+                                            }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
+                        .testTag("news_image_zoom_viewport")
+                ) {
+                    BulletinCoverImage(
+                        coverPreset = CoverPreset.CUSTOM,
+                        imageUrl = imageUrl,
+                        imageBase64 = imageBase64,
+                        contentDescription = caption.ifBlank { tr("Gambar artikel", "Article photo") },
+                        contentScale = ContentScale.Fit,
+                        useOriginalSize = true,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 56.dp)
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y
+                            )
+                            .testTag("news_image_zoom_content")
+                    )
+                }
+
+                // Subtle zoom hint / reset pill at top-start
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(enabled = scale > 1.02f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        }
+                        .testTag("news_image_zoom_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ZoomIn,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (scale > 1.02f) {
+                                "${(scale * 100).roundToInt()}% • ${tr("Tetap semula", "Tap to reset")}"
+                            } else {
+                                tr("Cubit untuk zum", "Pinch to zoom")
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .size(48.dp)
+                        .testTag("news_image_zoom_close_button")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = tr("Tutup pratonton gambar", "Close image preview"),
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                if (caption.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = caption,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontStyle = FontStyle.Italic
+                            ),
+                            color = Color.White.copy(alpha = 0.94f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
         }
     }
 }

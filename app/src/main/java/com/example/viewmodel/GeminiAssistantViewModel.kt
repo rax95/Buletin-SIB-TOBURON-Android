@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.BibleVerseRepository
 import com.example.data.ChurchSchedule
 import com.example.data.DiscussionDocumentType
 import com.example.data.DiscussionPost
@@ -909,8 +910,9 @@ class GeminiAssistantViewModel : ViewModel() {
             return
         }
 
+        val activeTranslation = BibleVerseRepository.selectedTranslation.value
         val detectedRefs = doc.verseLocations
-            .map { if (appLang == AppLanguage.MS) it.match.canonicalMalayRef else it.match.canonicalEnglishRef }
+            .map { it.match.referenceForTranslation(activeTranslation) }
             .distinct()
             .take(20)
         val prompt = buildDocumentSummaryPrompt(

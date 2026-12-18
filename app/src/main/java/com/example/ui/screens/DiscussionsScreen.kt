@@ -178,6 +178,8 @@ fun DiscussionsScreen(
     documentAiState: DocumentAiUiState = DocumentAiUiState(),
     onSummarizeDocument: ((documentKey: String, doc: ParsedDiscussionDocument, sampledPageBitmaps: List<Bitmap>) -> Unit)? = null,
     onClearDocumentAi: (() -> Unit)? = null,
+    focusedDiscussionId: String? = null,
+    onConsumeFocusedDiscussion: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedDiscussionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -189,6 +191,13 @@ fun DiscussionsScreen(
     var fullScreenImageBase64 by remember { mutableStateOf<String?>(null) }
 
     val allDiscussions = (discussionsState as? UiState.Success)?.data ?: emptyList()
+
+    LaunchedEffect(focusedDiscussionId, allDiscussions) {
+        if (!focusedDiscussionId.isNullOrBlank() && allDiscussions.any { it.id == focusedDiscussionId }) {
+            selectedDiscussionId = focusedDiscussionId
+            onConsumeFocusedDiscussion()
+        }
+    }
 
     LaunchedEffect(allDiscussions) {
         val missingIds = allDiscussions.map { it.id }.filter { it.isNotBlank() && it !in replyCounts }

@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -31,7 +29,6 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
@@ -55,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -63,8 +59,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.CoverPreset
 import com.example.data.NewsArticle
 import com.example.ui.i18n.AppLanguage
@@ -1069,66 +1063,12 @@ fun NewsBodyRichContentRenderer(
     }
 
     zoomedImage?.let { activeImg ->
-        Dialog(
-            onDismissRequest = { zoomedImage = null },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.92f),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp)
-                    ) {
-                        BulletinCoverImage(
-                            coverPreset = CoverPreset.CUSTOM,
-                            imageUrl = activeImg.imageUrl,
-                            imageBase64 = activeImg.imageBase64,
-                            contentDescription = activeImg.caption.ifBlank { tr("Gambar artikel", "Article photo") },
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(max = 540.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                        )
-                        if (activeImg.caption.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = activeImg.caption,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontStyle = FontStyle.Italic
-                                ),
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { zoomedImage = null },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
-                            .size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = tr("Tutup pratonton gambar", "Close image preview"),
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
-        }
+        ZoomableNewsImageDialog(
+            imageUrl = activeImg.imageUrl,
+            imageBase64 = activeImg.imageBase64,
+            caption = activeImg.caption,
+            onDismiss = { zoomedImage = null }
+        )
     }
 }
 
@@ -1152,16 +1092,14 @@ private fun NewsInlineFigure(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(onClick = onImageClick)
+                .testTag("news_detail_inline_image_${image.id}")
         ) {
-            BulletinCoverImage(
+            BulletinOriginalRatioImage(
                 coverPreset = CoverPreset.CUSTOM,
                 imageUrl = image.imageUrl,
                 imageBase64 = image.imageBase64,
                 contentDescription = image.caption.ifBlank { tr("Gambar dalam kandungan", "Inline content photo") },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(if (isSideBySide) 1.25f else 1.48f)
+                modifier = Modifier.fillMaxWidth()
             )
         }
         if (image.caption.isNotBlank()) {

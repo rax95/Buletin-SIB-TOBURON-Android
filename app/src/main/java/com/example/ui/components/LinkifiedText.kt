@@ -482,11 +482,10 @@ private fun BibleVerseAnchoredPopup(
         }
     }
 
-    val headerRef = if (lang == AppLanguage.MS) {
-        popup.match.canonicalMalayRef
-    } else {
-        popup.match.canonicalEnglishRef
-    }
+    val headerRef = BibleVerseDetector.formatReferenceForTranslation(
+        match = popup.match,
+        translation = selectedTranslation
+    )
 
     Popup(
         popupPositionProvider = positionProvider,
@@ -560,7 +559,8 @@ private fun BibleVerseAnchoredPopup(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("bible_verse_popup_reference")
                             )
                             val subtitle = when (val state = fetchState) {
                                 is BibleVerseFetchResult.Success -> state.translationLabel

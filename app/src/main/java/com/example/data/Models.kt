@@ -449,6 +449,7 @@ data class NewsArticle(
 ) {
     fun resolvedCategory(): NewsCategory = NewsCategory.fromCode(category)
     fun resolvedCoverPreset(): CoverPreset = CoverPreset.fromCode(coverPreset)
+    fun hasCustomHeaderImage(): Boolean = !imageBase64.isNullOrBlank() || !imageUrl.isNullOrBlank()
 }
 
 @Keep
@@ -787,6 +788,30 @@ data class OwnMemberStatus(
     val isInMembersList: Boolean = false,
     val isLoaded: Boolean = false
 )
+
+val MYKAD_FORMAT_REGEX: Regex = Regex("^\\d{6}-\\d{2}-\\d{4}$")
+
+/**
+ * Extracts up to 12 numeric digits from raw input and formats them into Malaysian MyKad layout: xxxxxx-xx-xxxx.
+ */
+fun formatMyKadDigits(raw: String): String {
+    val digits = raw.filter { it.isDigit() }.take(12)
+    return buildString {
+        digits.forEachIndexed { index, ch ->
+            if (index == 6 || index == 8) append('-')
+            append(ch)
+        }
+    }
+}
+
+/**
+ * Returns true if MyKad is empty/blank (since optional) or strictly matches xxxxxx-xx-xxxx.
+ */
+fun isValidOptionalMyKad(raw: String?): Boolean {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return true
+    return MYKAD_FORMAT_REGEX.matches(trimmed)
+}
 
 /**
  * Calculates age in completed years from an ISO date string ("YYYY-MM-DD").

@@ -43,8 +43,8 @@ class AdminOverflowMenuTest {
                     registeredUsers = emptyList(),
                     currentAdminUid = "admin-uid",
                     appVersionConfig = AppVersionConfig(
-                        latestVersionCode = 14,
-                        latestVersionName = "1.6.4"
+                        latestVersionCode = 15,
+                        latestVersionName = "1.6.5"
                     ),
                     memberRegistrationConfig = null,
                     mainThemeConfig = MainThemeConfig(),

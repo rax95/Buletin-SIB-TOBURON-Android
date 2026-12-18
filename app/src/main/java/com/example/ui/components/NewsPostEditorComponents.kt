@@ -14,20 +14,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.CoverPreset
@@ -224,16 +218,12 @@ class NewsEditorDraftState(
     var keyPointsText by mutableStateOf(parsedInitial?.keyPoints?.joinToString("\n").orEmpty())
     var footnote by mutableStateOf(parsedInitial?.footnote.orEmpty())
 
-    // Cover & publication fields
-    var hasCustomCoverChoice by mutableStateOf(initial != null)
-    var coverPreset by mutableStateOf(
-        initial?.resolvedCoverPreset() ?: defaultCoverPresetFor(parsedInitial?.formatType ?: initialFormatType)
-    )
+    // Cover & publication fields (no preset image; empty means Title becomes header)
+    var hasCustomCoverChoice by mutableStateOf(initial?.hasCustomHeaderImage() == true)
+    var coverPreset by mutableStateOf(CoverPreset.CUSTOM)
     var imageUrl by mutableStateOf(initial?.imageUrl ?: "")
     var imageBase64 by mutableStateOf(initial?.imageBase64)
-    var selectedPresetCode by mutableStateOf(
-        resolveInitialPresetCode(initial, initialFormatType, selectablePresets)
-    )
+    var selectedPresetCode by mutableStateOf<String?>(null)
     var authorName by mutableStateOf(initial?.authorName?.ifBlank { defaultAuthorName } ?: defaultAuthorName)
     var pinned by mutableStateOf(initial?.pinned ?: false)
     var published by mutableStateOf(initial?.published ?: true)
@@ -416,6 +406,8 @@ class NewsEditorDraftState(
         return hasText || hasInlineImage
     }
 
+    fun hasHeaderImage(): Boolean = !imageBase64.isNullOrBlank() || imageUrl.trim().isNotBlank()
+
     fun switchFormat(
         format: NewsPostFormatType,
         selectableCategories: List<DynamicCategoryItem>,
@@ -424,15 +416,6 @@ class NewsEditorDraftState(
         selectedFormat = format
         if (!hasCustomCategoryChoice) {
             categoryCode = defaultCategoryFor(format, selectableCategories)
-        }
-        if (!hasCustomCoverChoice && imageBase64.isNullOrBlank() && imageUrl.isBlank()) {
-            val nextFallback = defaultCoverPresetFor(format)
-            coverPreset = nextFallback
-            selectedPresetCode = selectablePresets.firstOrNull { preset ->
-                preset.resolvedFallbackPreset() == nextFallback &&
-                    preset.imageBase64.isNullOrBlank() &&
-                    preset.imageUrl.isNullOrBlank()
-            }?.resolvedCode()
         }
     }
 
@@ -483,33 +466,6 @@ class NewsEditorDraftState(
             }?.resolvedCode()
                 ?: categories.firstOrNull()?.resolvedCode()
                 ?: NewsCategory.WARTA.code
-        }
-
-        fun defaultCoverPresetFor(format: NewsPostFormatType): CoverPreset = when (format) {
-            NewsPostFormatType.NEWS_ANNOUNCEMENT -> CoverPreset.SANCTUARY
-            NewsPostFormatType.DEVOTIONAL -> CoverPreset.WORSHIP
-            NewsPostFormatType.OTHERS -> CoverPreset.FELLOWSHIP
-        }
-
-        private fun resolveInitialPresetCode(
-            initial: NewsArticle?,
-            initialFormatType: NewsPostFormatType,
-            selectablePresets: List<NewsCoverPresetItem>
-        ): String? {
-            val targetFallback = defaultCoverPresetFor(initialFormatType)
-            return selectablePresets.firstOrNull { preset ->
-                when {
-                    !initial?.imageBase64.isNullOrBlank() -> preset.imageBase64 == initial?.imageBase64
-                    !initial?.imageUrl.isNullOrBlank() -> preset.imageUrl == initial?.imageUrl
-                    initial != null -> initial.resolvedCoverPreset() != CoverPreset.CUSTOM &&
-                        preset.effectiveCoverPreset() == initial.resolvedCoverPreset() &&
-                        preset.imageBase64.isNullOrBlank() &&
-                        preset.imageUrl.isNullOrBlank()
-                    else -> preset.resolvedFallbackPreset() == targetFallback &&
-                        preset.imageBase64.isNullOrBlank() &&
-                        preset.imageUrl.isNullOrBlank()
-                }
-            }?.resolvedCode()
         }
     }
 }
@@ -582,170 +538,4 @@ fun NewsFormatSelectorRow(
             }
         }
     }
-}
-
-@Composable
-fun NewsFormatStructuredEditorCard(
-    draft: NewsEditorDraftState,
-    modifier: Modifier = Modifier
-) {
-    val selectedFormat = draft.selectedFormat
-    if (selectedFormat == NewsPostFormatType.NEWS_ANNOUNCEMENT) return
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = selectedFormat.containerColor().copy(alpha = 0.24f),
-        border = BorderStroke(1.dp, selectedFormat.accentColor().copy(alpha = 0.28f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("news_format_structured_card_${selectedFormat.code.lowercase()}")
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = selectedFormat.icon(),
-                    contentDescription = null,
-                    tint = selectedFormat.accentColor(),
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = when (selectedFormat) {
-                        NewsPostFormatType.DEVOTIONAL -> tr("Format Renungan Rohani", "Devotional Format")
-                        NewsPostFormatType.OTHERS -> tr("Format Sorotan & Lain-lain", "Spotlight & Others Format")
-                        NewsPostFormatType.NEWS_ANNOUNCEMENT -> ""
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = selectedFormat.accentColor()
-                )
-            }
-
-            when (selectedFormat) {
-                NewsPostFormatType.DEVOTIONAL -> NewsDevotionalStructuredFields(draft)
-                NewsPostFormatType.OTHERS -> NewsOthersStructuredFields(draft)
-                NewsPostFormatType.NEWS_ANNOUNCEMENT -> Unit
-            }
-        }
-    }
-}
-
-@Composable
-private fun NewsDevotionalStructuredFields(draft: NewsEditorDraftState) {
-    OutlinedTextField(
-        value = draft.scriptureRef,
-        onValueChange = { draft.scriptureRef = it },
-        label = { Text(tr("Rujukan Bacaan Alkitab (Pilihan)", "Scripture Reference (Optional)")) },
-        placeholder = { Text(tr("cth. Mazmur 23:1–6", "e.g. Psalm 23:1–6")) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_devotional_scripture_ref_input")
-    )
-    OutlinedTextField(
-        value = draft.scriptureQuote,
-        onValueChange = { draft.scriptureQuote = it },
-        label = { Text(tr("Petikan Ayat Kunci (Pilihan)", "Highlighted Bible Verse (Optional)")) },
-        placeholder = { Text(tr("Tulis ayat Alkitab utama untuk kad sorotan…", "Enter the key Bible verse for the quote card…")) },
-        minLines = 2,
-        maxLines = 4,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_devotional_quote_input")
-    )
-    OutlinedTextField(
-        value = draft.keyTakeaway,
-        onValueChange = { draft.keyTakeaway = it },
-        label = { Text(tr("Aplikasi Iman / Pengajaran (Pilihan)", "Faith Application / Takeaway (Optional)")) },
-        placeholder = { Text(tr("Langkah iman atau intipati renungan…", "Practical reflection or takeaway…")) },
-        maxLines = 3,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_devotional_takeaway_input")
-    )
-    OutlinedTextField(
-        value = draft.closingPrayer,
-        onValueChange = { draft.closingPrayer = it },
-        label = { Text(tr("Doa Penutup (Pilihan)", "Closing Prayer (Optional)")) },
-        placeholder = { Text(tr("Tuhan Yesus, pimpinlah kami…", "Lord Jesus, guide us today…")) },
-        minLines = 2,
-        maxLines = 4,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_devotional_prayer_input")
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NewsOthersStructuredFields(draft: NewsEditorDraftState) {
-    val quickTopics = listOf(
-        tr("Kesaksian", "Testimony"),
-        tr("Komuniti", "Community"),
-        tr("Laporan", "Report"),
-        tr("Perkongsian", "Sharing")
-    )
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        quickTopics.forEach { topicLabel ->
-            FilterChip(
-                selected = draft.topicTag.equals(topicLabel, ignoreCase = true),
-                onClick = {
-                    draft.topicTag = if (draft.topicTag.equals(topicLabel, ignoreCase = true)) "" else topicLabel
-                },
-                label = { Text(topicLabel, style = MaterialTheme.typography.labelSmall) }
-            )
-        }
-    }
-    OutlinedTextField(
-        value = draft.topicTag,
-        onValueChange = { draft.topicTag = it },
-        label = { Text(tr("Tag Topik (Pilihan)", "Topic Tag (Optional)")) },
-        placeholder = { Text(tr("cth. Kesaksian / Laporan Pelayanan", "e.g. Testimony / Ministry Report")) },
-        singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_others_topic_input")
-    )
-    OutlinedTextField(
-        value = draft.highlightIntro,
-        onValueChange = { draft.highlightIntro = it },
-        label = { Text(tr("Fokus Utama / Sorotan Pembuka (Pilihan)", "Spotlight Intro (Optional)")) },
-        maxLines = 3,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_others_highlight_input")
-    )
-    OutlinedTextField(
-        value = draft.keyPointsText,
-        onValueChange = { draft.keyPointsText = it },
-        label = { Text(tr("Perkara Penting — satu setiap baris (Pilihan)", "Key Highlights — one per line (Optional)")) },
-        placeholder = { Text(tr("Perkara pertama\nPerkara kedua", "First highlight\nSecond highlight")) },
-        minLines = 2,
-        maxLines = 5,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_others_keypoints_input")
-    )
-    OutlinedTextField(
-        value = draft.footnote,
-        onValueChange = { draft.footnote = it },
-        label = { Text(tr("Nota / Pautan Hubungan (Pilihan)", "Footnote / Contact Info (Optional)")) },
-        maxLines = 2,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("news_others_footnote_input")
-    )
 }

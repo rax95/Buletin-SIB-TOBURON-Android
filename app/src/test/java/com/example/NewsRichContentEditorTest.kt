@@ -1,26 +1,46 @@
 package com.example
 
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import com.example.data.CoverPreset
 import com.example.data.NewsArticle
 import com.example.data.NewsCategory
+import com.example.data.UiState
 import com.example.ui.components.AdminNewsEditorScreen
 import com.example.ui.components.NewsBodyBlock
 import com.example.ui.components.NewsBodyRichContentRenderer
@@ -28,8 +48,10 @@ import com.example.ui.components.NewsDetailFormattedContent
 import com.example.ui.components.NewsInlineImage
 import com.example.ui.components.NewsPostFormatType
 import com.example.ui.components.NewsPostStructuredData
+import com.example.ui.screens.NewsScreen
 import com.example.ui.components.addImageNextToRow
 import com.example.ui.components.buildAutoNewsSummaryPreview
+import com.example.ui.components.buildNewsFullContentExcerpt
 import com.example.ui.components.buildNewsShareText
 import com.example.ui.components.buildStructuredNewsContent
 import com.example.ui.components.encodeNewsBodyBlocks
@@ -40,6 +62,8 @@ import com.example.ui.components.removeInlineImageFromBlocks
 import com.example.ui.components.resolveNewsSummaryPreview
 import com.example.ui.components.splitParagraphBlockForInlineImage
 import com.example.ui.components.updateInlineImageCaptionInBlocks
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.BuletinSibTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,25 +216,29 @@ class NewsRichContentEditorTest {
     @Test
     fun `in-tab news editor inserts multiple inline images between paragraphs and beside existing image then renders captions`() {
         var savedContent = ""
+        val pickerRegistryOwner = fakeImagePickerRegistryOwner(createTempImageUri())
 
         composeRule.setContent {
             BuletinSibTheme {
-                AdminNewsEditorScreen(
-                    initial = null,
-                    initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
-                    defaultAuthorName = "Admin",
-                    isBusy = false,
-                    onBack = {},
-                    onSave = { _, _, content, _, _, _, _, _, _, _, _ ->
-                        savedContent = content
-                    }
-                )
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides pickerRegistryOwner) {
+                    AdminNewsEditorScreen(
+                        initial = null,
+                        initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
+                        defaultAuthorName = "Admin",
+                        isBusy = false,
+                        onBack = {},
+                        onSave = { _, _, content, _, _, _, _, _, _, _, _ ->
+                            savedContent = content
+                        }
+                    )
+                }
             }
         }
 
         // Tap Header Image card opens Header Image dialog and closes
         composeRule.onNodeWithTag("news_header_image_picker").performClick()
         composeRule.onNodeWithTag("news_header_image_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_header_image_url_input").assertDoesNotExist()
         composeRule.onNodeWithTag("news_header_image_done_button").performClick()
 
         composeRule.onNodeWithTag("news_title_input").performScrollTo().performTextInput("Community Search Update")
@@ -221,10 +249,14 @@ class NewsRichContentEditorTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("inline_add_image_here_prompt_button").performScrollTo().assertIsDisplayed()
 
-        // Accept prompt -> opens "Add image here?" popup dialog
+        // Accept prompt -> opens "Add image here?" popup dialog without URL field
         composeRule.onNodeWithTag("inline_add_image_here_prompt_button").performClick()
         composeRule.onNodeWithTag("news_inline_image_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("inline_image_url_input").performScrollTo().performTextInput("https://example.com/sky.jpg")
+        composeRule.onNodeWithTag("inline_image_url_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("inline_image_gallery_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("KB •", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("inline_image_caption_input").performScrollTo().performTextInput("Nice photograph of sky")
         composeRule.onNodeWithTag("confirm_insert_inline_image_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -233,10 +265,14 @@ class NewsRichContentEditorTest {
         // Caption rendered below inline image inside editor
         composeRule.onNodeWithText("Nice photograph of sky").performScrollTo().assertIsDisplayed()
 
-        // Add another image right next to the first image (side-by-side)
+        // Add another image right next to the first image (side-by-side) via File picker
         composeRule.onNodeWithTag("add_image_beside_blk_101").performScrollTo().performClick()
         composeRule.onNodeWithTag("news_inline_image_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("inline_image_url_input").performScrollTo().performTextInput("https://example.com/park.jpg")
+        composeRule.onNodeWithTag("inline_image_url_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("inline_image_file_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("KB •", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("inline_image_caption_input").performScrollTo().performTextInput("Second angle photo")
         composeRule.onNodeWithTag("confirm_insert_inline_image_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -254,6 +290,9 @@ class NewsRichContentEditorTest {
         assertEquals("First paragraph updates.", (blocks[0] as NewsBodyBlock.Paragraph).text)
         val imageRow = blocks[1] as NewsBodyBlock.ImageRow
         assertEquals(2, imageRow.images.size)
+        assertTrue(!imageRow.images[0].imageBase64.isNullOrBlank())
+        assertTrue(!imageRow.images[1].imageBase64.isNullOrBlank())
+        assertEquals(null, imageRow.images[0].imageUrl)
         assertEquals("Nice photograph of sky", imageRow.images[0].caption)
         assertEquals("Second angle photo", imageRow.images[1].caption)
         assertEquals("Second paragraph continues here.", (blocks[2] as NewsBodyBlock.Paragraph).text)
@@ -336,18 +375,22 @@ class NewsRichContentEditorTest {
             category = NewsCategory.PENGUMUMAN.code
         )
 
+        val pickerRegistryOwner = fakeImagePickerRegistryOwner(createTempImageUri())
+
         composeRule.setContent {
             BuletinSibTheme {
-                AdminNewsEditorScreen(
-                    initial = initialArticle,
-                    initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
-                    defaultAuthorName = "Admin",
-                    isBusy = false,
-                    onBack = {},
-                    onSave = { _, _, content, _, _, _, _, _, _, _, _ ->
-                        savedContent = content
-                    }
-                )
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides pickerRegistryOwner) {
+                    AdminNewsEditorScreen(
+                        initial = initialArticle,
+                        initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
+                        defaultAuthorName = "Admin",
+                        isBusy = false,
+                        onBack = {},
+                        onSave = { _, _, content, _, _, _, _, _, _, _, _ ->
+                            savedContent = content
+                        }
+                    )
+                }
             }
         }
 
@@ -399,7 +442,11 @@ class NewsRichContentEditorTest {
         // Tap the popped-up small button to insert an image right between Paragraph 1 and Paragraph 2
         promptNode.performClick()
         composeRule.onNodeWithTag("news_inline_image_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("inline_image_url_input").performScrollTo().performTextInput("https://example.com/between.jpg")
+        composeRule.onNodeWithTag("inline_image_url_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("inline_image_gallery_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("KB •", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("inline_image_caption_input").performScrollTo().performTextInput("Between paragraphs")
         composeRule.onNodeWithTag("confirm_insert_inline_image_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -452,6 +499,14 @@ class NewsRichContentEditorTest {
             "Residents of Maplewood are rallying together to help locate Ciko this weekend.",
             resolveNewsSummaryPreview(blankSummaryArticle)
         )
+        val fullContentExcerpt = buildNewsFullContentExcerpt(
+            blankSummaryArticle.copy(summary = "Short summary"),
+            maxChars = 120
+        )
+        assertTrue(fullContentExcerpt.startsWith("Residents of Maplewood are rallying together to help locate Ciko this weekend."))
+        assertTrue(fullContentExcerpt.length <= 120)
+        assertTrue(fullContentExcerpt.endsWith("…"))
+        assertFalse(fullContentExcerpt.contains("LONGBASE64PAYLOAD"))
 
         var savedSummary = ""
         var savedContent = ""
@@ -484,5 +539,461 @@ class NewsRichContentEditorTest {
             savedSummary
         )
         assertTrue(savedContent.contains("Light breakfast follows at 9 AM."))
+    }
+
+    private fun createTempImageUri(width: Int = 120, height: Int = 80): Uri {
+        val file = File.createTempFile("test_bulletin_photo_", ".png")
+        file.deleteOnExit()
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        FileOutputStream(file).use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        return Uri.fromFile(file)
+    }
+
+    private fun fakeImagePickerRegistryOwner(imageUri: Uri): ActivityResultRegistryOwner =
+        object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry =
+                object : ActivityResultRegistry() {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <I, O> onLaunch(
+                        requestCode: Int,
+                        contract: ActivityResultContract<I, O>,
+                        input: I,
+                        options: ActivityOptionsCompat?
+                    ) {
+                        dispatchResult(requestCode, imageUri as O)
+                    }
+                }
+        }
+
+    private fun encodeTestBitmapBase64(width: Int, height: Int): String {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    @Test
+    fun `post editor preserves original image aspect ratio without cropping and supports click pinch-to-zoom`() {
+        val portraitBase64 = encodeTestBitmapBase64(100, 200)
+        val landscapeBase64 = encodeTestBitmapBase64(200, 100)
+
+        val encodedBody = encodeNewsBodyBlocks(
+            listOf(
+                NewsBodyBlock.Paragraph("p0", "Story opening paragraph."),
+                NewsBodyBlock.ImageRow(
+                    "r0",
+                    listOf(
+                        NewsInlineImage(
+                            id = "portrait_img",
+                            imageBase64 = portraitBase64,
+                            caption = "Tall portrait sky"
+                        )
+                    )
+                ),
+                NewsBodyBlock.ImageRow(
+                    "r1",
+                    listOf(
+                        NewsInlineImage(
+                            id = "landscape_img",
+                            imageBase64 = landscapeBase64,
+                            caption = "Wide landscape view"
+                        )
+                    )
+                )
+            )
+        )
+        val article = NewsArticle(
+            id = "ratio-1",
+            title = "Original Ratio Story",
+            summary = "",
+            content = buildStructuredNewsContent(
+                NewsPostStructuredData(
+                    formatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
+                    isStructured = true,
+                    body = encodedBody
+                )
+            ),
+            category = NewsCategory.PENGUMUMAN.code
+        )
+
+        composeRule.setContent {
+            BuletinSibTheme {
+                AdminNewsEditorScreen(
+                    initial = article,
+                    initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
+                    defaultAuthorName = "Admin",
+                    isBusy = false,
+                    onBack = {},
+                    onSave = { _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+
+        val portraitNode = composeRule.onNodeWithTag("editor_inline_image_clickable_img_0_0")
+            .performScrollTo()
+        portraitNode.assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            val b = portraitNode.getUnclippedBoundsInRoot()
+            val w = (b.right - b.left).value
+            val h = (b.bottom - b.top).value
+            h > w * 1.5f
+        }
+        val pBounds = portraitNode.getUnclippedBoundsInRoot()
+        val pWidth = (pBounds.right - pBounds.left).value
+        val pHeight = (pBounds.bottom - pBounds.top).value
+        assertTrue("Expected portrait height ($pHeight) > width ($pWidth) without landscape crop", pHeight > pWidth * 1.5f)
+
+        val landscapeNode = composeRule.onNodeWithTag("editor_inline_image_clickable_img_1_0")
+            .performScrollTo()
+        landscapeNode.assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            val b = landscapeNode.getUnclippedBoundsInRoot()
+            val w = (b.right - b.left).value
+            val h = (b.bottom - b.top).value
+            w > h * 1.5f
+        }
+        val lBounds = landscapeNode.getUnclippedBoundsInRoot()
+        val lWidth = (lBounds.right - lBounds.left).value
+        val lHeight = (lBounds.bottom - lBounds.top).value
+        assertTrue("Expected landscape width ($lWidth) > height ($lHeight) in ~2:1 ratio", lWidth > lHeight * 1.5f)
+
+        // Clicking image in post editor opens pinch-zoomable lightbox
+        portraitNode.performClick()
+        composeRule.onNodeWithTag("news_image_zoom_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_image_zoom_content").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_image_zoom_badge").assertIsDisplayed()
+
+        // Pinch out (two fingers moving apart) zooms in (> 100%)
+        val viewport = composeRule.onNodeWithTag("news_image_zoom_viewport")
+        viewport.performTouchInput {
+            pinch(
+                start0 = center - Offset(20f, 0f),
+                end0 = center - Offset(120f, 0f),
+                start1 = center + Offset(20f, 0f),
+                end1 = center + Offset(120f, 0f)
+            )
+        }
+        composeRule.waitForIdle()
+        val zoomedBadgeText = composeRule.onNodeWithTag("news_image_zoom_badge", useUnmergedTree = false)
+            .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        assertTrue("Expected zoomed percentage badge after pinch out, got: $zoomedBadgeText", zoomedBadgeText.contains("%"))
+
+        // Pinch back in reduces zoom back down
+        viewport.performTouchInput {
+            pinch(
+                start0 = center - Offset(120f, 0f),
+                end0 = center - Offset(15f, 0f),
+                start1 = center + Offset(120f, 0f),
+                end1 = center + Offset(15f, 0f)
+            )
+        }
+        composeRule.waitForIdle()
+        val resetBadgeText = composeRule.onNodeWithTag("news_image_zoom_badge", useUnmergedTree = false)
+            .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        assertTrue(
+            "Expected pinch-in to reset or reduce zoom from '$zoomedBadgeText', got '$resetBadgeText'",
+            !resetBadgeText.contains("%") || resetBadgeText != zoomedBadgeText
+        )
+
+        // Close lightbox returns to editor
+        composeRule.onNodeWithTag("news_image_zoom_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("news_image_zoom_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `post editor removes preset images and defaults to title header when no header image chosen`() {
+        var savedPreset: CoverPreset? = null
+        var savedImageUrl: String? = "unexpected"
+        var savedImageBase64: String? = "unexpected"
+        val pickerRegistryOwner = fakeImagePickerRegistryOwner(createTempImageUri())
+
+        composeRule.setContent {
+            BuletinSibTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides pickerRegistryOwner) {
+                    AdminNewsEditorScreen(
+                        initial = null,
+                        initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
+                        defaultAuthorName = "Admin",
+                        isBusy = false,
+                        onBack = {},
+                        onSave = { _, _, _, _, _, coverPreset, imageUrl, imageBase64, _, _, _ ->
+                            savedPreset = coverPreset
+                            savedImageUrl = imageUrl
+                            savedImageBase64 = imageBase64
+                        }
+                    )
+                }
+            }
+        }
+
+        // Empty header card indicates adding header image or falling back to Title header
+        composeRule.onNodeWithTag("news_header_image_picker").performScrollTo()
+        composeRule.onNodeWithTag("news_header_empty_state", useUnmergedTree = true).assertIsDisplayed()
+
+        // Type title first so Title preview inside header dialog reflects it
+        composeRule.onNodeWithTag("news_title_input").performScrollTo().performTextInput("Sunday Thanksgiving Gathering")
+        composeRule.onNodeWithTag("news_header_image_picker").performClick()
+        composeRule.onNodeWithTag("news_header_image_dialog").assertIsDisplayed()
+
+        // Preset image chips and URL field are completely removed
+        composeRule.onNodeWithTag("news_cover_preset_chip_SANCTUARY").assertDoesNotExist()
+        composeRule.onNodeWithTag("news_cover_preset_chip_WORSHIP").assertDoesNotExist()
+        composeRule.onNodeWithTag("news_cover_preset_chip_FELLOWSHIP").assertDoesNotExist()
+        composeRule.onNodeWithTag("news_header_image_url_input").assertDoesNotExist()
+
+        // Title header preview is shown while no header image is selected
+        composeRule.onNodeWithTag("news_header_title_preview").assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Sunday Thanksgiving Gathering") and hasAnyAncestor(hasTestTag("news_header_title_preview"))
+        ).assertIsDisplayed()
+
+        // Picking a photo switches preview cleanly and enables clear button; clearing returns Title header preview
+        composeRule.onNodeWithTag("news_header_gallery_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("news_header_image_clear_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("news_header_title_preview").assertDoesNotExist()
+        composeRule.onNodeWithTag("news_header_image_clear_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("news_header_title_preview").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("news_header_image_done_button").performClick()
+        composeRule.onNodeWithTag("news_content_input").performScrollTo().performTextInput("Join us this Sunday at 9 AM.")
+        composeRule.onNodeWithTag("save_news_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(CoverPreset.CUSTOM, savedPreset)
+        assertEquals(null, savedImageUrl)
+        assertEquals(null, savedImageBase64)
+    }
+
+    @Test
+    fun `main tab post cards show custom header image when present and display full content opening words with title header when no custom header photo`() {
+        val noImageArticle = NewsArticle(
+            id = "no-img-1",
+            title = "Annual Church Cleaning Day",
+            summary = "Separate short summary label",
+            content = "Everyone is welcome to serve together at the church hall this Saturday morning.",
+            category = NewsCategory.PENGUMUMAN.code,
+            coverPreset = CoverPreset.SANCTUARY.code,
+            imageUrl = null,
+            imageBase64 = null
+        )
+        val imageArticle = NewsArticle(
+            id = "with-img-1",
+            title = "Youth Camp Photos",
+            summary = "Highlights from the weekend retreat.",
+            content = "Thank you for praying for our youth campers.",
+            category = NewsCategory.WARTA.code,
+            coverPreset = CoverPreset.CUSTOM.code,
+            imageBase64 = encodeTestBitmapBase64(160, 100)
+        )
+
+        val inlineImagePayload = encodeNewsBodyBlocks(
+            listOf(
+                NewsBodyBlock.Paragraph(id = "p1", text = "Read our mission team report below with testimonies from the village."),
+                NewsBodyBlock.ImageRow(
+                    id = "r1",
+                    images = listOf(
+                        com.example.ui.components.NewsInlineImage(
+                            id = "img1",
+                            imageBase64 = encodeTestBitmapBase64(160, 120),
+                            caption = "Mission team photo"
+                        )
+                    )
+                )
+            )
+        )
+        val inlineImageArticle = NewsArticle(
+            id = "inline-img-1",
+            title = "Mission Trip Update",
+            summary = "Brief outreach summary",
+            content = inlineImagePayload,
+            category = NewsCategory.RENUNGAN.code,
+            coverPreset = CoverPreset.CUSTOM.code,
+            imageUrl = null,
+            imageBase64 = null
+        )
+
+        composeRule.setContent {
+            BuletinSibTheme {
+                NewsScreen(
+                    newsState = UiState.Success(listOf(noImageArticle, inlineImageArticle, imageArticle)),
+                    featuredSchedules = emptyList(),
+                    newsCategories = NewsCategory.defaultCategoryItems(),
+                    scheduleCategories = emptyList(),
+                    mainThemeConfig = null,
+                    searchQuery = "",
+                    selectedCategory = null,
+                    bookmarkedIds = emptySet(),
+                    commentsState = UiState.Success(emptyList()),
+                    isPostingComment = false,
+                    currentUserId = "u1",
+                    isGuest = false,
+                    isAdmin = false,
+                    isExpandedScreen = false,
+                    focusedNewsId = null,
+                    onConsumeFocusedNews = {},
+                    onSearchQueryChange = {},
+                    onSelectCategory = {},
+                    onToggleBookmark = {},
+                    onObserveComments = {},
+                    onPostComment = { _, _, _, _, onComplete -> onComplete() },
+                    onDeleteComment = { _, _, onDone -> onDone() },
+                    onDetailVisibilityChange = {},
+                    onOpenFeaturedSchedule = {},
+                    onRemoveFeaturedSchedule = { _, onDone -> onDone() },
+                    onTogglePinNews = {},
+                    onEditNews = {},
+                    onDeleteNews = { _, onDone -> onDone() },
+                    onAddNews = {}
+                )
+            }
+        }
+
+        // 1. Cards WITHOUT a custom header photo convert title into header and display opening words of full content
+        listOf(
+            "no-img-1" to "Everyone is welcome to serve together at the church hall this Saturday morning.",
+            "inline-img-1" to "Read our mission team report below with testimonies from the village."
+        ).forEach { (articleId, expectedExcerpt) ->
+            composeRule.onNodeWithTag("news_feed_lazy_column")
+                .performScrollToNode(hasTestTag("news_card_$articleId"))
+            composeRule.onNodeWithTag("news_card_$articleId").assertIsDisplayed()
+            val cardBounds = composeRule.onNodeWithTag("news_card_$articleId").getUnclippedBoundsInRoot()
+            val cardRatio = (cardBounds.right - cardBounds.left).value /
+                (cardBounds.bottom - cardBounds.top).value
+            assertEquals(4f / 3f, cardRatio, 0.03f)
+            composeRule.onNodeWithTag("news_card_title_header_$articleId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("news_card_header_image_$articleId", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNode(
+                hasText(expectedExcerpt) and hasAnyAncestor(hasTestTag("news_card_$articleId")),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+        }
+
+        // 2. Cards WITH a custom header photo show a visible (non-collapsed) header image and keep 4:3 card ratio
+        composeRule.onNodeWithTag("news_feed_lazy_column")
+            .performScrollToNode(hasTestTag("news_card_with-img-1"))
+        composeRule.onNodeWithTag("news_card_with-img-1").assertIsDisplayed()
+        val withImageBounds = composeRule.onNodeWithTag("news_card_with-img-1").getUnclippedBoundsInRoot()
+        val withImageRatio = (withImageBounds.right - withImageBounds.left).value /
+            (withImageBounds.bottom - withImageBounds.top).value
+        assertEquals(4f / 3f, withImageRatio, 0.03f)
+        val headerNode = composeRule.onNodeWithTag("news_card_header_image_with-img-1", useUnmergedTree = true)
+        val headerBounds = headerNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected visible custom header image height on Main tab post card; card=$withImageBounds header=$headerBounds",
+            (headerBounds.bottom - headerBounds.top).value > 70f
+        )
+        headerNode.assertIsDisplayed()
+        composeRule.onNodeWithTag("news_card_title_header_with-img-1", useUnmergedTree = true).assertDoesNotExist()
+
+        // 3. Clicking no-image card opens detail reader with Title converted into hero header
+        composeRule.onNodeWithTag("news_feed_lazy_column")
+            .performScrollToNode(hasTestTag("news_card_no-img-1"))
+        composeRule.onNodeWithTag("news_card_no-img-1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("news_detail_title_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_detail_title_text").assertIsDisplayed()
+    }
+
+    @Test
+    fun `post editor preview button opens reader preview with title header fallback and closes intact`() {
+        var savedTitle = ""
+        var savedContent = ""
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.EN) {
+                BuletinSibTheme {
+                    AdminNewsEditorScreen(
+                        initial = null,
+                        initialFormatType = NewsPostFormatType.NEWS_ANNOUNCEMENT,
+                        defaultAuthorName = "Pastor Amos",
+                        isBusy = false,
+                        onBack = {},
+                        onSave = { title, _, content, _, _, _, _, _, _, _, _ ->
+                            savedTitle = title
+                            savedContent = content
+                        }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("news_title_input").performScrollTo().performTextInput("Easter Fellowship Lunch")
+        composeRule.onNodeWithTag("news_summary_input").performScrollTo().performTextInput("All families are invited.")
+        composeRule.onNodeWithTag("news_content_input").performScrollTo().performTextInput("Main hall opens at 11:30 AM.")
+
+        composeRule.onNodeWithTag("news_editor_preview_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("news_post_preview_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_preview_title_header").assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("news_preview_title_text") and hasText("Easter Fellowship Lunch")
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("All families are invited.") and hasAnyAncestor(hasTestTag("news_post_preview_dialog"))
+        ).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Main hall opens at 11:30 AM.") and hasAnyAncestor(hasTestTag("news_post_preview_dialog"))
+        ).performScrollTo().assertIsDisplayed()
+
+        // Closing preview preserves the draft and lets the user save normally
+        composeRule.onNodeWithTag("close_news_preview_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("news_post_preview_dialog").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("save_news_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Easter Fellowship Lunch", savedTitle)
+        assertTrue(savedContent.contains("Main hall opens at 11:30 AM."))
+    }
+
+    @Test
+    fun `post editor preview renders hero header image when custom header photo is added`() {
+        val pickerRegistryOwner = fakeImagePickerRegistryOwner(createTempImageUri())
+
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalAppLanguage provides AppLanguage.EN,
+                LocalActivityResultRegistryOwner provides pickerRegistryOwner
+            ) {
+                BuletinSibTheme {
+                    AdminNewsEditorScreen(
+                        initial = null,
+                        initialFormatType = NewsPostFormatType.DEVOTIONAL,
+                        defaultAuthorName = "Pastor Amos",
+                        isBusy = false,
+                        onBack = {},
+                        onSave = { _, _, _, _, _, _, _, _, _, _, _ -> }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("news_header_image_picker").performClick()
+        composeRule.onNodeWithTag("news_header_gallery_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("news_header_image_clear_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("news_header_image_done_button").performClick()
+
+        composeRule.onNodeWithTag("news_title_input").performScrollTo().performTextInput("Morning Hope Devotional")
+        composeRule.onNodeWithTag("news_content_input").performScrollTo().performTextInput("Trust in His peace today.")
+
+        composeRule.onNodeWithTag("news_editor_preview_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("news_post_preview_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_preview_header_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("news_preview_title_header").assertDoesNotExist()
+        composeRule.onNode(
+            hasTestTag("news_preview_title_text") and hasText("Morning Hope Devotional")
+        ).performScrollTo().assertIsDisplayed()
     }
 }

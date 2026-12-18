@@ -40,7 +40,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Church
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.CreditCard
@@ -82,8 +81,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BaptismStatus
@@ -95,21 +96,14 @@ import com.example.data.MemberGender
 import com.example.data.calculateAgeFromIsoDate
 import com.example.data.epochMillisToIsoDate
 import com.example.data.formatBirthDateReadable
+import com.example.data.formatMyKadDigits
 import com.example.data.isoDateToEpochMillis
+import com.example.data.isValidOptionalMyKad
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import kotlinx.coroutines.launch
 import java.util.Calendar
-
-private val COMMON_DENOMINATIONS = listOf(
-    "SIB",
-    "Katolik",
-    "Anglikan",
-    "PCS",
-    "Baptis",
-    "Methodist"
-)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -142,7 +136,12 @@ fun AdminMemberEditorDialog(
     var fullName by remember(initial, defaultFullName) {
         mutableStateOf(initial?.fullName ?: defaultFullName?.takeIf { isSelfRegistration } ?: "")
     }
-    var myKadNumber by remember(initial) { mutableStateOf(initial?.myKadNumber ?: "") }
+    var myKadField by remember(initial) {
+        val initialMyKad = initial?.myKadNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            if (isValidOptionalMyKad(raw)) raw else formatMyKadDigits(raw).ifEmpty { raw }
+        } ?: ""
+        mutableStateOf(TextFieldValue(text = initialMyKad, selection = TextRange(initialMyKad.length)))
+    }
     var phoneNumber by remember(initial) { mutableStateOf(initial?.phoneNumber ?: "") }
     var birthDateIso by remember(initial) { mutableStateOf(initial?.birthDate ?: "") }
     var gender by remember(initial) { mutableStateOf(initial?.resolvedGender() ?: MemberGender.LELAKI) }
@@ -152,15 +151,6 @@ fun AdminMemberEditorDialog(
     var spouseName by remember(initial) { mutableStateOf(initial?.spouseName ?: "") }
     var baptismStatus by remember(initial) {
         mutableStateOf(initial?.resolvedBaptismStatus() ?: BaptismStatus.BELUM_DIBAPTIS)
-    }
-    var denomination by remember(initial) {
-        mutableStateOf(
-            if (initial?.resolvedBaptismStatus() == BaptismStatus.DIBAPTIS) {
-                initial.denomination.ifBlank { "SIB" }
-            } else {
-                initial?.denomination ?: ""
-            }
-        )
     }
     var sibMembershipNumber by remember(initial) { mutableStateOf(initial?.sibMembershipNumber ?: "") }
     var memberEmail by remember(initial, defaultEmail) {
@@ -236,11 +226,11 @@ fun AdminMemberEditorDialog(
     val calculatedAge = remember(birthDateIso) { calculateAgeFromIsoDate(birthDateIso) }
     val isoPattern = remember { Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") }
     val isBirthDateValid = birthDateIso.trim().matches(isoPattern) && calculatedAge != null
-    val isDenominationValid = baptismStatus != BaptismStatus.DIBAPTIS || denomination.trim().length in 1..80
+    val isMyKadValid = isValidOptionalMyKad(myKadField.text)
 
     val isFormValid = fullName.trim().length in 2..120 &&
+        isMyKadValid &&
         isBirthDateValid &&
-        isDenominationValid &&
         !isEncodingPhoto
 
     val spouseFieldLabel = if (gender == MemberGender.PEREMPUAN) {
@@ -601,25 +591,44 @@ fun AdminMemberEditorDialog(
                         )
                     }
 
-                    // 2. Nombor MyKad
+                    // 2. Nombor MyKad (Pilihan, format xxxxxx-xx-xxxx)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = tr("2. Nombor MyKad", "2. MyKad Number"),
+                            text = tr("2. Nombor MyKad (Pilihan)", "2. MyKad Number (Optional)"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
                         OutlinedTextField(
-                            value = myKadNumber,
-                            onValueChange = {
-                                if (it.length <= 30) {
-                                    myKadNumber = it
-                                    validationError = null
-                                }
+                            value = myKadField,
+                            onValueChange = { incoming ->
+                                val formatted = formatMyKadDigits(incoming.text)
+                                myKadField = TextFieldValue(
+                                    text = formatted,
+                                    selection = TextRange(formatted.length)
+                                )
+                                validationError = null
                             },
-                            label = { Text(tr("Nombor ID (MyKad)", "ID Number (MyKad)")) },
-                            placeholder = { Text("950614-12-5431") },
+                            label = { Text(tr("Nombor ID (MyKad) (Pilihan)", "ID Number (MyKad) (Optional)")) },
+                            placeholder = { Text("xxxxxx-xx-xxxx") },
                             leadingIcon = {
                                 Icon(Icons.Filled.CreditCard, contentDescription = null)
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = myKadField.text.isNotBlank() && !isMyKadValid,
+                            supportingText = {
+                                Text(
+                                    if (myKadField.text.isNotBlank() && !isMyKadValid) {
+                                        tr(
+                                            "Format MyKad mestilah 12 digit: xxxxxx-xx-xxxx",
+                                            "MyKad must be 12 digits in xxxxxx-xx-xxxx format"
+                                        )
+                                    } else {
+                                        tr(
+                                            "Pilihan • Format: xxxxxx-xx-xxxx (cth. 950614-12-5431)",
+                                            "Optional • Format: xxxxxx-xx-xxxx (e.g. 950614-12-5431)"
+                                        )
+                                    }
+                                )
                             },
                             singleLine = true,
                             modifier = Modifier
@@ -867,7 +876,7 @@ fun AdminMemberEditorDialog(
                         }
                     }
 
-                    // 7. Status Baptisan + Conditional Denominasi Gereja (only when Sudah Dibaptis)
+                    // 7. Status Baptisan
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = tr("7. Status Baptisan", "7. Baptism Status"),
@@ -883,9 +892,6 @@ fun AdminMemberEditorDialog(
                                     selected = baptismStatus == status,
                                     onClick = {
                                         baptismStatus = status
-                                        if (status == BaptismStatus.DIBAPTIS && denomination.isBlank()) {
-                                            denomination = "SIB"
-                                        }
                                         validationError = null
                                     },
                                     leadingIcon = {
@@ -911,48 +917,6 @@ fun AdminMemberEditorDialog(
                                         .weight(1f)
                                         .testTag("member_baptism_${status.code.lowercase()}")
                                 )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = baptismStatus == BaptismStatus.DIBAPTIS,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(top = 2.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = denomination,
-                                    onValueChange = {
-                                        if (it.length <= 80) {
-                                            denomination = it
-                                            validationError = null
-                                        }
-                                    },
-                                    label = { Text(tr("Nama Denominasi Gereja *", "Church Denomination *")) },
-                                    placeholder = { Text(tr("Contoh: SIB", "Example: SIB")) },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Church, contentDescription = null)
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("member_denomination_input")
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    COMMON_DENOMINATIONS.forEach { preset ->
-                                        FilterChip(
-                                            selected = denomination.trim().equals(preset, ignoreCase = true),
-                                            onClick = { denomination = preset },
-                                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -1075,24 +1039,19 @@ fun AdminMemberEditorDialog(
                                 )
                                 return@Button
                             }
+                            if (!isMyKadValid) {
+                                validationError = AppLanguageManager.tr(
+                                    "Format nombor MyKad mestilah xxxxxx-xx-xxxx.",
+                                    "MyKad number must follow xxxxxx-xx-xxxx format."
+                                )
+                                return@Button
+                            }
                             if (!isBirthDateValid) {
                                 validationError = AppLanguageManager.tr(
                                     "Sila pilih tarikh lahir menggunakan kalendar.",
                                     "Please select a valid date of birth from the calendar."
                                 )
                                 return@Button
-                            }
-                            if (baptismStatus == BaptismStatus.DIBAPTIS && denomination.trim().isEmpty()) {
-                                validationError = AppLanguageManager.tr(
-                                    "Sila masukkan nama denominasi gereja.",
-                                    "Please enter the church denomination."
-                                )
-                                return@Button
-                            }
-                            val effectiveDenomination = if (baptismStatus == BaptismStatus.DIBAPTIS) {
-                                denomination.trim()
-                            } else {
-                                ""
                             }
                             val effectiveSpouse = if (maritalStatus == MaritalStatus.BERKAHWIN) {
                                 spouseName.trim().takeIf { it.isNotEmpty() }
@@ -1101,12 +1060,12 @@ fun AdminMemberEditorDialog(
                             }
                             onSave(
                                 fullName.trim(),
-                                myKadNumber.trim().takeIf { it.isNotEmpty() },
+                                myKadField.text.trim().takeIf { it.isNotEmpty() },
                                 phoneNumber.trim().takeIf { it.isNotEmpty() },
                                 gender,
                                 birthDateIso.trim(),
                                 baptismStatus,
-                                effectiveDenomination,
+                                "",
                                 maritalStatus,
                                 effectiveSpouse,
                                 sibMembershipNumber.trim().takeIf { it.isNotEmpty() },

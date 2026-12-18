@@ -193,16 +193,16 @@ class NewsPostFormatTest {
             }
         }
 
-        // Starts on Devotional structured card
-        composeRule.onNodeWithTag("news_format_structured_card_devotional").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("news_devotional_scripture_ref_input").performScrollTo().assertIsDisplayed()
+        // No structured format card on Devotional tab
+        composeRule.onNodeWithTag("news_format_structured_card_devotional").assertDoesNotExist()
+        composeRule.onNodeWithTag("news_devotional_scripture_ref_input").assertDoesNotExist()
 
-        // Switch to Others format tab and inspect Others fields
+        // Switch to Others format tab -> no structured format card either
         composeRule.onNodeWithTag("news_format_tab_others").performScrollTo().performClick()
-        composeRule.onNodeWithTag("news_format_structured_card_others").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("news_others_topic_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("news_format_structured_card_others").assertDoesNotExist()
+        composeRule.onNodeWithTag("news_others_topic_input").assertDoesNotExist()
 
-        // Switch back to News/Announcement format tab -> no News & Announcement structured card or + Image header button
+        // Switch back to News/Announcement format tab -> no structured format card or + Image header button
         composeRule.onNodeWithTag("news_format_tab_news_announcement").performScrollTo().performClick()
         composeRule.onNodeWithTag("news_format_structured_card_news_announcement").assertDoesNotExist()
         composeRule.onNodeWithTag("add_inline_image_button").assertDoesNotExist()

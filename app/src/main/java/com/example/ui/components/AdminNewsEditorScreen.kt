@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,12 +34,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -249,6 +252,7 @@ private fun AdminNewsEditorContent(
     }
 
     var showHeaderImageDialog by remember { mutableStateOf(false) }
+    var showPreviewDialog by remember { mutableStateOf(false) }
     var activeInlineImageTarget by remember { mutableStateOf<InlineImageInsertTarget?>(null) }
 
     fun handlePickedNewsUri(uri: Uri?) {
@@ -493,11 +497,6 @@ private fun AdminNewsEditorContent(
                 }
             )
 
-            // Post format specific structured details (shown for Devotional and Others)
-            if (selectedFormat != NewsPostFormatType.NEWS_ANNOUNCEMENT) {
-                NewsFormatStructuredEditorCard(draft = draft)
-            }
-
             OutlinedTextField(
                 value = draft.authorName,
                 onValueChange = { draft.authorName = it },
@@ -585,20 +584,36 @@ private fun AdminNewsEditorContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
+                OutlinedButton(
+                    onClick = { showPreviewDialog = true },
+                    enabled = !isBusy && !draft.isEncodingPhoto,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("news_editor_preview_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Visibility,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(tr("Pratonton", "Preview"), maxLines = 1)
+                }
+                Spacer(modifier = Modifier.weight(1f))
                 TextButton(
                     onClick = onDismiss,
                     enabled = !isBusy,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(tr("Batal", "Cancel"))
+                    Text(tr("Batal", "Cancel"), maxLines = 1)
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Button(
                     enabled = !isBusy && !draft.isEncodingPhoto,
                     onClick = {
@@ -614,8 +629,8 @@ private fun AdminNewsEditorContent(
                             )
                             draft.totalBase64CharLength() > MAX_NEWS_TOTAL_BASE64_CHARS -> {
                                 draft.validationError = AppLanguageManager.tr(
-                                    "Jumlah saiz foto terlalu besar untuk disimpan. Kurangkan gambar atau gunakan URL.",
-                                    "Total image size exceeds the post limit. Remove some images or use URLs."
+                                    "Jumlah saiz foto terlalu besar untuk disimpan. Kurangkan gambar atau pilih fail yang lebih kecil.",
+                                    "Total image size exceeds the post limit. Remove some images or choose smaller photos."
                                 )
                             }
                             else -> {
@@ -650,8 +665,6 @@ private fun AdminNewsEditorContent(
     if (showHeaderImageDialog) {
         NewsHeaderImagePickerDialog(
             draft = draft,
-            selectablePresets = selectablePresets,
-            lang = lang,
             onPickGallery = { launchNewsPhotoPicker() },
             onPickFile = { openDocumentLauncher.launch(arrayOf("image/*")) },
             onDismiss = { showHeaderImageDialog = false }
@@ -688,6 +701,15 @@ private fun AdminNewsEditorContent(
             }
         )
     }
+
+    if (showPreviewDialog) {
+        NewsEditorPreviewDialog(
+            draft = draft,
+            categories = selectableCategories,
+            defaultAuthorName = defaultAuthorName,
+            onDismiss = { showPreviewDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -696,10 +718,22 @@ private fun HeaderImageSlotCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasImage = draft.hasHeaderImage()
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        color = if (hasImage) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasImage) {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
+            }
+        ),
         modifier = modifier
             .height(128.dp)
             .clip(RoundedCornerShape(20.dp))
@@ -707,48 +741,91 @@ private fun HeaderImageSlotCard(
             .testTag("news_header_image_picker")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            BulletinCoverImage(
-                coverPreset = draft.coverPreset,
-                imageUrl = draft.imageUrl.takeIf { it.isNotBlank() },
-                imageBase64 = draft.imageBase64,
-                contentDescription = tr("Pilih gambar utama", "Select header image"),
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.08f),
-                                Color.Black.copy(alpha = 0.62f)
+            if (hasImage) {
+                BulletinCoverImage(
+                    coverPreset = CoverPreset.CUSTOM,
+                    imageUrl = draft.imageUrl.trim().takeIf { it.isNotBlank() },
+                    imageBase64 = draft.imageBase64,
+                    contentDescription = tr("Pilih gambar utama", "Select header image"),
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.08f),
+                                    Color.Black.copy(alpha = 0.62f)
+                                )
                             )
                         )
+                )
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AddPhotoAlternate,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
                     )
-            )
-            Column(
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AddPhotoAlternate,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = tr("Gambar utama", "Header image"),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2
-                )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = tr("Gambar utama", "Header image"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2
+                    )
+                }
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .testTag("news_header_empty_state")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.AddPhotoAlternate,
+                                contentDescription = tr("Tambah gambar utama", "Add header image"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = tr("+ Gambar utama", "+ Header image"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = tr("Atau guna Tajuk", "Or Title header"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

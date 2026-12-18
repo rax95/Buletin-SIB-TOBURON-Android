@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -962,12 +963,20 @@ test("Church members directory exposes full names only; personal details are str
     })
   );
 
-  // Reject baptized member with empty denomination
-  await assertFails(
+  // Allow baptized member with empty denomination (Church Denomination field removed from UI)
+  await assertSucceeds(
     adminDb.collection("church_member_details").doc("member_002").update({
       baptismStatus: "DIBAPTIS",
       denomination: "",
+      myKadNumber: null,
       updatedAt: pastDate(250),
+    })
+  );
+  // Reject oversized denomination (> 80 chars)
+  await assertFails(
+    adminDb.collection("church_member_details").doc("member_002").update({
+      denomination: "d".repeat(81),
+      updatedAt: pastDate(240),
     })
   );
 
@@ -1664,7 +1673,7 @@ test("User self-registration auto-adds to Admin members list and Admin-first reg
     delegatedAdminDb.collection("church_member_details").where("memberEmail", "==", "alice.member@gmail.com").get()
   );
 
-  // Alice can update her own Member Card details and it syncs to both collections
+  // Alice can update her own Member Card details (including baptized with empty denomination and null optional MyKad) and it syncs to both collections
   const selfUpdateBatch = aliceDb.batch();
   selfUpdateBatch.update(aliceDb.collection("church_members").doc(aliceDocId), {
     fullName: "Alice Toburon Updated",
@@ -1675,11 +1684,12 @@ test("User self-registration auto-adds to Admin members list and Admin-first reg
   });
   selfUpdateBatch.update(aliceDb.collection("church_member_details").doc(aliceDocId), {
     fullName: "Alice Toburon Updated",
-    myKadNumber: "950101-12-5678",
+    myKadNumber: null,
+    phoneNumber: null,
     gender: "PEREMPUAN",
     birthDate: "1995-01-01",
     baptismStatus: "DIBAPTIS",
-    denomination: "SIB",
+    denomination: "",
     maritalStatus: "BUJANG",
     spouseName: null,
     sibMembershipNumber: "SIB-0099",
@@ -1688,6 +1698,57 @@ test("User self-registration auto-adds to Admin members list and Admin-first reg
     updatedAt: pastDate(1000),
   });
   await assertSucceeds(selfUpdateBatch.commit());
+
+  // Bootstrapped Admin can also batch-update their own baptized member_<uid> record with empty denomination & null optional fields
+  const adminSelfId = `member_${ADMIN_UID}`;
+  const adminSelfCreate = adminDb.batch();
+  adminSelfCreate.set(adminDb.collection("church_members").doc(adminSelfId), {
+    fullName: "Raxx Kunang",
+    gender: "LELAKI",
+    baptismStatus: "DIBAPTIS",
+    published: true,
+    authorId: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  adminSelfCreate.set(adminDb.collection("church_member_details").doc(adminSelfId), {
+    fullName: "Raxx Kunang",
+    gender: "LELAKI",
+    birthDate: "1995-04-30",
+    baptismStatus: "DIBAPTIS",
+    denomination: "",
+    maritalStatus: "BUJANG",
+    memberEmail: "raxxon47@gmail.com",
+    authorId: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(adminSelfCreate.commit());
+
+  const adminSelfUpdate = adminDb.batch();
+  adminSelfUpdate.update(adminDb.collection("church_members").doc(adminSelfId), {
+    fullName: "Raxx Kunang",
+    gender: "LELAKI",
+    baptismStatus: "DIBAPTIS",
+    passportPhotoBase64: null,
+    updatedAt: pastDate(900),
+  });
+  adminSelfUpdate.update(adminDb.collection("church_member_details").doc(adminSelfId), {
+    fullName: "Raxx Kunang",
+    myKadNumber: null,
+    phoneNumber: null,
+    gender: "LELAKI",
+    birthDate: "1995-04-30",
+    baptismStatus: "DIBAPTIS",
+    denomination: "",
+    maritalStatus: "BUJANG",
+    spouseName: null,
+    sibMembershipNumber: null,
+    passportPhotoBase64: null,
+    memberEmail: "raxxon47@gmail.com",
+    updatedAt: pastDate(900),
+  });
+  await assertSucceeds(adminSelfUpdate.commit());
 
   // Scenario B: Admin registers Bob FIRST with his Google email before Bob ever signs up
   const adminCreatedId = "admin_pre_bob_01";
@@ -3151,3 +3212,168 @@ test("Discussions and replies enforce atomic likesCount updates, legacy compatib
   );
   await assertSucceeds(aliceUnlikeReply.commit());
 });
+
+// 19. Discussions Push Notifications (Anyone receives; signed-in post/reply authors emit safely)
+test("Discussions emit published notification_events readable by anyone while blocking spoofing", async () => {
+  const adminDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(JEMAAT_BOB).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+
+  // Alice atomically creates a discussion post + DISCUSSION notification_event
+  const postBatch = aliceDb.batch();
+  postBatch.set(aliceDb.collection("discussions").doc("disc_push_01"), {
+    title: "Jadual Doa Subuh Minggu Ini",
+    content: "Mari sertai doa subuh bersama pada hari Sabtu.",
+    authorId: JEMAAT_ALICE,
+    authorName: "Alice",
+    likesCount: 0,
+    edited: false,
+    published: true,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  postBatch.set(aliceDb.collection("notification_events").doc("notif_disc_post_01"), {
+    title: "Perbincangan Baharu: Jadual Doa Subuh Minggu Ini",
+    body: "Alice: Mari sertai doa subuh bersama pada hari Sabtu.",
+    eventType: "DISCUSSION",
+    targetId: "disc_push_01",
+    topic: "sib_toburon_discussions",
+    published: true,
+    authorId: JEMAAT_ALICE,
+    createdAt: ts,
+  });
+  await assertSucceeds(postBatch.commit());
+
+  // Bob atomically replies to Alice's discussion + emits DISCUSSION notification_event with replyId
+  const replyBatch = bobDb.batch();
+  replyBatch.set(
+    bobDb.collection("discussions").doc("disc_push_01").collection("replies").doc("rep_push_01"),
+    {
+      discussionId: "disc_push_01",
+      authorId: JEMAAT_BOB,
+      authorName: "Bob",
+      text: "Puji Tuhan, saya akan hadir bersama keluarga!",
+      likesCount: 0,
+      edited: false,
+      createdAt: ts,
+      updatedAt: ts,
+    }
+  );
+  replyBatch.set(bobDb.collection("notification_events").doc("notif_disc_reply_01"), {
+    title: "Balasan Baharu: Jadual Doa Subuh Minggu Ini",
+    body: "Bob: Puji Tuhan, saya akan hadir bersama keluarga!",
+    eventType: "DISCUSSION",
+    targetId: "disc_push_01",
+    replyId: "rep_push_01",
+    topic: "sib_toburon_discussions",
+    published: true,
+    authorId: JEMAAT_BOB,
+    createdAt: ts,
+  });
+  await assertSucceeds(replyBatch.commit());
+
+  // ANYONE (Guest, Alice, Bob, Admin) can receive published DISCUSSION notification events
+  const guestSnap = await assertSucceeds(
+    guestDb.collection("notification_events").where("published", "==", true).get()
+  );
+  const bobSnap = await assertSucceeds(
+    bobDb.collection("notification_events").where("published", "==", true).get()
+  );
+  const adminSnap = await assertSucceeds(
+    adminDb.collection("notification_events").where("published", "==", true).get()
+  );
+  const guestEventIds = new Set(guestSnap.docs.map((d) => d.id));
+  assert.ok(guestEventIds.has("notif_disc_post_01"));
+  assert.ok(guestEventIds.has("notif_disc_reply_01"));
+  assert.equal(bobSnap.docs.length >= 2, true);
+  assert.equal(adminSnap.docs.length >= 2, true);
+
+  // Guest CANNOT create a DISCUSSION notification event
+  await assertFails(
+    guestDb.collection("notification_events").doc("notif_guest_spam").set({
+      title: "Perbincangan Baharu: Spam",
+      body: "Tetamu tidak dibenarkan mencipta notifikasi.",
+      eventType: "DISCUSSION",
+      targetId: "disc_push_01",
+      topic: "sib_toburon_discussions",
+      published: true,
+      authorId: "guest_user",
+      createdAt: ts,
+    })
+  );
+
+  // Bob CANNOT emit a post-level DISCUSSION notification for Alice's discussion without his own replyId
+  await assertFails(
+    bobDb.collection("notification_events").doc("notif_bob_forge_post").set({
+      title: "Notifikasi Palsu",
+      body: "Bob cuba menumpang topik Alice tanpa balasan.",
+      eventType: "DISCUSSION",
+      targetId: "disc_push_01",
+      topic: "sib_toburon_discussions",
+      published: true,
+      authorId: JEMAAT_BOB,
+      createdAt: ts,
+    })
+  );
+
+  // Bob CANNOT emit a DISCUSSION notification with a non-existent replyId
+  await assertFails(
+    bobDb.collection("notification_events").doc("notif_bob_fake_reply").set({
+      title: "Balasan Palsu",
+      body: "ID balasan tiada dalam pangkalan data.",
+      eventType: "DISCUSSION",
+      targetId: "disc_push_01",
+      replyId: "rep_does_not_exist",
+      topic: "sib_toburon_discussions",
+      published: true,
+      authorId: JEMAAT_BOB,
+      createdAt: ts,
+    })
+  );
+
+  // Alice CANNOT emit a DISCUSSION notification by referencing Bob's replyId
+  await assertFails(
+    aliceDb.collection("notification_events").doc("notif_alice_hijack_reply").set({
+      title: "Balasan Palsu",
+      body: "Alice cuba gunakan replyId milik Bob.",
+      eventType: "DISCUSSION",
+      targetId: "disc_push_01",
+      replyId: "rep_push_01",
+      topic: "sib_toburon_discussions",
+      published: true,
+      authorId: JEMAAT_ALICE,
+      createdAt: ts,
+    })
+  );
+
+  // Alice CANNOT spoof authorId = JEMAAT_BOB
+  await assertFails(
+    aliceDb.collection("notification_events").doc("notif_alice_spoof_uid").set({
+      title: "Perbincangan Palsu",
+      body: "Alice cuba menyamar sebagai Bob.",
+      eventType: "DISCUSSION",
+      targetId: "disc_push_01",
+      topic: "sib_toburon_discussions",
+      published: true,
+      authorId: JEMAAT_BOB,
+      createdAt: ts,
+    })
+  );
+
+  // Non-admin CANNOT emit NEWS notification events even if targetId points to a discussion
+  await assertFails(
+    aliceDb.collection("notification_events").doc("notif_alice_fake_news").set({
+      title: "Berita Palsu",
+      body: "Bukan admin tidak boleh siar NEWS.",
+      eventType: "NEWS",
+      targetId: "disc_push_01",
+      topic: "sib_toburon_news",
+      published: true,
+      authorId: JEMAAT_ALICE,
+      createdAt: ts,
+    })
+  );
+});
+

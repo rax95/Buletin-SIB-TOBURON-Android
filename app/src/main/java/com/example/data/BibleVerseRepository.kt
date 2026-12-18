@@ -237,26 +237,34 @@ object BibleVerseRepository {
         lang: AppLanguage,
         translation: BibleTranslation = ensureTranslationLoaded(context)
     ): BibleVerseFetchResult.Success? {
-        val key = cacheKey(match.canonicalEnglishRef, lang, translation)
+        val normalizedKey = cacheKey(match.canonicalEnglishRef, translation)
+        val legacyLangKey = legacyCacheKey(match.canonicalEnglishRef, lang, translation)
+        val resolvedRef = match.referenceForTranslation(translation)
         synchronized(lock) {
-            memoryCache[key]?.let { return it }
+            (memoryCache[normalizedKey] ?: memoryCache[legacyLangKey])?.let {
+                return it.copy(reference = resolvedRef)
+            }
             val prefs = (context.applicationContext ?: context)
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val raw = prefs.getString(KEY_VERSES_MAP, null) ?: return null
             val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-            val item = root.optJSONObject(key) ?: return null
-            val ref = item.optString("reference").trim()
+            val item = root.optJSONObject(normalizedKey)
+                ?: root.optJSONObject(legacyLangKey)
+                ?: AppLanguage.entries.firstNotNullOfOrNull { candidateLang ->
+                    root.optJSONObject(legacyCacheKey(match.canonicalEnglishRef, candidateLang, translation))
+                }
+                ?: return null
             val text = item.optString("text").trim()
             val trans = item.optString("translation").trim()
             val srcUrl = item.optString("sourceUrl").trim()
-            if (ref.isBlank() || text.isBlank()) return null
+            if (text.isBlank()) return null
             val entry = BibleVerseFetchResult.Success(
-                reference = ref,
+                reference = resolvedRef,
                 text = text,
                 translationLabel = trans.ifBlank { translation.bibleComLabel },
                 sourceUrl = srcUrl.ifBlank { bibleComUrlForMatch(match, translation) }
             )
-            memoryCache[key] = entry
+            memoryCache[normalizedKey] = entry
             return entry
         }
     }
@@ -269,12 +277,12 @@ object BibleVerseRepository {
     ): BibleVerseFetchResult = withContext(Dispatchers.IO) {
         getCached(context, match, lang, translation)?.let { return@withContext it }
 
-        val displayRef = if (lang == AppLanguage.MS) match.canonicalMalayRef else match.canonicalEnglishRef
+        val displayRef = match.referenceForTranslation(translation)
         val resolved = fetchFromBibleCom(match, displayRef, translation)
             ?: fetchTranslationFromGemini(match, displayRef, translation)
 
         if (resolved != null) {
-            saveToCache(context, cacheKey(match.canonicalEnglishRef, lang, translation), resolved)
+            saveToCache(context, cacheKey(match.canonicalEnglishRef, translation), resolved)
             resolved
         } else {
             BibleVerseFetchResult.Error(
@@ -639,7 +647,7 @@ object BibleVerseRepository {
         translation: BibleTranslation
     ): BibleVerseFetchResult.Success? {
         val prompt =
-            "Provide ONLY the exact passage text from ${translation.aiDescription} (bible.com version ${translation.versionId}) for reference: ${match.canonicalEnglishRef} (${match.canonicalMalayRef})."
+            "Provide ONLY the exact passage text from ${translation.aiDescription} (bible.com version ${translation.versionId}) for reference: $displayRef (English canonical: ${match.canonicalEnglishRef})."
 
         val models = listOf(primaryAiModel, fallbackAiModel)
         for (model in models) {
@@ -720,6 +728,11 @@ object BibleVerseRepository {
     }
 
     private fun cacheKey(
+        canonicalEnglishRef: String,
+        translation: BibleTranslation
+    ): String = "${translation.versionId}|${canonicalEnglishRef.trim().lowercase(Locale.ROOT)}"
+
+    private fun legacyCacheKey(
         canonicalEnglishRef: String,
         lang: AppLanguage,
         translation: BibleTranslation

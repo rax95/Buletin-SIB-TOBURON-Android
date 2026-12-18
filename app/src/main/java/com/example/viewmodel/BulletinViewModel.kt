@@ -2442,6 +2442,10 @@ class BulletinViewModel(
         viewModelScope.launch {
             _isPostingDiscussionReply.value = true
             try {
+                val discussionTitle = (discussionsState.value as? UiState.Success)
+                    ?.data
+                    ?.firstOrNull { it.id == discussionId }
+                    ?.title
                 val result = repository.createDiscussionReply(
                     discussionId = discussionId,
                     authorName = resolveDiscussionAuthorName(),
@@ -2452,7 +2456,8 @@ class BulletinViewModel(
                     fileSizeBytes = fileSizeBytes,
                     fileBase64 = cleanFile,
                     parentReplyId = parentReplyId,
-                    replyToAuthorName = replyToAuthorName
+                    replyToAuthorName = replyToAuthorName,
+                    discussionTitle = discussionTitle
                 )
                 result.onSuccess {
                     onComplete()

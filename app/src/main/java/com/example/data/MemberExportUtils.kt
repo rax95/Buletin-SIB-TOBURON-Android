@@ -134,7 +134,6 @@ object MemberExportUtils {
             AppLanguageManager.tr("Status Perkahwinan", "Marital Status"),
             AppLanguageManager.tr("Nama Pasangan", "Spouse Name"),
             AppLanguageManager.tr("Status Baptisan", "Baptism Status"),
-            AppLanguageManager.tr("Denominasi", "Denomination"),
             AppLanguageManager.tr("No. Keanggotaan SIB", "SIB Membership No.")
         )
 
@@ -180,7 +179,6 @@ object MemberExportUtils {
             val rowNum = idx + 5
             val ageText = member.calculatedAge()?.toString() ?: "-"
             val birthReadable = formatBirthDateReadable(member.birthDate, lang)
-            val denomText = member.denomination.takeIf { it.isNotBlank() } ?: "-"
             val spouseText = member.spouseName?.takeIf { it.isNotBlank() } ?: "-"
             val values = listOf(
                 (idx + 1).toString(),
@@ -193,7 +191,6 @@ object MemberExportUtils {
                 member.resolvedMaritalStatusLabel(lang),
                 spouseText,
                 member.resolvedBaptismStatus().localizedLabel(lang),
-                denomText,
                 member.resolvedSibMembershipLabel(lang)
             )
             rowsXml.append("""<row r="$rowNum">""")
@@ -221,15 +218,14 @@ object MemberExportUtils {
     <col min="8" max="8" width="18" customWidth="1"/>
     <col min="9" max="9" width="22" customWidth="1"/>
     <col min="10" max="10" width="18" customWidth="1"/>
-    <col min="11" max="11" width="16" customWidth="1"/>
-    <col min="12" max="12" width="20" customWidth="1"/>
+    <col min="11" max="11" width="20" customWidth="1"/>
   </cols>
   <sheetData>
     $rowsXml
   </sheetData>
   <mergeCells count="2">
-    <mergeCell ref="A1:L1"/>
-    <mergeCell ref="A2:L2"/>
+    <mergeCell ref="A1:K1"/>
+    <mergeCell ref="A2:K2"/>
   </mergeCells>
 </worksheet>"""
 
@@ -478,11 +474,7 @@ object MemberExportUtils {
                     } else {
                         member.resolvedMaritalStatusLabel(lang)
                     }
-                    val baptismSummary = if (member.denomination.isNotBlank()) {
-                        "${member.resolvedBaptismStatus().localizedLabel(lang)} (${member.denomination})"
-                    } else {
-                        member.resolvedBaptismStatus().localizedLabel(lang)
-                    }
+                    val baptismSummary = member.resolvedBaptismStatus().localizedLabel(lang)
                     val rowValues = listOf(
                         seqNo.toString(),
                         member.fullName,
@@ -749,11 +741,7 @@ object MemberExportUtils {
             canvas.drawRoundRect(sibChipRect, 9.5f, 9.5f, goldChipPaint)
             canvas.drawText(sibChipText, sibChipRect.left + 9f, sibChipRect.top + 13f, pillTextPaint)
 
-            val statusChipText = if (isBaptized && member.denomination.isNotBlank()) {
-                "$baptismDisplay • ${member.denomination.trim()}"
-            } else {
-                baptismDisplay
-            }
+            val statusChipText = baptismDisplay
             val statusChipX = sibChipRect.right + 8f
             val availableStatusW = (pageWidth - 26f - statusChipX - 18f).coerceAtLeast(60f)
             val fittedStatusText = ellipsizeText(statusChipText, pillTextPaint, availableStatusW)

@@ -288,6 +288,7 @@ class MainActivity : ComponentActivity() {
                 com.example.ui.screens.NewsReaderPreferences.getFontScale(appCtx)
                 com.example.ui.screens.MainCategoryOrderPreferences.warmUp(appCtx, uid)
                 com.example.data.PedomanHarianCache.warmUp(appCtx)
+                com.example.data.BibleVerseRepository.ensureTranslationLoaded(appCtx)
                 com.example.notifications.PedomanDailyScheduler.ensureScheduled(appCtx)
                 BulletinNotificationManager.syncBackgroundAndPublicTopicsOnLaunch(
                     context = appCtx,
@@ -632,6 +633,7 @@ private fun BuletinMainShell(
     }
     var focusedNewsId by remember { mutableStateOf<String?>(null) }
     var focusedScheduleId by remember { mutableStateOf<String?>(null) }
+    var focusedDiscussionId by remember { mutableStateOf<String?>(null) }
 
     // Admin & Self-Registration Editor Modal States
     var showNewsEditor by remember { mutableStateOf(false) }
@@ -1056,6 +1058,10 @@ private fun BuletinMainShell(
             type.equals(BulletinNotificationManager.TYPE_INFO, ignoreCase = true) -> {
                 currentTab = BulletinTab.INFO
             }
+            type.equals(BulletinNotificationManager.TYPE_DISCUSSION, ignoreCase = true) -> {
+                if (itemId.isNotBlank()) focusedDiscussionId = itemId
+                currentTab = BulletinTab.DISCUSSIONS
+            }
             else -> {
                 if (itemId.isNotBlank()) focusedNewsId = itemId
                 currentTab = BulletinTab.NEWS
@@ -1071,6 +1077,7 @@ private fun BuletinMainShell(
         val schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(context)
         val galleryEnabled = BulletinNotificationManager.isGalleryNotificationsEnabled(context)
         val infoEnabled = BulletinNotificationManager.isInfoNotificationsEnabled(context)
+        val discussionsEnabled = BulletinNotificationManager.isDiscussionNotificationsEnabled(context)
         withContext(Dispatchers.IO) {
             BulletinNotificationManager.setAdminCached(context, isRealAdmin)
             BulletinNotificationManager.syncTopicSubscriptions(
@@ -1079,6 +1086,7 @@ private fun BuletinMainShell(
                 schedulesEnabled = schedulesEnabled,
                 galleryEnabled = galleryEnabled,
                 infoEnabled = infoEnabled,
+                discussionsEnabled = discussionsEnabled,
                 isAdmin = isRealAdmin,
                 masterEnabled = masterEnabled
             )
@@ -1125,6 +1133,10 @@ private fun BuletinMainShell(
                     }
                     alert.type.equals(BulletinNotificationManager.TYPE_INFO, ignoreCase = true) -> {
                         currentTab = BulletinTab.INFO
+                    }
+                    alert.type.equals(BulletinNotificationManager.TYPE_DISCUSSION, ignoreCase = true) -> {
+                        if (alert.itemId.isNotBlank()) focusedDiscussionId = alert.itemId
+                        currentTab = BulletinTab.DISCUSSIONS
                     }
                     else -> {
                         if (alert.itemId.isNotBlank()) focusedNewsId = alert.itemId
@@ -1939,7 +1951,9 @@ private fun BuletinMainShell(
                                 onClearDiscussionAi = geminiViewModel::clearDiscussionAiState,
                                 documentAiState = documentAiState,
                                 onSummarizeDocument = geminiViewModel::summarizeDocument,
-                                onClearDocumentAi = geminiViewModel::clearDocumentAiState
+                                onClearDocumentAi = geminiViewModel::clearDocumentAiState,
+                                focusedDiscussionId = focusedDiscussionId,
+                                onConsumeFocusedDiscussion = { focusedDiscussionId = null }
                             )
                         }
 
@@ -2120,19 +2134,21 @@ private fun BuletinMainShell(
                                             newsEnabled = newsEnabled,
                                             schedulesEnabled = schedulesEnabled,
                                             galleryEnabled = galleryEnabled,
-                                            infoEnabled = infoEnabled
-                                        )
-                                        val message = if (noneEnabled) {
+                                            infoEnabled = infoEnabled,
+                                            discussionsEnabled = BulletinNotificationManager.isDiscussionNotificationsEnabled(context)
+                                        ) && (!isAdmin || !BulletinNotificationManager.isAdminMemberNotificationsEnabled(context))
+                                        val message = if (noneEnabled || !BulletinNotificationManager.isMasterPushEnabled(context)) {
                                             AppLanguageManager.tr(
                                                 "Notifikasi tolak telah dimatikan. Anda boleh hidupkannya semula bila-bila masa.",
-                                                "Push notifications disabled. You can re-enable them anytime here."
+                                                "Push notifications turned off. You can re-enable them anytime here."
                                             )
                                         } else {
                                             AppLanguageManager.tr(
-                                                "Notifikasi tolak FCM aktif & disegerakkan.",
-                                                "FCM push notifications active & synced."
+                                                "Keutamaan notifikasi disimpan & disegerakkan.",
+                                                "Notification preferences saved & synced."
                                             )
                                         }
+                                        snackbarHostState.currentSnackbarData?.dismiss()
                                         snackbarHostState.showSnackbar(message)
                                     }
                                 },

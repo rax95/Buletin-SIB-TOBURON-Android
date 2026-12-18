@@ -34,6 +34,7 @@ class BulletinMessagingService : FirebaseMessagingService() {
         val schedulesEnabled = BulletinNotificationManager.isScheduleNotificationsEnabled(appContext)
         val galleryEnabled = BulletinNotificationManager.isGalleryNotificationsEnabled(appContext)
         val infoEnabled = BulletinNotificationManager.isInfoNotificationsEnabled(appContext)
+        val discussionsEnabled = BulletinNotificationManager.isDiscussionNotificationsEnabled(appContext)
         val isAdmin = BulletinNotificationManager.isAdminCached(appContext)
         BulletinNotificationManager.syncTopicSubscriptions(
             context = appContext,
@@ -41,6 +42,7 @@ class BulletinMessagingService : FirebaseMessagingService() {
             schedulesEnabled = schedulesEnabled,
             galleryEnabled = galleryEnabled,
             infoEnabled = infoEnabled,
+            discussionsEnabled = discussionsEnabled,
             isAdmin = isAdmin,
             masterEnabled = masterEnabled
         )

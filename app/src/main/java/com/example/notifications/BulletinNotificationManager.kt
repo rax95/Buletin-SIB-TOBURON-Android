@@ -48,6 +48,8 @@ object BulletinNotificationManager {
     private const val KEY_SCHEDULES_ENABLED = "schedules_enabled"
     private const val KEY_GALLERY_ENABLED = "gallery_enabled"
     private const val KEY_INFO_ENABLED = "info_enabled"
+    private const val KEY_DISCUSSIONS_ENABLED = "discussions_enabled"
+    private const val KEY_ADMIN_MEMBERS_ENABLED = "admin_members_enabled"
     private const val KEY_FCM_TOKEN = "fcm_token"
     private const val KEY_NOTIFIED_VERSION_CODE = "last_notified_update_version_code"
     private const val KEY_IS_ADMIN_CACHED = "is_admin_cached"
@@ -71,6 +73,7 @@ object BulletinNotificationManager {
     const val TOPIC_SCHEDULES = "sib_toburon_schedules"
     const val TOPIC_GALLERY = "sib_toburon_gallery"
     const val TOPIC_INFO = "sib_toburon_info"
+    const val TOPIC_DISCUSSIONS = "sib_toburon_discussions"
     const val TOPIC_ADMIN_MEMBERS = "sib_toburon_admin_members"
 
     const val EXTRA_NAV_TYPE = "extra_nav_type"
@@ -80,6 +83,7 @@ object BulletinNotificationManager {
     const val TYPE_SCHEDULE = "SCHEDULE"
     const val TYPE_GALLERY = "GALLERY"
     const val TYPE_INFO = "INFO"
+    const val TYPE_DISCUSSION = "DISCUSSION"
     const val TYPE_MEMBER_REGISTERED = "MEMBER_REGISTERED"
     const val TYPE_APP_UPDATE = "APP_UPDATE"
 
@@ -104,12 +108,19 @@ object BulletinNotificationManager {
     fun isInfoNotificationsEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_INFO_ENABLED, true)
 
+    fun isDiscussionNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DISCUSSIONS_ENABLED, true)
+
+    fun isAdminMemberNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ADMIN_MEMBERS_ENABLED, true)
+
     fun anyPublicCategoryEnabled(
         newsEnabled: Boolean,
         schedulesEnabled: Boolean,
         galleryEnabled: Boolean,
-        infoEnabled: Boolean
-    ): Boolean = newsEnabled || schedulesEnabled || galleryEnabled || infoEnabled
+        infoEnabled: Boolean,
+        discussionsEnabled: Boolean = false
+    ): Boolean = newsEnabled || schedulesEnabled || galleryEnabled || infoEnabled || discussionsEnabled
 
     fun wasPermissionRequestedBefore(context: Context): Boolean =
         prefs(context).getBoolean(KEY_PERMISSION_REQUESTED_ONCE, false)
@@ -357,6 +368,8 @@ object BulletinNotificationManager {
                 schedulesEnabled = isScheduleNotificationsEnabled(appContext),
                 galleryEnabled = isGalleryNotificationsEnabled(appContext),
                 infoEnabled = isInfoNotificationsEnabled(appContext),
+                discussionsEnabled = isDiscussionNotificationsEnabled(appContext),
+                adminMembersEnabled = isAdminMemberNotificationsEnabled(appContext),
                 isAdmin = !userId.isNullOrBlank() && isAdminCached(appContext),
                 masterEnabled = true,
                 optedOut = false
@@ -442,6 +455,8 @@ object BulletinNotificationManager {
         schedulesEnabled: Boolean,
         galleryEnabled: Boolean = isGalleryNotificationsEnabled(context),
         infoEnabled: Boolean = isInfoNotificationsEnabled(context),
+        discussionsEnabled: Boolean = isDiscussionNotificationsEnabled(context),
+        adminMembersEnabled: Boolean = isAdminMemberNotificationsEnabled(context),
         masterEnabled: Boolean = isMasterPushEnabled(context),
         optedOut: Boolean = hasUserOptedOut(context)
     ) {
@@ -452,6 +467,8 @@ object BulletinNotificationManager {
             putBoolean(KEY_SCHEDULES_ENABLED, schedulesEnabled)
             putBoolean(KEY_GALLERY_ENABLED, galleryEnabled)
             putBoolean(KEY_INFO_ENABLED, infoEnabled)
+            putBoolean(KEY_DISCUSSIONS_ENABLED, discussionsEnabled)
+            putBoolean(KEY_ADMIN_MEMBERS_ENABLED, adminMembersEnabled)
         }
     }
 
@@ -462,6 +479,8 @@ object BulletinNotificationManager {
             schedulesEnabled = false,
             galleryEnabled = false,
             infoEnabled = false,
+            discussionsEnabled = false,
+            adminMembersEnabled = false,
             masterEnabled = false,
             optedOut = true
         )
@@ -472,6 +491,8 @@ object BulletinNotificationManager {
             schedulesEnabled = false,
             galleryEnabled = false,
             infoEnabled = false,
+            discussionsEnabled = false,
+            adminMembersEnabled = false,
             isAdmin = false,
             masterEnabled = false,
             optedOut = true
@@ -484,13 +505,23 @@ object BulletinNotificationManager {
         schedulesEnabled: Boolean = true,
         galleryEnabled: Boolean = true,
         infoEnabled: Boolean = true,
+        discussionsEnabled: Boolean = true,
+        adminMembersEnabled: Boolean = true,
         isAdmin: Boolean = false
     ) {
-        val noneSelected = !anyPublicCategoryEnabled(newsEnabled, schedulesEnabled, galleryEnabled, infoEnabled)
+        val noneSelected = !anyPublicCategoryEnabled(
+            newsEnabled = newsEnabled,
+            schedulesEnabled = schedulesEnabled,
+            galleryEnabled = galleryEnabled,
+            infoEnabled = infoEnabled,
+            discussionsEnabled = discussionsEnabled
+        ) && (!isAdmin || !adminMembersEnabled)
         val resolvedNews = if (noneSelected) true else newsEnabled
         val resolvedSchedules = if (noneSelected) true else schedulesEnabled
         val resolvedGallery = if (noneSelected) true else galleryEnabled
         val resolvedInfo = if (noneSelected) true else infoEnabled
+        val resolvedDiscussions = if (noneSelected) true else discussionsEnabled
+        val resolvedAdminMembers = if (noneSelected) true else adminMembersEnabled
         ensureNotificationChannel(context)
         syncTopicSubscriptions(
             context = context,
@@ -498,6 +529,8 @@ object BulletinNotificationManager {
             schedulesEnabled = resolvedSchedules,
             galleryEnabled = resolvedGallery,
             infoEnabled = resolvedInfo,
+            discussionsEnabled = resolvedDiscussions,
+            adminMembersEnabled = resolvedAdminMembers,
             isAdmin = isAdmin,
             masterEnabled = true,
             optedOut = false
@@ -581,11 +614,12 @@ object BulletinNotificationManager {
     fun isAlertEnabledForType(context: Context, type: String): Boolean {
         if (!isMasterPushEnabled(context)) return false
         return when {
-            type.equals(TYPE_MEMBER_REGISTERED, ignoreCase = true) -> true
+            type.equals(TYPE_MEMBER_REGISTERED, ignoreCase = true) -> isAdminMemberNotificationsEnabled(context)
             type.equals(TYPE_APP_UPDATE, ignoreCase = true) -> true
             type.equals(TYPE_SCHEDULE, ignoreCase = true) -> isScheduleNotificationsEnabled(context)
             type.equals(TYPE_GALLERY, ignoreCase = true) -> isGalleryNotificationsEnabled(context)
             type.equals(TYPE_INFO, ignoreCase = true) -> isInfoNotificationsEnabled(context)
+            type.equals(TYPE_DISCUSSION, ignoreCase = true) -> isDiscussionNotificationsEnabled(context)
             else -> isNewsNotificationsEnabled(context)
         }
     }
@@ -616,6 +650,8 @@ object BulletinNotificationManager {
         schedulesEnabled: Boolean,
         galleryEnabled: Boolean = isGalleryNotificationsEnabled(context),
         infoEnabled: Boolean = isInfoNotificationsEnabled(context),
+        discussionsEnabled: Boolean = isDiscussionNotificationsEnabled(context),
+        adminMembersEnabled: Boolean = isAdminMemberNotificationsEnabled(context),
         isAdmin: Boolean = false,
         masterEnabled: Boolean = isMasterPushEnabled(context),
         optedOut: Boolean = hasUserOptedOut(context)
@@ -626,6 +662,8 @@ object BulletinNotificationManager {
             schedulesEnabled = schedulesEnabled,
             galleryEnabled = galleryEnabled,
             infoEnabled = infoEnabled,
+            discussionsEnabled = discussionsEnabled,
+            adminMembersEnabled = adminMembersEnabled,
             masterEnabled = masterEnabled,
             optedOut = optedOut
         )
@@ -641,7 +679,8 @@ object BulletinNotificationManager {
         val effectiveSchedules = masterEnabled && schedulesEnabled
         val effectiveGallery = masterEnabled && galleryEnabled
         val effectiveInfo = masterEnabled && infoEnabled
-        val effectiveAdmin = masterEnabled && isAdmin
+        val effectiveDiscussions = masterEnabled && discussionsEnabled
+        val effectiveAdmin = masterEnabled && isAdmin && adminMembersEnabled
 
         try {
             val messaging = Firebase.messaging
@@ -675,6 +714,14 @@ object BulletinNotificationManager {
             } else {
                 messaging.unsubscribeFromTopic(TOPIC_INFO)
                     .addOnFailureListener { Log.w(TAG, "Gagal berhenti melanggan $TOPIC_INFO", it) }
+            }
+
+            if (effectiveDiscussions) {
+                messaging.subscribeToTopic(TOPIC_DISCUSSIONS)
+                    .addOnFailureListener { Log.w(TAG, "Gagal melanggan topik $TOPIC_DISCUSSIONS", it) }
+            } else {
+                messaging.unsubscribeFromTopic(TOPIC_DISCUSSIONS)
+                    .addOnFailureListener { Log.w(TAG, "Gagal berhenti melanggan $TOPIC_DISCUSSIONS", it) }
             }
 
             if (effectiveAdmin) {
@@ -730,8 +777,8 @@ object BulletinNotificationManager {
                 "SIB Toburon Notifications Active"
             ),
             body = AppLanguageManager.tr(
-                "Anda akan menerima makluman apabila berita, jadual, galeri, atau info baharu diterbitkan.",
-                "You will receive alerts whenever new news, schedules, gallery photos, or info entries are published."
+                "Anda akan menerima makluman apabila berita, jadual, galeri, info, atau perbincangan baharu diterbitkan.",
+                "You will receive alerts whenever new news, schedules, gallery photos, info entries, or discussions are published."
             ),
             forceBypassCategoryCheck = true
         )
@@ -791,6 +838,7 @@ object BulletinNotificationManager {
             type.equals(TYPE_SCHEDULE, ignoreCase = true) -> TYPE_SCHEDULE
             type.equals(TYPE_GALLERY, ignoreCase = true) -> TYPE_GALLERY
             type.equals(TYPE_INFO, ignoreCase = true) -> TYPE_INFO
+            type.equals(TYPE_DISCUSSION, ignoreCase = true) -> TYPE_DISCUSSION
             else -> TYPE_NEWS
         }
 
@@ -799,6 +847,8 @@ object BulletinNotificationManager {
             if (normalizedType == TYPE_SCHEDULE && !isScheduleNotificationsEnabled(appContext)) return
             if (normalizedType == TYPE_GALLERY && !isGalleryNotificationsEnabled(appContext)) return
             if (normalizedType == TYPE_INFO && !isInfoNotificationsEnabled(appContext)) return
+            if (normalizedType == TYPE_DISCUSSION && !isDiscussionNotificationsEnabled(appContext)) return
+            if (normalizedType == TYPE_MEMBER_REGISTERED && !isAdminMemberNotificationsEnabled(appContext)) return
         }
         if (!hasNotificationPermission(appContext)) return
 

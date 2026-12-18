@@ -462,7 +462,7 @@
     },
     "NotificationEvent": {
       "title": "NotificationEvent",
-      "description": "Antrean/catatan notifikasi push real-time untuk berita, jadwal baru, dan pendaftaran ahli jemaat baharu (notifikasi ahli baharu khusus untuk Admin).",
+      "description": "Antrean/catatan notifikasi push real-time untuk berita, jadwal, galeri, info, perbincangan komuniti, dan pendaftaran ahli jemaat baharu (notifikasi ahli baharu khusus untuk Admin).",
       "type": "object",
       "properties": {
         "title": {
@@ -475,12 +475,16 @@
         },
         "eventType": {
           "type": "string",
-          "enum": ["NEWS", "SCHEDULE", "GALLERY", "INFO", "MEMBER_REGISTERED"],
-          "description": "Jenis acara notifikasi (NEWS/SCHEDULE/GALLERY/INFO untuk jemaat, MEMBER_REGISTERED khusus Admin)"
+          "enum": ["NEWS", "SCHEDULE", "GALLERY", "INFO", "DISCUSSION", "MEMBER_REGISTERED"],
+          "description": "Jenis acara notifikasi (NEWS/SCHEDULE/GALLERY/INFO/DISCUSSION untuk semua pengguna, MEMBER_REGISTERED khusus Admin)"
         },
         "targetId": {
           "type": "string",
-          "description": "ID dokumen berita, jadwal, galeri, info, atau ahli baharu tujuan deep-link"
+          "description": "ID dokumen berita, jadwal, galeri, info, perbincangan, atau ahli baharu tujuan deep-link"
+        },
+        "replyId": {
+          "type": "string",
+          "description": "ID dokumen balasan perbincangan sekiranya notifikasi dicetuskan oleh balasan baharu (pilihan)"
         },
         "topic": {
           "type": "string",
@@ -489,17 +493,18 @@
             "sib_toburon_schedules",
             "sib_toburon_gallery",
             "sib_toburon_info",
+            "sib_toburon_discussions",
             "sib_toburon_admin_members"
           ],
           "description": "Topik FCM tujuan siaran"
         },
         "published": {
           "type": "boolean",
-          "description": "True untuk siaran jemaat (NEWS/SCHEDULE/GALLERY/INFO); false untuk notifikasi khusus Admin (MEMBER_REGISTERED)"
+          "description": "True untuk siaran umum (NEWS/SCHEDULE/GALLERY/INFO/DISCUSSION); false untuk notifikasi khusus Admin (MEMBER_REGISTERED)"
         },
         "authorId": {
           "type": "string",
-          "description": "UID admin penerbit atau UID jemaat yang mendaftar diri"
+          "description": "UID admin penerbit, penulis/pembalas perbincangan, atau UID jemaat yang mendaftar diri"
         },
         "createdAt": {
           "type": "string",
@@ -611,7 +616,7 @@
         },
         "denomination": {
           "type": "string",
-          "description": "Denominasi gereja (wajib jika Sudah Dibaptis, maks 80 karakter)"
+          "description": "Denominasi gereja (pilihan/rekod legasi, maks 80 karakter)"
         },
         "maritalStatus": {
           "type": "string",
@@ -649,7 +654,7 @@
           "description": "Waktu kemas kini terakhir (FieldValue.serverTimestamp())"
         }
       },
-      "required": ["fullName", "gender", "birthDate", "baptismStatus", "denomination", "authorId", "createdAt", "updatedAt"]
+      "required": ["fullName", "gender", "birthDate", "baptismStatus", "authorId", "createdAt", "updatedAt"]
     },
     "AppVersionConfig": {
       "title": "AppVersionConfig",

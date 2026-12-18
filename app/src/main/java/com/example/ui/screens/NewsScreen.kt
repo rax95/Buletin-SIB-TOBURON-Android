@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -145,6 +146,7 @@ import com.example.ui.components.EditorialSearchBar
 import com.example.ui.components.EmptyBulletinState
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LinkifiedText
+import com.example.ui.components.NewsBodyBlock
 import com.example.ui.components.NewsCardFormatMetadataStrip
 import com.example.ui.components.NewsCommentComposerBar
 import com.example.ui.components.NewsCommentsSection
@@ -152,8 +154,11 @@ import com.example.ui.components.NewsDetailFormattedContent
 import com.example.ui.components.NewsPostFormatBadge
 import com.example.ui.components.NewsPostFormatType
 import com.example.ui.components.UserReorderCategoriesDialog
+import com.example.ui.components.ZoomableNewsImageDialog
 import com.example.ui.components.accentColor
+import com.example.ui.components.buildNewsFullContentExcerpt
 import com.example.ui.components.buildNewsShareText
+import com.example.ui.components.containerColor
 import com.example.ui.components.extractReadableNewsContent
 import com.example.ui.components.formatIndonesianTimestamp
 import com.example.ui.components.formatScheduleTimeDisplay
@@ -983,6 +988,7 @@ private fun NewsListPane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .testTag("news_feed_lazy_column")
             ) {
                 // Featured Important Church Schedules displayed right above the Category + Search row
                 if (featuredSchedules.isNotEmpty()) {
@@ -2067,10 +2073,45 @@ private fun NewsArticleCard(
     val cardTitleScale = 1f + (cardScale - 1f) * 0.5f
     val fixedCardHeight = when {
         isGridCard -> (304f + ((cardScale - 1f).coerceAtLeast(0f) * 76f)).dp
-        isCarouselCard -> (336f + ((cardScale - 1f).coerceAtLeast(0f) * 72f)).dp
         else -> null
     }
-    val hasFixedHeight = fixedCardHeight != null
+    val hasBoundedCardSize = isGridCard || isCarouselCard
+
+    val hasHeaderImage = article.hasCustomHeaderImage()
+    val isPedomanCard = article.id.startsWith(PEDOMAN_ARTICLE_ID_PREFIX)
+    val cardSummaryWeight = if (isBoldText) FontWeight.Bold else FontWeight.Normal
+    val headerTitleWeight = if (isBoldText) FontWeight.Bold else MaterialTheme.typography.titleLarge.fontWeight
+    val cardTitleStyle = MaterialTheme.typography.titleLarge.copy(
+        fontFamily = if (isBoldText) {
+            FontFamily.SansSerif
+        } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
+            PlayfairDisplayFontFamily
+        } else {
+            MaterialTheme.typography.titleLarge.fontFamily
+        },
+        fontSize = (
+            when {
+                isGridCard -> 14.5f
+                isCarouselCard -> 16.5f
+                else -> 19f
+            } * cardTitleScale
+        ).sp,
+        lineHeight = (
+            when {
+                isGridCard -> 19f
+                isCarouselCard -> 20.5f
+                else -> 26f
+            } * cardTitleScale
+        ).sp,
+        fontWeight = headerTitleWeight
+    )
+    val cardExcerptText = remember(article.id, article.content, article.summary, hasHeaderImage) {
+        if (hasHeaderImage) {
+            resolveNewsSummaryPreview(article)
+        } else {
+            buildNewsFullContentExcerpt(article)
+        }
+    }
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -2082,281 +2123,438 @@ private fun NewsArticleCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
             .then(
-                if (fixedCardHeight != null) {
-                    Modifier.height(fixedCardHeight)
-                } else {
-                    Modifier.fillMaxWidth()
+                when {
+                    fixedCardHeight != null -> Modifier.height(fixedCardHeight)
+                    isCarouselCard -> Modifier.aspectRatio(4f / 3f)
+                    else -> Modifier.fillMaxWidth()
                 }
             )
             .expressivePressScale(pressedScale = 0.98f)
             .clickable(onClick = onClick)
             .testTag("news_card_${article.id}")
     ) {
-        Column(modifier = if (hasFixedHeight) Modifier.fillMaxSize() else Modifier) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(
-                        when {
-                            isGridCard -> 108.dp
-                            isCarouselCard -> 136.dp
-                            article.pinned -> 185.dp
-                            else -> 156.dp
-                        }
-                    )
-            ) {
-                BulletinCoverImage(
-                    coverPreset = article.resolvedCoverPreset(),
-                    imageUrl = article.imageUrl,
-                    imageBase64 = article.imageBase64,
-                    contentDescription = article.title,
-                    modifier = Modifier.fillMaxSize()
-                )
-                val isPedomanCard = article.id.startsWith(PEDOMAN_ARTICLE_ID_PREFIX)
-                if (article.pinned) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+        BoxWithConstraints(
+            modifier = if (hasBoundedCardSize) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+        ) {
+            val carouselHeaderHeight = (maxHeight * 0.43f).coerceIn(88.dp, 148.dp)
+            Column(modifier = if (hasBoundedCardSize) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+                if (hasHeaderImage) {
+                    Box(
                         modifier = Modifier
-                            .align(if (isGridCard) Alignment.BottomStart else Alignment.TopStart)
-                            .padding(if (isGridCard) 8.dp else 10.dp)
+                            .fillMaxWidth()
+                            .height(
+                                when {
+                                    isGridCard -> 108.dp
+                                    isCarouselCard -> carouselHeaderHeight
+                                    article.pinned -> 185.dp
+                                    else -> 156.dp
+                                }
+                            )
+                            .testTag("news_card_header_image_${article.id}")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(
-                                horizontal = if (isGridCard) 7.dp else 9.dp,
-                                vertical = if (isGridCard) 3.dp else 4.dp
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PushPin,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(if (isGridCard) 10.dp else 12.dp)
-                            )
-                            Text(
-                                text = tr("Utama", "Featured"),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                } else if (isPedomanCard) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
-                        modifier = Modifier
-                            .align(if (isGridCard) Alignment.BottomStart else Alignment.TopStart)
-                            .padding(if (isGridCard) 8.dp else 10.dp)
-                            .testTag("pedoman_feed_badge_${article.id}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(
-                                horizontal = if (isGridCard) 7.dp else 9.dp,
-                                vertical = if (isGridCard) 3.dp else 4.dp
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoStories,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(if (isGridCard) 10.dp else 12.dp)
-                            )
-                            Text(
-                                text = tr("Pedoman Harian", "Pedoman Harian"),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                if (!isPedomanCard) {
-                    NewsPostFormatBadge(
-                        formatType = parsedFormat.formatType,
-                        customTag = customBadgeTag,
-                        compact = isGridCard,
-                        modifier = Modifier
-                            .align(if (article.pinned && isGridCard) Alignment.TopStart else Alignment.BottomStart)
-                            .padding(if (isGridCard) 8.dp else 10.dp)
-                            .testTag("news_card_format_badge_${article.id}")
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(horizontal = if (isGridCard) 4.dp else 6.dp, vertical = if (isGridCard) 4.dp else 6.dp)
-                ) {
-                    if (isAdmin && !isPedomanCard) {
-                        IconButton(
-                            onClick = onTogglePin,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("pin_news_button_${article.id}")
-                        ) {
+                        BulletinCoverImage(
+                            coverPreset = CoverPreset.CUSTOM,
+                            imageUrl = article.imageUrl,
+                            imageBase64 = article.imageBase64,
+                            contentDescription = article.title,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (article.pinned) {
                             Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.88f),
-                                shadowElevation = 2.dp,
-                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                modifier = Modifier.size(if (isGridCard) 34.dp else 38.dp)
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                                modifier = Modifier
+                                    .align(if (isGridCard) Alignment.BottomStart else Alignment.TopStart)
+                                    .padding(if (isGridCard) 8.dp else 10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isGridCard) 7.dp else 9.dp,
+                                        vertical = if (isGridCard) 3.dp else 4.dp
+                                    )
+                                ) {
                                     Icon(
-                                        imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                        contentDescription = if (article.pinned) {
-                                            tr("Nyahsemat berita utama", "Unpin featured news")
-                                        } else {
-                                            tr("Semat sebagai berita utama", "Pin as featured news")
-                                        },
-                                        tint = if (article.pinned) MaterialTheme.colorScheme.primary else EspressoInk,
-                                        modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(if (isGridCard) 10.dp else 12.dp)
+                                    )
+                                    Text(
+                                        text = tr("Utama", "Featured"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else if (isPedomanCard) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                                modifier = Modifier
+                                    .align(if (isGridCard) Alignment.BottomStart else Alignment.TopStart)
+                                    .padding(if (isGridCard) 8.dp else 10.dp)
+                                    .testTag("pedoman_feed_badge_${article.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isGridCard) 7.dp else 9.dp,
+                                        vertical = if (isGridCard) 3.dp else 4.dp
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoStories,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(if (isGridCard) 10.dp else 12.dp)
+                                    )
+                                    Text(
+                                        text = tr("Pedoman Harian", "Pedoman Harian"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
-                    }
-
-                    IconButton(
-                        onClick = onToggleBookmark,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.88f),
-                            shadowElevation = 2.dp,
-                            border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                            modifier = Modifier.size(if (isGridCard) 34.dp else 38.dp)
+                        if (!isPedomanCard) {
+                            NewsPostFormatBadge(
+                                formatType = parsedFormat.formatType,
+                                customTag = customBadgeTag,
+                                compact = isGridCard,
+                                modifier = Modifier
+                                    .align(if (article.pinned && isGridCard) Alignment.TopStart else Alignment.BottomStart)
+                                    .padding(if (isGridCard) 8.dp else 10.dp)
+                                    .testTag("news_card_format_badge_${article.id}")
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(horizontal = if (isGridCard) 4.dp else 6.dp, vertical = if (isGridCard) 4.dp else 6.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                    contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
-                                    tint = if (isBookmarked) MaterialTheme.colorScheme.primary else EspressoInk,
-                                    modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
-                                )
+                            if (isAdmin && !isPedomanCard) {
+                                IconButton(
+                                    onClick = onTogglePin,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("pin_news_button_${article.id}")
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        shadowElevation = 2.dp,
+                                        border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                                        modifier = Modifier.size(if (isGridCard) 34.dp else 38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                                contentDescription = if (article.pinned) {
+                                                    tr("Nyahsemat berita utama", "Unpin featured news")
+                                                } else {
+                                                    tr("Semat sebagai berita utama", "Pin as featured news")
+                                                },
+                                                tint = if (article.pinned) MaterialTheme.colorScheme.primary else EspressoInk,
+                                                modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
+
+                            IconButton(
+                                onClick = onToggleBookmark,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    shadowElevation = 2.dp,
+                                    border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                                    modifier = Modifier.size(if (isGridCard) 34.dp else 38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                            contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else EspressoInk,
+                                            modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val headerTint = parsedFormat.formatType.containerColor().copy(alpha = 0.56f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(headerTint, containerColor)
+                                )
+                            )
+                            .testTag("news_card_title_header_${article.id}")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = if (isGridCard) 8.dp else 14.dp,
+                                        end = if (isGridCard) 2.dp else 4.dp,
+                                        top = 4.dp
+                                    )
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 4.dp)
+                                ) {
+                                    if (article.pinned) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                modifier = Modifier.padding(
+                                                    horizontal = if (isGridCard) 6.dp else 8.dp,
+                                                    vertical = 3.dp
+                                                )
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PushPin,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                                Text(
+                                                    text = tr("Utama", "Featured"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    } else if (isPedomanCard) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                                            modifier = Modifier.testTag("pedoman_feed_badge_${article.id}")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(
+                                                    horizontal = if (isGridCard) 6.dp else 8.dp,
+                                                    vertical = 3.dp
+                                                )
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AutoStories,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                                Text(
+                                                    text = tr("Pedoman Harian", "Pedoman Harian"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (!isPedomanCard) {
+                                        NewsPostFormatBadge(
+                                            formatType = parsedFormat.formatType,
+                                            customTag = customBadgeTag,
+                                            compact = isGridCard,
+                                            modifier = Modifier.testTag("news_card_format_badge_${article.id}")
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isAdmin && !isPedomanCard) {
+                                        IconButton(
+                                            onClick = onTogglePin,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("pin_news_button_${article.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                                contentDescription = if (article.pinned) {
+                                                    tr("Nyahsemat berita utama", "Unpin featured news")
+                                                } else {
+                                                    tr("Semat sebagai berita utama", "Pin as featured news")
+                                                },
+                                                tint = if (article.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = onToggleBookmark,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                            contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(if (isGridCard) 17.dp else 19.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = article.title,
+                                style = cardTitleStyle.copy(
+                                    fontWeight = if (isBoldText) FontWeight.Bold else FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = if (isGridCard) 10.dp else 14.dp,
+                                        end = if (isGridCard) 10.dp else 14.dp,
+                                        top = 2.dp,
+                                        bottom = 8.dp
+                                    )
+                            )
+                            HorizontalDivider(
+                                color = formatAccent.copy(alpha = 0.22f)
+                            )
                         }
                     }
                 }
-            }
 
-            SelectionContainer(
-                modifier = if (hasFixedHeight) Modifier.weight(1f) else Modifier
-            ) {
-                Column(
-                    modifier = when {
-                        isGridCard -> Modifier
-                            .fillMaxSize()
-                            .padding(10.dp)
-                        isCarouselCard -> Modifier
-                            .fillMaxSize()
-                            .padding(14.dp)
-                        else -> Modifier.padding(16.dp)
+                Box(
+                    modifier = if (hasBoundedCardSize) {
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth()
                     }
                 ) {
-                    if (!article.published) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = DangerCrimson,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.VisibilityOff,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = tr("Draf", "Draft"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                    SelectionContainer(
+                        modifier = if (hasBoundedCardSize) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = when {
+                                isGridCard -> Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp)
+                                isCarouselCard -> Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                else -> Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
                             }
-                        }
-                    }
-                    val cardTitleWeight = if (isBoldText) FontWeight.Bold else MaterialTheme.typography.titleLarge.fontWeight
-                    val cardSummaryWeight = if (isBoldText) FontWeight.Bold else FontWeight.Normal
-                    Text(
-                        text = article.title,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = if (isBoldText) {
-                                FontFamily.SansSerif
-                            } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
-                                PlayfairDisplayFontFamily
-                            } else {
-                                MaterialTheme.typography.titleLarge.fontFamily
-                            },
-                            fontSize = (
-                                when {
-                                    isGridCard -> 14.5f
-                                    isCarouselCard -> 17.5f
-                                    else -> 19f
-                                } * cardTitleScale
-                            ).sp,
-                            lineHeight = (
-                                when {
-                                    isGridCard -> 19f
-                                    isCarouselCard -> 23f
-                                    else -> 26f
-                                } * cardTitleScale
-                            ).sp,
-                            fontWeight = cardTitleWeight
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(if (isGridCard) 4.dp else 6.dp))
-                    LinkifiedText(
-                        text = resolveNewsSummaryPreview(article),
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = cardSummaryWeight,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = (
-                                when {
-                                    isGridCard -> 12f
-                                    isCarouselCard -> 13.5f
-                                    else -> 14f
-                                } * cardScale
-                            ).sp,
-                            lineHeight = (
-                                when {
-                                    isGridCard -> 16.5f
-                                    isCarouselCard -> 19f
-                                    else -> 21f
-                                } * cardScale
-                            ).sp,
-                            fontWeight = cardSummaryWeight
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (isGridCard || isCarouselCard) 2 else 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        ) {
+                            if (!article.published) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = DangerCrimson,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.VisibilityOff,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = tr("Draf", "Draft"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasHeaderImage) {
+                                Text(
+                                    text = article.title,
+                                    style = cardTitleStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(if (isGridCard || isCarouselCard) 4.dp else 6.dp))
+                            }
+                            LinkifiedText(
+                                text = cardExcerptText,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = cardSummaryWeight,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = (
+                                        when {
+                                            isGridCard -> 12f
+                                            isCarouselCard -> 12.5f
+                                            else -> 14f
+                                        } * cardScale
+                                    ).sp,
+                                    lineHeight = (
+                                        when {
+                                            isGridCard -> 16.5f
+                                            isCarouselCard -> 17f
+                                            else -> 21f
+                                        } * cardScale
+                                    ).sp,
+                                    fontWeight = cardSummaryWeight
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = when {
+                                    !hasHeaderImage && (isGridCard || isCarouselCard) -> 4
+                                    !hasHeaderImage -> 5
+                                    isGridCard -> 2
+                                    isCarouselCard -> 2
+                                    else -> 3
+                                },
+                                overflow = TextOverflow.Ellipsis
+                            )
                     if (parsedFormat.isStructured) {
                         NewsCardFormatMetadataStrip(
                             parsed = parsedFormat,
                             cardScale = cardScale,
                             isGridCard = isGridCard,
-                            modifier = Modifier.padding(top = if (isGridCard) 6.dp else 8.dp)
+                            modifier = Modifier.padding(top = if (isGridCard || isCarouselCard) 5.dp else 8.dp)
                         )
                     }
-                    if (hasFixedHeight) {
+                    if (hasBoundedCardSize) {
                         Spacer(modifier = Modifier.weight(1f))
                     } else {
                         Spacer(modifier = Modifier.height(12.dp))
@@ -2408,6 +2606,8 @@ private fun NewsArticleCard(
                         }
                     }
                 }
+            }
+            }
             }
         }
     }
@@ -2465,6 +2665,296 @@ private fun NewsDetailPane(
 
     val commentCount = (commentsState as? UiState.Success)?.data?.size ?: 0
     val usePinnedComposer = showBackButton
+    val hasHeaderImage = article.hasCustomHeaderImage()
+    val lang = LocalAppLanguage.current
+    var showZoomedHeaderImage by remember(article.id) { mutableStateOf(false) }
+
+    val titleScale = 1f + (fontScale - 1f) * 0.55f
+    val titleWeight = if (isBoldText) {
+        FontWeight.Bold
+    } else if (!hasHeaderImage) {
+        FontWeight.Bold
+    } else {
+        MaterialTheme.typography.headlineMedium.fontWeight
+    }
+    val defaultAuthor = tr("Setiausaha SIB Toburon", "SIB Toburon Secretariat")
+    val byPrefix = tr("Oleh", "By")
+    val authorByline = "$byPrefix ${article.authorName.ifBlank { defaultAuthor }} • ${formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, lang)}"
+
+    @Composable
+    fun DetailActionBarRow(onSurfaceIcons: Boolean) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            if (showBackButton) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    if (onSurfaceIcons) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("Kembali", "Back"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.88f),
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = tr("Kembali", "Back"),
+                                    tint = EspressoInk,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (isAdmin) {
+                    IconButton(
+                        onClick = onTogglePin,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("detail_pin_news_button_${article.id}")
+                    ) {
+                        if (onSurfaceIcons) {
+                            Icon(
+                                imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (article.pinned) {
+                                    tr("Nyahsemat berita utama", "Unpin featured news")
+                                } else {
+                                    tr("Semat sebagai berita utama", "Pin as featured news")
+                                },
+                                tint = if (article.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.88f),
+                                shadowElevation = 2.dp,
+                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                        contentDescription = if (article.pinned) {
+                                            tr("Nyahsemat berita utama", "Unpin featured news")
+                                        } else {
+                                            tr("Semat sebagai berita utama", "Pin as featured news")
+                                        },
+                                        tint = if (article.pinned) MaterialTheme.colorScheme.primary else EspressoInk,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                IconButton(onClick = onToggleBookmark, modifier = Modifier.size(48.dp)) {
+                    if (onSurfaceIcons) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.88f),
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
+                                    tint = if (isBookmarked) MaterialTheme.colorScheme.primary else EspressoInk,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(buildNewsShareText(article)))
+                        onShowMessage(AppLanguageManager.tr("Siaran disalin.", "Post copied."))
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("news_detail_copy_button")
+                ) {
+                    if (onSurfaceIcons) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = tr("Salin siaran", "Copy post"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.88f),
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = tr("Salin siaran", "Copy post"),
+                                    tint = EspressoInk,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isAdmin) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+                        if (onSurfaceIcons) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = tr("Edit", "Edit"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.88f),
+                                shadowElevation = 2.dp,
+                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = tr("Edit", "Edit"),
+                                        tint = EspressoInk,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                        if (onSurfaceIcons) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = tr("Padam", "Delete"),
+                                tint = DangerCrimson,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.90f),
+                                shadowElevation = 2.dp,
+                                border = BorderStroke(0.5.dp, DangerCrimson.copy(alpha = 0.25f)),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = tr("Padam", "Delete"),
+                                        tint = DangerCrimson,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun DetailMetadataBadgesRow() {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            NewsPostFormatBadge(
+                formatType = parsedFormat.formatType,
+                customTag = customBadgeTag,
+                modifier = Modifier.testTag("news_detail_format_badge")
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = resolveNewsCategoryLabel(article.category, newsCategories, lang),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable {
+                        scope.launch {
+                            scrollState.animateScrollTo(scrollState.maxValue)
+                        }
+                    }
+                    .testTag("news_comment_count_chip")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChatBubbleOutline,
+                        contentDescription = tr("Pergi ke komen", "Jump to comments"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = tr("$commentCount Komen", "$commentCount Comments"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            if (!article.published) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = tr("Belum Diterbitkan (Draf)", "Unpublished (Draft)"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -2474,233 +2964,85 @@ private fun NewsDetailPane(
                 .verticalScroll(scrollState)
                 .padding(bottom = if (usePinnedComposer) 20.dp else 96.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(250.dp)
-            ) {
-                BulletinCoverImage(
-                    coverPreset = article.resolvedCoverPreset(),
-                    imageUrl = article.imageUrl,
-                    imageBase64 = article.imageBase64,
-                    contentDescription = article.title,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            if (hasHeaderImage) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .height(250.dp)
                 ) {
-                    if (showBackButton) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.88f),
-                                shadowElevation = 2.dp,
-                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = tr("Kembali", "Back"),
-                                        tint = EspressoInk,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Spacer(Modifier.width(1.dp))
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (isAdmin) {
-                            IconButton(
-                                onClick = onTogglePin,
+                    BulletinCoverImage(
+                        coverPreset = CoverPreset.CUSTOM,
+                        imageUrl = article.imageUrl,
+                        imageBase64 = article.imageBase64,
+                        contentDescription = article.title,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { showZoomedHeaderImage = true }
+                    )
+                    DetailActionBarRow(onSurfaceIcons = false)
+                }
+            } else {
+                // No header image chosen -> convert Title into hero typographic header
+                val headerTint = parsedFormat.formatType.containerColor().copy(alpha = 0.62f)
+                val headerBottom = MaterialTheme.colorScheme.surface
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(headerTint, headerBottom)
+                            )
+                        )
+                        .testTag("news_detail_title_header")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        DetailActionBarRow(onSurfaceIcons = true)
+                        SelectionContainer {
+                            Column(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("detail_pin_news_button_${article.id}")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 8.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    shadowElevation = 2.dp,
-                                    border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (article.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                            contentDescription = if (article.pinned) {
-                                                tr("Nyahsemat berita utama", "Unpin featured news")
-                                            } else {
-                                                tr("Semat sebagai berita utama", "Pin as featured news")
-                                            },
-                                            tint = if (article.pinned) MaterialTheme.colorScheme.primary else EspressoInk,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
+                                DetailMetadataBadgesRow()
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = article.title,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontFamily = if (isBoldText) {
+                                            FontFamily.SansSerif
+                                        } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
+                                            PlayfairDisplayFontFamily
+                                        } else {
+                                            MaterialTheme.typography.headlineMedium.fontFamily
+                                        },
+                                        fontSize = (26f * titleScale).sp,
+                                        lineHeight = (33f * titleScale).sp,
+                                        fontWeight = titleWeight
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("news_detail_title_text")
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = authorByline,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
-                        IconButton(onClick = onToggleBookmark, modifier = Modifier.size(48.dp)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.88f),
-                                shadowElevation = 2.dp,
-                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                        contentDescription = tr("Simpan penanda buku", "Toggle bookmark"),
-                                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else EspressoInk,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(buildNewsShareText(article)))
-                                onShowMessage(AppLanguageManager.tr("Siaran disalin.", "Post copied."))
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("news_detail_copy_button")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.88f),
-                                shadowElevation = 2.dp,
-                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = tr("Salin siaran", "Copy post"),
-                                        tint = EspressoInk,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (isAdmin) {
-                            IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    shadowElevation = 2.dp,
-                                    border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = tr("Edit", "Edit"),
-                                            tint = EspressoInk,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    shadowElevation = 2.dp,
-                                    border = BorderStroke(0.5.dp, DangerCrimson.copy(alpha = 0.25f)),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Delete,
-                                            contentDescription = tr("Padam", "Delete"),
-                                            tint = DangerCrimson,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(
+                            color = parsedFormat.formatType.accentColor().copy(alpha = 0.24f)
+                        )
                     }
                 }
             }
 
             Column(modifier = Modifier.padding(20.dp)) {
-                val lang = LocalAppLanguage.current
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    NewsPostFormatBadge(
-                        formatType = parsedFormat.formatType,
-                        customTag = customBadgeTag,
-                        modifier = Modifier.testTag("news_detail_format_badge")
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = resolveNewsCategoryLabel(article.category, newsCategories, lang),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable {
-                                scope.launch {
-                                    scrollState.animateScrollTo(scrollState.maxValue)
-                                }
-                            }
-                            .testTag("news_comment_count_chip")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ChatBubbleOutline,
-                                contentDescription = tr("Pergi ke komen", "Jump to comments"),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = tr("$commentCount Komen", "$commentCount Comments"),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                    if (!article.published) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = tr("Belum Diterbitkan (Draf)", "Unpublished (Draft)"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
+                if (hasHeaderImage) {
+                    DetailMetadataBadgesRow()
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
                 NewsReaderControlsBar(
                     fontScale = fontScale,
                     isBoldText = isBoldText,
@@ -2729,38 +3071,32 @@ private fun NewsDetailPane(
                 Spacer(modifier = Modifier.height(14.dp))
                 SelectionContainer {
                     Column {
-                        val titleScale = 1f + (fontScale - 1f) * 0.55f
-                        val titleWeight = if (isBoldText) {
-                            FontWeight.Bold
-                        } else {
-                            MaterialTheme.typography.headlineMedium.fontWeight
+                        if (hasHeaderImage) {
+                            Text(
+                                text = article.title,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = if (isBoldText) {
+                                        FontFamily.SansSerif
+                                    } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
+                                        PlayfairDisplayFontFamily
+                                    } else {
+                                        MaterialTheme.typography.headlineMedium.fontFamily
+                                    },
+                                    fontSize = (24f * titleScale).sp,
+                                    lineHeight = (30f * titleScale).sp,
+                                    fontWeight = titleWeight
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("news_detail_title_text")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = authorByline,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
                         }
-                        Text(
-                            text = article.title,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = if (isBoldText) {
-                                    FontFamily.SansSerif
-                                } else if (parsedFormat.formatType == NewsPostFormatType.DEVOTIONAL) {
-                                    PlayfairDisplayFontFamily
-                                } else {
-                                    MaterialTheme.typography.headlineMedium.fontFamily
-                                },
-                                fontSize = (24f * titleScale).sp,
-                                lineHeight = (30f * titleScale).sp,
-                                fontWeight = titleWeight
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("news_detail_title_text")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val defaultAuthor = tr("Setiausaha SIB Toburon", "SIB Toburon Secretariat")
-                        val byPrefix = tr("Oleh", "By")
-                        Text(
-                            text = "$byPrefix ${article.authorName.ifBlank { defaultAuthor }} • ${formatIndonesianTimestamp(article.createdAt ?: article.updatedAt, lang)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
                         NewsDetailFormattedContent(
                             article = article,
                             parsed = parsedFormat,
@@ -2843,6 +3179,15 @@ private fun NewsDetailPane(
                 isInline = false
             )
         }
+    }
+
+    if (showZoomedHeaderImage) {
+        ZoomableNewsImageDialog(
+            imageUrl = article.imageUrl,
+            imageBase64 = article.imageBase64,
+            caption = article.title,
+            onDismiss = { showZoomedHeaderImage = false }
+        )
     }
 }
 
