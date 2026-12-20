@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Pendaftaran Ahli SIB Toburon</title>
   <meta name="theme-color" content="#103F34" />
+  <link rel="icon" type="image/png" href="sib_toburon_logo.png" />
+  <link rel="apple-touch-icon" href="sib_toburon_logo.png" />
   <style>
     :root {
       --pine: #1B5E4E;
@@ -76,16 +78,26 @@
     }
 
     .hero-crest {
-      width: 46px;
-      height: 46px;
+      width: 54px;
+      height: 54px;
       border-radius: 50%;
       background: #fff;
       border: 2px solid var(--gold-light);
+      padding: 3px;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      overflow: hidden;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+    }
+
+    .hero-crest img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      border-radius: 50%;
     }
 
     .badge {
@@ -493,15 +505,26 @@
     }
 
     .app-download-icon {
-      width: 42px;
-      height: 42px;
+      width: 46px;
+      height: 46px;
       border-radius: 12px;
-      background: var(--pine-soft);
-      color: var(--pine);
+      background: #fff;
+      border: 1.5px solid rgba(200, 155, 60, 0.4);
+      padding: 3px;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      overflow: hidden;
+      box-shadow: 0 2px 6px rgba(16, 63, 52, 0.08);
+    }
+
+    .app-download-icon img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      border-radius: 8px;
     }
 
     .app-download-title {
@@ -563,11 +586,8 @@
       <div class="hero-inner">
         <div class="hero-top">
           <div class="hero-brand">
-            <div class="hero-crest" aria-hidden="true">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-                <path d="M12 2L4 8.5V21H9.5V14.5H14.5V21H20V8.5L12 2Z" fill="#103F34"/>
-                <path d="M12 5.2V11.2M9.5 7.8H14.5" stroke="#F2C879" stroke-width="1.8" stroke-linecap="round"/>
-              </svg>
+            <div class="hero-crest">
+              <img id="heroLogo" src="sib_toburon_logo.png" alt="Logo Gereja SIB Toburon" />
             </div>
             <div>
               <span class="badge" id="heroBadge">GEREJA SIB TOBURON • PENDAFTARAN WEB</span>
@@ -583,10 +603,8 @@
 
     <div class="app-download-card" id="appDownloadCard">
       <div class="app-download-info">
-        <div class="app-download-icon" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 00-.83.22l-1.88 3.24a11.463 11.463 0 00-8.94 0L5.65 5.67a.643.643 0 00-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 001 18h22a10.78 10.78 0 00-5.4-8.52zM7 15.25a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm10 0a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z"/>
-          </svg>
+        <div class="app-download-icon">
+          <img id="downloadAppIcon" src="sib_toburon_logo.png" alt="Ikon Aplikasi SIB Toburon" />
         </div>
         <div>
           <p class="app-download-title" id="downloadTitle">Aplikasi Android SIB Toburon</p>
@@ -800,8 +818,10 @@
         pageTitle: "Pendaftaran Ahli SIB Toburon",
         langBtn: "EN",
         heroBadge: "GEREJA SIB TOBURON • PENDAFTARAN WEB",
+        logoAlt: "Logo Gereja SIB Toburon",
         heroTitle: "Daftar Ahli Jemaat Baharu",
         heroSubtitle: "Isi maklumat anda di bawah. Setelah disimpan, rekod anda akan terus dimasukkan ke senarai Ahli Jemaat SIB Taburan. Sebarang pertanyaan sila hubungi Ketua Sidang atau Admin Aplikasi SIB Toburon, Dkn. Jamis.",
+        downloadIconAlt: "Ikon Aplikasi SIB Toburon",
         downloadTitle: "Aplikasi Android SIB Toburon",
         downloadSubtitle: "Muat turun fail APK dan pasang untuk akses Buletin, renungan harian ODB, Jadual & kemaskini maklumat anda.",
         downloadBtnText: "Muat Turun Aplikasi",
@@ -869,8 +889,10 @@
         pageTitle: "SIB Toburon Member Registration",
         langBtn: "BM",
         heroBadge: "SIB TOBURON CHURCH • WEB REGISTRATION",
+        logoAlt: "SIB Toburon Church Logo",
         heroTitle: "Register New Church Member",
         heroSubtitle: "Fill in your information below. Once saved, your record will be automatically added to the SIB Taburan Congregation Member list. For any inquiries, please contact the Church Leader or the SIB Toburon App Admin, Deacon Jamis.",
+        downloadIconAlt: "SIB Toburon App Icon",
         downloadTitle: "SIB Toburon Android App",
         downloadSubtitle: "Download the APK and install for Bulletin, Devotional from ODB, Schedules & Member detail update.",
         downloadBtnText: "Download App",
@@ -1059,8 +1081,10 @@
       document.title = t.pageTitle;
       $("langToggle").textContent = t.langBtn;
       $("heroBadge").textContent = t.heroBadge;
+      $("heroLogo").alt = t.logoAlt;
       $("heroTitle").textContent = t.heroTitle;
       $("heroSubtitle").textContent = t.heroSubtitle;
+      $("downloadAppIcon").alt = t.downloadIconAlt;
       $("downloadTitle").textContent = t.downloadTitle;
       $("downloadSubtitle").textContent = t.downloadSubtitle;
       $("downloadBtnText").textContent = t.downloadBtnText;
