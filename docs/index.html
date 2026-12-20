@@ -257,14 +257,6 @@
       transition: all 0.15s ease;
     }
 
-    .chip-btn.small-chip {
-      padding: 7px 12px;
-      font-size: 12.5px;
-      min-height: 36px;
-      flex: 0 1 auto;
-      border-radius: 10px;
-    }
-
     .chip-btn.active {
       background: var(--pine);
       border-color: var(--pine);
@@ -480,6 +472,87 @@
       word-break: break-word;
     }
 
+    .app-download-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: linear-gradient(135deg, var(--gold-soft), #fff);
+      border: 1.5px solid rgba(200, 155, 60, 0.45);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 4px 14px rgba(16, 63, 52, 0.05);
+    }
+
+    .app-download-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .app-download-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--pine-soft);
+      color: var(--pine);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .app-download-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.25;
+      margin: 0 0 2px;
+    }
+
+    .app-download-sub {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.3;
+      margin: 0;
+    }
+
+    .btn-download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: var(--pine);
+      color: #fff;
+      text-decoration: none;
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 13.5px;
+      font-weight: 700;
+      min-height: 44px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(27, 94, 78, 0.2);
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .btn-download:active {
+      background: var(--pine-dark);
+      transform: scale(0.98);
+    }
+
+    @media (max-width: 440px) {
+      .app-download-card {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .btn-download {
+        width: 100%;
+      }
+    }
+
     .hidden { display: none !important; }
     .hint { font-size: 12px; color: var(--muted); margin-top: 5px; }
   </style>
@@ -506,6 +579,32 @@
         <p id="heroSubtitle">Isi maklumat anda di bawah. Setelah disimpan, rekod anda akan terus dimasukkan ke senarai Ahli Jemaat SIB Taburan. Sebarang pertanyaan sila hubungi Ketua Sidang atau Admin Aplikasi SIB Toburon, Dkn. Jamis</p>
       </div>
       <div class="hero-gold-bar"></div>
+    </div>
+
+    <div class="app-download-card" id="appDownloadCard">
+      <div class="app-download-info">
+        <div class="app-download-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 00-.83.22l-1.88 3.24a11.463 11.463 0 00-8.94 0L5.65 5.67a.643.643 0 00-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 001 18h22a10.78 10.78 0 00-5.4-8.52zM7 15.25a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm10 0a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z"/>
+          </svg>
+        </div>
+        <div>
+          <p class="app-download-title" id="downloadTitle">Aplikasi Android SIB Toburon</p>
+          <p class="app-download-sub" id="downloadSubtitle">Muat turun fail APK untuk akses Buletin, Jadual &amp; Kad Ahli.</p>
+        </div>
+      </div>
+      <a
+        id="downloadAppBtn"
+        class="btn-download"
+        href="https://drive.google.com/file/d/1BgGP8KCO9oqrETF7ue_fGq2wuwOyyPFb/view?usp=drivesdk"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M5 20h14v-2H5v2zm7-18l-5.5 5.5 1.41 1.41L11 5.83V16h2V5.83l3.09 3.09L17.5 7.5 12 2z" transform="rotate(180 12 11)"/>
+        </svg>
+        <span id="downloadBtnText">Muat Turun Aplikasi</span>
+      </a>
     </div>
 
     <div id="tokenCard" class="card hidden">
@@ -616,7 +715,7 @@
         </div>
       </div>
 
-      <!-- 7. Status Baptisan & Denominasi -->
+      <!-- 7. Status Baptisan -->
       <div class="section-block">
         <p class="section-title">
           <svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>
@@ -625,18 +724,6 @@
         <div class="chip-row" id="baptismChips">
           <button type="button" class="chip-btn active" data-value="BELUM_DIBAPTIS" id="btnNotBaptized">Belum Dibaptis</button>
           <button type="button" class="chip-btn" data-value="DIBAPTIS" id="btnBaptized">Sudah Dibaptis</button>
-        </div>
-        <div id="denomWrap" class="hidden" style="margin-top: 12px;">
-          <label class="field-label" for="denomination" id="lblDenom">Nama Denominasi Gereja *</label>
-          <input type="text" id="denomination" maxlength="80" value="SIB" placeholder="Contoh: SIB" style="margin-bottom: 8px;" />
-          <div class="chip-row" id="denomPresets">
-            <button type="button" class="chip-btn small-chip active" data-preset="SIB">SIB</button>
-            <button type="button" class="chip-btn small-chip" data-preset="Katolik">Katolik</button>
-            <button type="button" class="chip-btn small-chip" data-preset="Anglikan">Anglikan</button>
-            <button type="button" class="chip-btn small-chip" data-preset="PCS">PCS</button>
-            <button type="button" class="chip-btn small-chip" data-preset="Baptis">Baptis</button>
-            <button type="button" class="chip-btn small-chip" data-preset="Methodist">Methodist</button>
-          </div>
         </div>
       </div>
 
@@ -715,6 +802,9 @@
         heroBadge: "GEREJA SIB TOBURON • PENDAFTARAN WEB",
         heroTitle: "Daftar Ahli Jemaat Baharu",
         heroSubtitle: "Isi maklumat anda di bawah. Setelah disimpan, rekod anda akan terus dimasukkan ke senarai Ahli Jemaat SIB Taburan. Sebarang pertanyaan sila hubungi Ketua Sidang atau Admin Aplikasi SIB Toburon, Dkn. Jamis.",
+        downloadTitle: "Aplikasi Android SIB Toburon",
+        downloadSubtitle: "Muat turun fail APK untuk akses Buletin, Jadual & Kad Ahli.",
+        downloadBtnText: "Muat Turun Aplikasi",
         tokenTitle: "Kod Akses Pendaftaran Diperlukan",
         tokenHint: "Sila imbas Kod QR pendaftaran daripada Admin SIB Toburon, atau masukkan kod pautan pendaftaran di bawah.",
         tokenPlaceholder: "Masukkan kod pendaftaran (reg)...",
@@ -749,8 +839,6 @@
         sec7: "7. Status Baptisan",
         notBaptized: "Belum Dibaptis",
         baptized: "Sudah Dibaptis",
-        denom: "Nama Denominasi Gereja *",
-        denomPh: "Contoh: SIB",
         sec8: "8. Nombor Keanggotaan SIB",
         sibNo: "Nombor Keanggotaan SIB (Jika ada)",
         sibPh: "Belum ada",
@@ -764,7 +852,6 @@
         registerAnother: "Daftar Ahli Lain",
         errName: "Nama penuh ahli mestilah 2 hingga 120 aksara.",
         errDob: "Sila pilih tarikh lahir yang sah (tidak melebihi hari ini).",
-        errDenom: "Sila nyatakan nama denominasi gereja.",
         errPhoto: "Gagal memproses gambar. Sila pilih fail gambar lain.",
         errToken: "Pautan pendaftaran ini tiada kod akses yang sah atau telah dijeda oleh Admin.",
         successMsg: (name, id) => `Terima kasih, ${name}. Rekod anda telah disimpan terus ke senarai ahli SIB Toburon (Rujukan: ${id}).`,
@@ -784,6 +871,9 @@
         heroBadge: "SIB TOBURON CHURCH • WEB REGISTRATION",
         heroTitle: "Register New Church Member",
         heroSubtitle: "Fill in your information below. Once saved, your record will be automatically added to the SIB Taburan Congregation Member list. For any inquiries, please contact the Church Leader or the SIB Toburon App Admin, Deacon Jamis.",
+        downloadTitle: "SIB Toburon Android App",
+        downloadSubtitle: "Download the APK for Bulletin, Schedules & Member Card.",
+        downloadBtnText: "Download App",
         tokenTitle: "Registration Access Code Required",
         tokenHint: "Please scan the registration QR code from an SIB Toburon Admin, or enter the registration link code below.",
         tokenPlaceholder: "Enter registration code (reg)...",
@@ -818,8 +908,6 @@
         sec7: "7. Baptism Status",
         notBaptized: "Not Yet Baptized",
         baptized: "Baptized",
-        denom: "Church Denomination *",
-        denomPh: "Example: SIB",
         sec8: "8. SIB Membership Number",
         sibNo: "SIB Membership Number (Optional)",
         sibPh: "Not yet assigned",
@@ -833,7 +921,6 @@
         registerAnother: "Register Another Member",
         errName: "Member full name must be 2 to 120 characters.",
         errDob: "Please select a valid date of birth (not in the future).",
-        errDenom: "Please enter the church denomination.",
         errPhoto: "Failed to process image. Please choose another photo.",
         errToken: "This registration link is missing a valid access token or was paused by Admin.",
         successMsg: (name, id) => `Thank you, ${name}. Your record was saved directly to the SIB Toburon members list (Ref: ${id}).`,
@@ -883,13 +970,6 @@
       $("ageValue").textContent = age !== null ? `${age} ${copy[lang].yrs}` : "--";
     }
 
-    function syncDenomPresetChips() {
-      const val = $("denomination").value.trim().toLowerCase();
-      document.querySelectorAll("#denomPresets .chip-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.preset.toLowerCase() === val);
-      });
-    }
-
     function renderSuccessSummary() {
       if (!lastSubmittedRecord) return;
       const t = copy[lang];
@@ -916,9 +996,7 @@
         BERCERAI: t.divorced
       };
       const maritalLabel = maritalMap[r.maritalStatus] || r.maritalStatus;
-      const baptismLabel = r.baptismStatus === "DIBAPTIS"
-        ? `${t.baptized}${r.denomination ? ` (${r.denomination})` : ""}`
-        : t.notBaptized;
+      const baptismLabel = r.baptismStatus === "DIBAPTIS" ? t.baptized : t.notBaptized;
       const age = calculateAge(r.birthDate);
       const dobLabel = age !== null ? `${r.birthDate} (${age} ${t.yrs})` : r.birthDate;
 
@@ -983,6 +1061,9 @@
       $("heroBadge").textContent = t.heroBadge;
       $("heroTitle").textContent = t.heroTitle;
       $("heroSubtitle").textContent = t.heroSubtitle;
+      $("downloadTitle").textContent = t.downloadTitle;
+      $("downloadSubtitle").textContent = t.downloadSubtitle;
+      $("downloadBtnText").textContent = t.downloadBtnText;
       $("tokenTitle").textContent = t.tokenTitle;
       $("tokenHint").textContent = t.tokenHint;
       $("manualTokenInput").placeholder = t.tokenPlaceholder;
@@ -1021,8 +1102,6 @@
       $("lblSec7").textContent = t.sec7;
       $("btnNotBaptized").textContent = t.notBaptized;
       $("btnBaptized").textContent = t.baptized;
-      $("lblDenom").textContent = t.denom;
-      $("denomination").placeholder = t.denomPh;
 
       $("lblSec8").textContent = t.sec8;
       $("lblSibNo").textContent = t.sibNo;
@@ -1088,21 +1167,8 @@
       btn.addEventListener("click", () => {
         selectedBaptism = btn.dataset.value;
         document.querySelectorAll("#baptismChips .chip-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        $("denomWrap").classList.toggle("hidden", selectedBaptism !== "DIBAPTIS");
-        if (selectedBaptism === "DIBAPTIS" && !$("denomination").value.trim()) {
-          $("denomination").value = "SIB";
-        }
-        syncDenomPresetChips();
       });
     });
-
-    document.querySelectorAll("#denomPresets .chip-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        $("denomination").value = btn.dataset.preset;
-        syncDenomPresetChips();
-      });
-    });
-    $("denomination").addEventListener("input", syncDenomPresetChips);
 
     function resetPhotoUi() {
       passportPhotoBase64 = null;
@@ -1197,14 +1263,12 @@
       const myKad = $("myKadNumber").value.trim();
       const phone = $("phoneNumber").value.trim();
       const birthDate = $("birthDate").value.trim();
-      const denomination = selectedBaptism === "DIBAPTIS" ? $("denomination").value.trim() : "";
       const spouseName = selectedMarital === "BERKAHWIN" ? $("spouseName").value.trim() : "";
       const sibNumber = $("sibMembershipNumber").value.trim();
       const memberEmail = $("memberEmail").value.trim().toLowerCase();
 
       if (fullName.length < 2 || fullName.length > 120) return showFormError(t.errName);
       if (calculateAge(birthDate) === null) return showFormError(t.errDob);
-      if (selectedBaptism === "DIBAPTIS" && !denomination) return showFormError(t.errDenom);
       if (!regToken || regToken.length < 16) return showFormError(t.errToken);
 
       const submitBtn = $("submitBtn");
@@ -1232,7 +1296,6 @@
           gender: selectedGender,
           birthDate,
           baptismStatus: selectedBaptism,
-          denomination,
           maritalStatus: selectedMarital,
           authorId: "web_qr_reg",
           registrationToken: regToken,
@@ -1274,7 +1337,6 @@
           maritalStatus: selectedMarital,
           spouseName,
           baptismStatus: selectedBaptism,
-          denomination,
           sibNumber,
           memberEmail,
           passportPhotoBase64
@@ -1304,9 +1366,6 @@
       $("memberForm").reset();
       resetPhotoUi();
       $("spouseWrap").classList.add("hidden");
-      $("denomWrap").classList.add("hidden");
-      $("denomination").value = "SIB";
-      syncDenomPresetChips();
       selectedGender = "LELAKI";
       selectedMarital = "BUJANG";
       selectedBaptism = "BELUM_DIBAPTIS";

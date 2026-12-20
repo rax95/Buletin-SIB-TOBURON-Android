@@ -59,15 +59,13 @@ class MemberDetailsFormTest {
     @Test
     fun `member editor hides denomination and enforces optional xxxxxx-xx-xxxx mykad`() {
         var savedMyKad: String? = "UNSET"
-        var savedDenomination = "UNSET"
 
         val initialMember = ChurchMemberDetail(
             id = "m-edit-1",
             fullName = "Daniel Tan",
             myKadNumber = null,
             birthDate = "1995-06-14",
-            baptismStatus = BaptismStatus.DIBAPTIS.code,
-            denomination = "SIB"
+            baptismStatus = BaptismStatus.DIBAPTIS.code
         )
 
         composeRule.setContent {
@@ -77,9 +75,8 @@ class MemberDetailsFormTest {
                         initial = initialMember,
                         isBusy = false,
                         onDismiss = {},
-                        onSave = { _, myKad, _, _, _, _, denom, _, _, _, _, _ ->
+                        onSave = { _, myKad, _, _, _, _, _, _, _, _, _ ->
                             savedMyKad = myKad
-                            savedDenomination = denom
                         }
                     )
                 }
@@ -95,7 +92,6 @@ class MemberDetailsFormTest {
         composeRule.onNodeWithTag("save_member_button").assertIsEnabled().performClick()
         composeRule.waitForIdle()
         assertNull(savedMyKad)
-        assertEquals("", savedDenomination)
 
         // Entering incomplete MyKad shows format validation and disables Save
         val myKadNode = composeRule.onNodeWithTag("member_mykad_input").performScrollTo()
@@ -121,8 +117,7 @@ class MemberDetailsFormTest {
             fullName = "Grace Liew",
             myKadNumber = "960101-12-5000",
             birthDate = "1996-01-01",
-            baptismStatus = BaptismStatus.DIBAPTIS.code,
-            denomination = "Katolik"
+            baptismStatus = BaptismStatus.DIBAPTIS.code
         )
         val profile = UserProfile(id = "u-1", displayName = "Grace Liew", email = "grace@example.com")
 
@@ -155,7 +150,6 @@ class MemberDetailsFormTest {
             phoneNumber = "012-3456789",
             birthDate = "1992-03-03",
             baptismStatus = BaptismStatus.DIBAPTIS.code,
-            denomination = "Anglikan",
             memberEmail = "peter@example.com"
         )
 

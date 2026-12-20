@@ -1460,7 +1460,6 @@ class BulletinViewModel(
         gender: MemberGender,
         birthDateIso: String,
         baptismStatus: BaptismStatus,
-        denomination: String,
         maritalStatus: MaritalStatus,
         spouseName: String?,
         sibMembershipNumber: String?,
@@ -1470,7 +1469,6 @@ class BulletinViewModel(
     ) {
         val cleanMyKad = myKadNumber?.trim()?.takeIf { it.isNotEmpty() }
         val cleanPhone = phoneNumber?.trim()?.takeIf { it.isNotEmpty() }
-        val cleanDenom = if (baptismStatus == BaptismStatus.DIBAPTIS) denomination.trim() else ""
         val cleanSpouse = if (maritalStatus == MaritalStatus.BERKAHWIN) {
             spouseName?.trim()?.takeIf { it.isNotEmpty() }
         } else {
@@ -1494,7 +1492,6 @@ class BulletinViewModel(
                         gender = gender.code,
                         birthDate = birthDateIso.trim(),
                         baptismStatus = baptismStatus.code,
-                        denomination = cleanDenom,
                         maritalStatus = maritalStatus.code,
                         spouseName = cleanSpouse,
                         sibMembershipNumber = cleanSibNo,
@@ -1513,7 +1510,6 @@ class BulletinViewModel(
                     gender = gender,
                     birthDateIso = birthDateIso,
                     baptismStatus = baptismStatus,
-                    denomination = cleanDenom,
                     maritalStatus = maritalStatus,
                     spouseName = cleanSpouse,
                     sibMembershipNumber = cleanSibNo,
@@ -1529,7 +1525,6 @@ class BulletinViewModel(
                     gender = gender,
                     birthDateIso = birthDateIso,
                     baptismStatus = baptismStatus,
-                    denomination = cleanDenom,
                     maritalStatus = maritalStatus,
                     spouseName = cleanSpouse,
                     sibMembershipNumber = cleanSibNo,
@@ -1547,7 +1542,6 @@ class BulletinViewModel(
         gender: MemberGender,
         birthDateIso: String,
         baptismStatus: BaptismStatus,
-        denomination: String,
         maritalStatus: MaritalStatus,
         spouseName: String?,
         sibMembershipNumber: String?,
@@ -1567,7 +1561,6 @@ class BulletinViewModel(
         val existingOwnId = ownMemberDetail.value?.id
         val cleanMyKad = myKadNumber?.trim()?.takeIf { it.isNotEmpty() }
         val cleanPhone = phoneNumber?.trim()?.takeIf { it.isNotEmpty() }
-        val cleanDenom = if (baptismStatus == BaptismStatus.DIBAPTIS) denomination.trim() else ""
         val cleanSpouse = if (maritalStatus == MaritalStatus.BERKAHWIN) {
             spouseName?.trim()?.takeIf { it.isNotEmpty() }
         } else {
@@ -1598,7 +1591,6 @@ class BulletinViewModel(
                     gender = gender,
                     birthDateIso = birthDateIso,
                     baptismStatus = baptismStatus,
-                    denomination = cleanDenom,
                     maritalStatus = maritalStatus,
                     spouseName = cleanSpouse,
                     sibMembershipNumber = cleanSibNo,
@@ -1614,7 +1606,6 @@ class BulletinViewModel(
                     gender = gender,
                     birthDateIso = birthDateIso,
                     baptismStatus = baptismStatus,
-                    denomination = cleanDenom,
                     maritalStatus = maritalStatus,
                     spouseName = cleanSpouse,
                     sibMembershipNumber = cleanSibNo,

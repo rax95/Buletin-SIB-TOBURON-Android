@@ -2209,7 +2209,7 @@ private fun BuletinMainShell(
                             initial = editingMember,
                             isBusy = isBusy,
                             onDismiss = { showMemberEditor = false },
-                            onSave = { fullName, myKadNumber, phoneNumber, gender, birthDateIso, baptismStatus, denomination, maritalStatus, spouseName, sibMembershipNumber, passportPhotoBase64, memberEmail ->
+                            onSave = { fullName, myKadNumber, phoneNumber, gender, birthDateIso, baptismStatus, maritalStatus, spouseName, sibMembershipNumber, passportPhotoBase64, memberEmail ->
                                 viewModel.saveChurchMember(
                                     existingId = editingMember?.id,
                                     fullName = fullName,
@@ -2218,7 +2218,6 @@ private fun BuletinMainShell(
                                     gender = gender,
                                     birthDateIso = birthDateIso,
                                     baptismStatus = baptismStatus,
-                                    denomination = denomination,
                                     maritalStatus = maritalStatus,
                                     spouseName = spouseName,
                                     sibMembershipNumber = sibMembershipNumber,
@@ -2238,7 +2237,7 @@ private fun BuletinMainShell(
                             defaultEmail = currentUser.email,
                             isBusy = isBusy,
                             onDismiss = { showSelfMemberEditor = false },
-                            onSave = { fullName, myKadNumber, phoneNumber, gender, birthDateIso, baptismStatus, denomination, maritalStatus, spouseName, sibMembershipNumber, passportPhotoBase64, _ ->
+                            onSave = { fullName, myKadNumber, phoneNumber, gender, birthDateIso, baptismStatus, maritalStatus, spouseName, sibMembershipNumber, passportPhotoBase64, _ ->
                                 viewModel.saveOwnChurchMember(
                                     fullName = fullName,
                                     myKadNumber = myKadNumber,
@@ -2246,7 +2245,6 @@ private fun BuletinMainShell(
                                     gender = gender,
                                     birthDateIso = birthDateIso,
                                     baptismStatus = baptismStatus,
-                                    denomination = denomination,
                                     maritalStatus = maritalStatus,
                                     spouseName = spouseName,
                                     sibMembershipNumber = sibMembershipNumber,

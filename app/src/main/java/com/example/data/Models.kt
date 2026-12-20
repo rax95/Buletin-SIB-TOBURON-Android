@@ -753,7 +753,6 @@ data class ChurchMemberDetail(
     val gender: String = MemberGender.LELAKI.code,
     val birthDate: String = "",
     val baptismStatus: String = BaptismStatus.BELUM_DIBAPTIS.code,
-    val denomination: String = "",
     val maritalStatus: String = "",
     val spouseName: String? = null,
     val sibMembershipNumber: String? = null,

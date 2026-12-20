@@ -1876,7 +1876,6 @@ class BulletinRepository(
         val cleanMyKad: String?,
         val cleanPhone: String?,
         val cleanBirth: String,
-        val cleanDenom: String,
         val cleanSpouse: String?,
         val cleanSibNo: String?,
         val cleanPhoto: String?,
@@ -1889,7 +1888,6 @@ class BulletinRepository(
         phoneNumber: String?,
         birthDateIso: String,
         baptismStatus: BaptismStatus,
-        denomination: String,
         maritalStatus: MaritalStatus,
         spouseName: String?,
         sibMembershipNumber: String?,
@@ -1900,7 +1898,6 @@ class BulletinRepository(
         val cleanMyKad = myKadNumber?.trim()?.takeIf { it.isNotEmpty() }
         val cleanPhone = phoneNumber?.trim()?.takeIf { it.isNotEmpty() }
         val cleanBirth = birthDateIso.trim()
-        val cleanDenom = ""
         val cleanSpouse = if (maritalStatus == MaritalStatus.BERKAHWIN) {
             spouseName?.trim()?.takeIf { it.isNotEmpty() }
         } else {
@@ -1946,7 +1943,6 @@ class BulletinRepository(
             cleanMyKad = cleanMyKad,
             cleanPhone = cleanPhone,
             cleanBirth = cleanBirth,
-            cleanDenom = cleanDenom,
             cleanSpouse = cleanSpouse,
             cleanSibNo = cleanSibNo,
             cleanPhoto = cleanPhoto,
@@ -1967,7 +1963,6 @@ class BulletinRepository(
         put("gender", gender.code)
         put("birthDate", input.cleanBirth)
         put("baptismStatus", baptismStatus.code)
-        put("denomination", input.cleanDenom)
         put("maritalStatus", maritalStatus.code)
         if (input.cleanSpouse != null) put("spouseName", input.cleanSpouse)
         if (input.cleanSibNo != null) put("sibMembershipNumber", input.cleanSibNo)
@@ -1985,7 +1980,6 @@ class BulletinRepository(
         gender: MemberGender,
         birthDateIso: String,
         baptismStatus: BaptismStatus,
-        denomination: String,
         maritalStatus: MaritalStatus,
         spouseName: String?,
         sibMembershipNumber: String?,
@@ -2001,7 +1995,6 @@ class BulletinRepository(
                 phoneNumber = phoneNumber,
                 birthDateIso = birthDateIso,
                 baptismStatus = baptismStatus,
-                denomination = denomination,
                 maritalStatus = maritalStatus,
                 spouseName = spouseName,
                 sibMembershipNumber = sibMembershipNumber,
@@ -2031,7 +2024,6 @@ class BulletinRepository(
                         gender = gender,
                         birthDateIso = input.cleanBirth,
                         baptismStatus = baptismStatus,
-                        denomination = input.cleanDenom,
                         maritalStatus = maritalStatus,
                         spouseName = input.cleanSpouse,
                         sibMembershipNumber = input.cleanSibNo,
@@ -2089,7 +2081,6 @@ class BulletinRepository(
         gender: MemberGender,
         birthDateIso: String,
         baptismStatus: BaptismStatus,
-        denomination: String,
         maritalStatus: MaritalStatus,
         spouseName: String?,
         sibMembershipNumber: String?,
@@ -2112,7 +2103,6 @@ class BulletinRepository(
                 phoneNumber = phoneNumber,
                 birthDateIso = birthDateIso,
                 baptismStatus = baptismStatus,
-                denomination = denomination,
                 maritalStatus = maritalStatus,
                 spouseName = spouseName,
                 sibMembershipNumber = sibMembershipNumber,
@@ -2152,7 +2142,6 @@ class BulletinRepository(
                     gender = gender,
                     birthDateIso = input.cleanBirth,
                     baptismStatus = baptismStatus,
-                    denomination = input.cleanDenom,
                     maritalStatus = maritalStatus,
                     spouseName = input.cleanSpouse,
                     sibMembershipNumber = input.cleanSibNo,
@@ -2214,7 +2203,6 @@ class BulletinRepository(
         gender: MemberGender,
         birthDateIso: String,
         baptismStatus: BaptismStatus,
-        denomination: String,
         maritalStatus: MaritalStatus,
         spouseName: String?,
         sibMembershipNumber: String?,
@@ -2231,7 +2219,6 @@ class BulletinRepository(
                 phoneNumber = phoneNumber,
                 birthDateIso = birthDateIso,
                 baptismStatus = baptismStatus,
-                denomination = denomination,
                 maritalStatus = maritalStatus,
                 spouseName = spouseName,
                 sibMembershipNumber = sibMembershipNumber,
@@ -2262,7 +2249,6 @@ class BulletinRepository(
                     "gender" to gender.code,
                     "birthDate" to input.cleanBirth,
                     "baptismStatus" to baptismStatus.code,
-                    "denomination" to input.cleanDenom,
                     "maritalStatus" to maritalStatus.code,
                     "spouseName" to input.cleanSpouse,
                     "sibMembershipNumber" to input.cleanSibNo,
