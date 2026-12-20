@@ -98,6 +98,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.example.ui.components.PinchToZoomTextContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -284,6 +285,24 @@ fun NewsScreen(
     var isBoldText by rememberSaveable {
         mutableStateOf(NewsReaderPreferences.isBoldTextEnabled(context))
     }
+    LaunchedEffect(Unit) {
+        fontScale = NewsReaderPreferences.getFontScale(context)
+        isBoldText = NewsReaderPreferences.isBoldTextEnabled(context)
+    }
+    val updateFontScale: (Float) -> Unit = { nextScale ->
+        fontScale = nextScale.coerceIn(
+            NewsReaderPreferences.MIN_FONT_SCALE,
+            NewsReaderPreferences.MAX_FONT_SCALE
+        )
+    }
+    val persistFontScale: (Float) -> Unit = { nextScale ->
+        val clamped = nextScale.coerceIn(
+            NewsReaderPreferences.MIN_FONT_SCALE,
+            NewsReaderPreferences.MAX_FONT_SCALE
+        )
+        fontScale = clamped
+        NewsReaderPreferences.setFontScale(context, clamped)
+    }
 
     var pedomanCycleKey by remember { mutableStateOf(PedomanKuchingClock.current6AmCycleKey()) }
     var pedomanDevotionals by remember {
@@ -388,6 +407,17 @@ fun NewsScreen(
         }
     }
 
+    PinchToZoomTextContainer(
+        fontScale = fontScale,
+        minScale = NewsReaderPreferences.MIN_FONT_SCALE,
+        maxScale = NewsReaderPreferences.MAX_FONT_SCALE,
+        defaultScale = NewsReaderPreferences.DEFAULT_FONT_SCALE,
+        onScaleChange = updateFontScale,
+        onScaleCommit = persistFontScale,
+        indicatorTopPadding = if (isCompactDetailVisible) 64.dp else 16.dp,
+        indicatorTag = "news_pinch_zoom_indicator",
+        modifier = modifier.fillMaxSize()
+    ) {
     // BackHandler on compact/medium detail view
     if (compactDetailArticle != null) {
         BackHandler { selectedArticleId = null }
@@ -399,14 +429,7 @@ fun NewsScreen(
                 fontScale = fontScale,
                 isBoldText = isBoldText,
                 pedomanAiState = pedomanAiState,
-                onFontScaleChange = { nextScale ->
-                    val clamped = nextScale.coerceIn(
-                        NewsReaderPreferences.MIN_FONT_SCALE,
-                        NewsReaderPreferences.MAX_FONT_SCALE
-                    )
-                    fontScale = clamped
-                    NewsReaderPreferences.setFontScale(context, clamped)
-                },
+                onFontScaleChange = persistFontScale,
                 onToggleBoldText = {
                     val nextBold = !isBoldText
                     isBoldText = nextBold
@@ -423,7 +446,7 @@ fun NewsScreen(
                     }
                 },
                 onShowMessage = onShowMessage,
-                modifier = modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             NewsDetailPane(
@@ -438,14 +461,7 @@ fun NewsScreen(
                 showBackButton = true,
                 fontScale = fontScale,
                 isBoldText = isBoldText,
-                onFontScaleChange = { nextScale ->
-                    val clamped = nextScale.coerceIn(
-                        NewsReaderPreferences.MIN_FONT_SCALE,
-                        NewsReaderPreferences.MAX_FONT_SCALE
-                    )
-                    fontScale = clamped
-                    NewsReaderPreferences.setFontScale(context, clamped)
-                },
+                onFontScaleChange = persistFontScale,
                 onToggleBoldText = {
                     val nextBold = !isBoldText
                     isBoldText = nextBold
@@ -468,12 +484,12 @@ fun NewsScreen(
                 onRunArticleAi = { mode -> onRunArticleAi(compactDetailArticle, mode) },
                 onClearArticleAi = onClearArticleAi,
                 onShowMessage = onShowMessage,
-                modifier = modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize()
             )
         }
     } else if (isExpandedScreen) {
         // Canonical List-Detail split pane for Tablets / Foldables
-        Row(modifier = modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxSize()) {
             NewsListPane(
                 newsState = newsState,
                 featuredSchedules = featuredSchedules,
@@ -643,8 +659,9 @@ fun NewsScreen(
             onAddNews = onAddNews,
             onOpenGeminiAssistant = onOpenGeminiAssistant,
             onShowMessage = onShowMessage,
-            modifier = modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize()
         )
+    }
     }
 
     pendingDeleteArticle?.let { articleToDelete ->

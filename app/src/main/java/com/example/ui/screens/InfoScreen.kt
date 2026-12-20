@@ -106,6 +106,7 @@ import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.KeepBorderlessTextField
 import com.example.ui.components.LinkifiedText
+import com.example.ui.components.PinchToZoomTextContainer
 import com.example.ui.components.longPressDragToReorder
 import com.example.ui.components.rememberReorderableListState
 import com.example.ui.i18n.AppLanguageManager
@@ -145,7 +146,33 @@ fun InfoScreen(
     onImportEntries: (sectionId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val appLang = LocalAppLanguage.current
+    var fontScale by rememberSaveable {
+        mutableFloatStateOf(InfoReaderPreferences.getFontScale(context))
+    }
+    var isBoldText by rememberSaveable {
+        mutableStateOf(InfoReaderPreferences.isBoldTextEnabled(context))
+    }
+    LaunchedEffect(Unit) {
+        fontScale = InfoReaderPreferences.getFontScale(context)
+        isBoldText = InfoReaderPreferences.isBoldTextEnabled(context)
+    }
+    val updateFontScale: (Float) -> Unit = { nextScale ->
+        fontScale = nextScale.coerceIn(
+            InfoReaderPreferences.MIN_FONT_SCALE,
+            InfoReaderPreferences.MAX_FONT_SCALE
+        )
+    }
+    val persistFontScale: (Float) -> Unit = { nextScale ->
+        val clamped = nextScale.coerceIn(
+            InfoReaderPreferences.MIN_FONT_SCALE,
+            InfoReaderPreferences.MAX_FONT_SCALE
+        )
+        fontScale = clamped
+        InfoReaderPreferences.setFontScale(context, clamped)
+    }
+
     var selectedSectionCode by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var entrySearchQuery by rememberSaveable { mutableStateOf("") }
@@ -213,36 +240,48 @@ fun InfoScreen(
         }
     }
 
-    Box(
-        contentAlignment = Alignment.TopCenter,
+    PinchToZoomTextContainer(
+        fontScale = fontScale,
+        minScale = InfoReaderPreferences.MIN_FONT_SCALE,
+        maxScale = InfoReaderPreferences.MAX_FONT_SCALE,
+        defaultScale = InfoReaderPreferences.DEFAULT_FONT_SCALE,
+        onScaleChange = updateFontScale,
+        onScaleCommit = persistFontScale,
+        indicatorTopPadding = if (currentView == InfoSubView.SECTIONS) 16.dp else 64.dp,
+        indicatorTag = "info_pinch_zoom_indicator",
         modifier = modifier.fillMaxSize()
     ) {
-        AnimatedContent(
-            targetState = currentView,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "InfoSubViewTransition",
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 760.dp)
-        ) { subView ->
-            when (subView) {
-                InfoSubView.SECTIONS -> {
-                    InfoSectionListView(
-                        sections = sections,
-                        allEntries = allEntries,
-                        allChecklistItems = allChecklistItems,
-                        isAdmin = isAdmin,
-                        isBusy = isBusy,
-                        onOpenSection = { section ->
-                            selectedSectionCode = section.resolvedCode()
-                            selectedEntryId = null
-                            entrySearchQuery = ""
-                        },
-                        onEditSection = onEditSection,
-                        onRequestDeleteSection = { pendingDeleteSection = it },
-                        onReorderSections = onReorderSections
-                    )
-                }
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            AnimatedContent(
+                targetState = currentView,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "InfoSubViewTransition",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+            ) { subView ->
+                when (subView) {
+                    InfoSubView.SECTIONS -> {
+                        InfoSectionListView(
+                            sections = sections,
+                            allEntries = allEntries,
+                            allChecklistItems = allChecklistItems,
+                            fontScale = fontScale,
+                            isAdmin = isAdmin,
+                            isBusy = isBusy,
+                            onOpenSection = { section ->
+                                selectedSectionCode = section.resolvedCode()
+                                selectedEntryId = null
+                                entrySearchQuery = ""
+                            },
+                            onEditSection = onEditSection,
+                            onRequestDeleteSection = { pendingDeleteSection = it },
+                            onReorderSections = onReorderSections
+                        )
+                    }
 
                 InfoSubView.ENTRIES -> {
                     val section = activeSection ?: return@AnimatedContent
@@ -266,6 +305,7 @@ fun InfoScreen(
                             allSectionItems = sectionChecklistItems,
                             filteredItems = filteredChecklistItems,
                             searchQuery = entrySearchQuery,
+                            fontScale = fontScale,
                             isAdmin = isAdmin,
                             isBusy = isBusy,
                             onBack = {
@@ -300,6 +340,7 @@ fun InfoScreen(
                             entriesState = entriesState,
                             filteredEntries = sectionEntries,
                             searchQuery = entrySearchQuery,
+                            fontScale = fontScale,
                             isAdmin = isAdmin,
                             isBusy = isBusy,
                             onBack = {
@@ -327,6 +368,14 @@ fun InfoScreen(
                     InfoEntryDetailView(
                         sectionTitle = section.localizedTitle(appLang),
                         entry = entry,
+                        fontScale = fontScale,
+                        isBoldText = isBoldText,
+                        onFontScaleChange = persistFontScale,
+                        onToggleBoldText = {
+                            val nextBold = !isBoldText
+                            isBoldText = nextBold
+                            InfoReaderPreferences.setBoldTextEnabled(context, nextBold)
+                        },
                         isAdmin = isAdmin,
                         isBusy = isBusy,
                         onBack = { selectedEntryId = null },
@@ -337,6 +386,7 @@ fun InfoScreen(
                 }
             }
         }
+    }
     }
 
     pendingDeleteSection?.let { section ->
@@ -523,6 +573,7 @@ private fun InfoSectionListView(
     sections: List<InfoSection>,
     allEntries: List<InfoEntry>,
     allChecklistItems: List<InfoChecklistItem>,
+    fontScale: Float,
     isAdmin: Boolean,
     isBusy: Boolean,
     onOpenSection: (InfoSection) -> Unit,
@@ -673,6 +724,7 @@ private fun InfoSectionListView(
                 previewItems = previewItems,
                 icon = icon,
                 accentColor = accentColor,
+                fontScale = fontScale,
                 isAdmin = isAdmin,
                 canDelete = sections.size > 1,
                 isBusy = isBusy,
@@ -703,6 +755,7 @@ private fun RectangularInfoRowCard(
     previewItems: List<InfoChecklistItem>,
     icon: ImageVector,
     accentColor: Color,
+    fontScale: Float,
     isAdmin: Boolean,
     canDelete: Boolean,
     isBusy: Boolean,
@@ -714,6 +767,7 @@ private fun RectangularInfoRowCard(
     onDelete: () -> Unit
 ) {
     val code = section.resolvedCode()
+    val listScale = fontScale.coerceIn(0.85f, 1.35f)
     var showOverflowMenu by remember { mutableStateOf(false) }
 
     Surface(
@@ -790,10 +844,13 @@ private fun RectangularInfoRowCard(
                     ) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = (16f * listScale).sp,
+                                lineHeight = (22f * listScale).sp
+                            ),
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
@@ -847,7 +904,10 @@ private fun RectangularInfoRowCard(
                                     )
                                     Text(
                                         text = item.title,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = (12f * listScale).sp,
+                                            lineHeight = (16f * listScale).sp
+                                        ),
                                         textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
                                         color = if (item.checked) {
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
@@ -877,7 +937,10 @@ private fun RectangularInfoRowCard(
                                     tr("Ketik untuk membuka senarai kandungan", "Tap to open list content")
                                 }
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = (12f * listScale).sp,
+                                lineHeight = (17f * listScale).sp
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -966,6 +1029,7 @@ private fun InfoChecklistView(
     allSectionItems: List<InfoChecklistItem>,
     filteredItems: List<InfoChecklistItem>,
     searchQuery: String,
+    fontScale: Float,
     isAdmin: Boolean,
     isBusy: Boolean,
     onBack: () -> Unit,
@@ -1149,9 +1213,13 @@ private fun InfoChecklistView(
                                         .padding(vertical = 8.dp)
                                 ) {
                                     if (sectionDescription.isNotEmpty()) {
+                                        val descScale = fontScale.coerceIn(0.85f, 1.4f)
                                         Text(
                                             text = sectionDescription,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = (14f * descScale).sp,
+                                                lineHeight = (20f * descScale).sp
+                                            ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                         )
@@ -1166,6 +1234,7 @@ private fun InfoChecklistView(
                                         androidx.compose.runtime.key(item.id) {
                                             KeepChecklistItemRow(
                                                 item = item,
+                                                fontScale = fontScale,
                                                 isAdmin = isAdmin,
                                                 isBusy = isBusy,
                                                 onToggle = { onToggleItem(item) },
@@ -1277,6 +1346,7 @@ private fun InfoChecklistView(
                                                     androidx.compose.runtime.key(item.id) {
                                                         KeepChecklistItemRow(
                                                             item = item,
+                                                            fontScale = fontScale,
                                                             isAdmin = isAdmin,
                                                             isBusy = isBusy,
                                                             onToggle = { onToggleItem(item) },
@@ -1301,12 +1371,14 @@ private fun InfoChecklistView(
 @Composable
 private fun KeepChecklistItemRow(
     item: InfoChecklistItem,
+    fontScale: Float,
     isAdmin: Boolean,
     isBusy: Boolean,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val itemScale = fontScale.coerceIn(0.85f, 1.45f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1356,7 +1428,10 @@ private fun KeepChecklistItemRow(
         ) {
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = (16f * itemScale).sp,
+                    lineHeight = (22f * itemScale).sp
+                ),
                 fontWeight = if (item.checked) FontWeight.Normal else FontWeight.Medium,
                 textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
                 color = if (item.checked) {
@@ -1364,16 +1439,19 @@ private fun KeepChecklistItemRow(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                maxLines = 3,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis
             )
             val noteText = item.note?.trim()?.takeIf { it.isNotEmpty() }
             if (noteText != null) {
                 Text(
                     text = noteText,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = (12f * itemScale).sp,
+                        lineHeight = (17f * itemScale).sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1414,6 +1492,7 @@ private fun InfoSectionEntriesView(
     entriesState: UiState<List<InfoEntry>>,
     filteredEntries: List<InfoEntry>,
     searchQuery: String,
+    fontScale: Float,
     isAdmin: Boolean,
     isBusy: Boolean,
     onBack: () -> Unit,
@@ -1637,6 +1716,7 @@ private fun InfoSectionEntriesView(
                             InfoEntryTitleRowCard(
                                 entry = entry,
                                 isLyrics = isLyrics,
+                                fontScale = fontScale,
                                 isAdmin = isAdmin,
                                 isBusy = isBusy,
                                 isDragging = isDragging,
@@ -1663,6 +1743,7 @@ private fun InfoSectionEntriesView(
 private fun InfoEntryTitleRowCard(
     entry: InfoEntry,
     isLyrics: Boolean,
+    fontScale: Float,
     isAdmin: Boolean,
     isBusy: Boolean,
     isDragging: Boolean,
@@ -1673,6 +1754,7 @@ private fun InfoEntryTitleRowCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val rowScale = fontScale.coerceIn(0.85f, 1.4f)
     var showOverflowMenu by remember { mutableStateOf(false) }
 
     Surface(
@@ -1746,7 +1828,10 @@ private fun InfoEntryTitleRowCard(
                         }
                         Text(
                             text = entry.title,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = (16f * rowScale).sp,
+                                lineHeight = (22f * rowScale).sp
+                            ),
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1758,7 +1843,10 @@ private fun InfoEntryTitleRowCard(
                     if (!secondaryText.isNullOrBlank()) {
                         Text(
                             text = secondaryText,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = (12f * rowScale).sp,
+                                lineHeight = (16f * rowScale).sp
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1867,6 +1955,10 @@ private fun InfoEntryTitleRowCard(
 private fun InfoEntryDetailView(
     sectionTitle: String,
     entry: InfoEntry,
+    fontScale: Float,
+    isBoldText: Boolean,
+    onFontScaleChange: (Float) -> Unit,
+    onToggleBoldText: () -> Unit,
     isAdmin: Boolean,
     isBusy: Boolean,
     onBack: () -> Unit,
@@ -1874,14 +1966,8 @@ private fun InfoEntryDetailView(
     onEditEntry: () -> Unit,
     onRequestDeleteEntry: () -> Unit
 ) {
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var fontScale by rememberSaveable {
-        mutableFloatStateOf(InfoReaderPreferences.getFontScale(context))
-    }
-    var isBoldText by rememberSaveable {
-        mutableStateOf(InfoReaderPreferences.isBoldTextEnabled(context))
-    }
+    val titleScale = 1f + (fontScale - 1f) * 0.55f
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -1923,9 +2009,7 @@ private fun InfoEntryDetailView(
                 }
                 IconButton(
                     onClick = {
-                        val nextScale = (fontScale - 0.12f).coerceAtLeast(InfoReaderPreferences.MIN_FONT_SCALE)
-                        fontScale = nextScale
-                        InfoReaderPreferences.setFontScale(context, nextScale)
+                        onFontScaleChange(fontScale - 0.12f)
                     },
                     modifier = Modifier.testTag("info_detail_font_decrease")
                 ) {
@@ -1937,9 +2021,7 @@ private fun InfoEntryDetailView(
                 }
                 IconButton(
                     onClick = {
-                        val nextScale = (fontScale + 0.12f).coerceAtMost(InfoReaderPreferences.MAX_FONT_SCALE)
-                        fontScale = nextScale
-                        InfoReaderPreferences.setFontScale(context, nextScale)
+                        onFontScaleChange(fontScale + 0.12f)
                     },
                     modifier = Modifier.testTag("info_detail_font_increase")
                 ) {
@@ -1950,11 +2032,7 @@ private fun InfoEntryDetailView(
                     )
                 }
                 IconButton(
-                    onClick = {
-                        val nextBold = !isBoldText
-                        isBoldText = nextBold
-                        InfoReaderPreferences.setBoldTextEnabled(context, nextBold)
-                    },
+                    onClick = onToggleBoldText,
                     modifier = Modifier.testTag("info_detail_bold_toggle")
                 ) {
                     Surface(
@@ -2023,14 +2101,20 @@ private fun InfoEntryDetailView(
                     ) {
                         Text(
                             text = entry.title,
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = (24f * titleScale).sp,
+                                lineHeight = (30f * titleScale).sp
+                            ),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         if (!entry.subtitle.isNullOrBlank()) {
                             LinkifiedText(
                                 text = entry.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = (14f * titleScale).sp,
+                                    lineHeight = (20f * titleScale).sp
+                                ),
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary
                             )

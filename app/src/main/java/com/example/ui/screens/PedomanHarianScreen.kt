@@ -97,6 +97,7 @@ import com.example.data.PedomanKuchingClock
 import com.example.ui.components.ExpressiveCalendarDatePickerDialog
 import com.example.ui.components.ExpressivePageHeader
 import com.example.ui.components.LinkifiedText
+import com.example.ui.components.PinchToZoomTextContainer
 import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
@@ -140,6 +141,10 @@ fun PedomanHarianScreen(
     }
     var isBoldText by rememberSaveable {
         mutableStateOf(NewsReaderPreferences.isBoldTextEnabled(context))
+    }
+    LaunchedEffect(Unit) {
+        fontScale = NewsReaderPreferences.getFontScale(context)
+        isBoldText = NewsReaderPreferences.isBoldTextEnabled(context)
     }
 
     // Auto-trigger 6:00 AM GMT+8 (Kuching) live refresh if user is inside the tab across 6:00 AM
@@ -221,11 +226,34 @@ fun PedomanHarianScreen(
         }
     }
 
-    Box(
-        contentAlignment = Alignment.TopCenter,
+    PinchToZoomTextContainer(
+        fontScale = fontScale,
+        minScale = NewsReaderPreferences.MIN_FONT_SCALE,
+        maxScale = NewsReaderPreferences.MAX_FONT_SCALE,
+        defaultScale = NewsReaderPreferences.DEFAULT_FONT_SCALE,
+        onScaleChange = { next ->
+            fontScale = next.coerceIn(
+                NewsReaderPreferences.MIN_FONT_SCALE,
+                NewsReaderPreferences.MAX_FONT_SCALE
+            )
+        },
+        onScaleCommit = { next ->
+            val clamped = next.coerceIn(
+                NewsReaderPreferences.MIN_FONT_SCALE,
+                NewsReaderPreferences.MAX_FONT_SCALE
+            )
+            fontScale = clamped
+            NewsReaderPreferences.setFontScale(context, clamped)
+        },
+        indicatorTopPadding = 16.dp,
+        indicatorTag = "pedoman_pinch_zoom_indicator",
         modifier = modifier
             .fillMaxSize()
             .testTag("pedoman_harian_screen")
+    ) {
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = Modifier.fillMaxSize()
     ) {
         LazyColumn(
             contentPadding = PaddingValues(
@@ -734,6 +762,7 @@ fun PedomanHarianScreen(
                 }
             }
         }
+    }
     }
 
     if (showCalendarDialog) {
