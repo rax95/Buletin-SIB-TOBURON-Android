@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AdminAuditAction
+import com.example.data.AdminAuditEntityType
+import com.example.data.AdminAuditLog
 import com.example.data.AdminMember
 import com.example.data.AppVersionConfig
 import com.example.data.BaptismStatus
@@ -13,6 +16,10 @@ import com.example.data.ChurchMemberDetail
 import com.example.data.ChurchMemberPublic
 import com.example.data.ChurchSchedule
 import com.example.data.CoverPreset
+import com.example.data.CustomUiThemePreset
+import com.example.data.DevDeviceSnapshot
+import com.example.data.DevInstallRecord
+import com.example.data.DevTelemetryManager
 import com.example.data.DiscussionPost
 import com.example.data.DiscussionReply
 import com.example.data.DynamicCategoryItem
@@ -20,6 +27,7 @@ import com.example.data.FellowshipGroup
 import com.example.data.GalleryCategory
 import com.example.data.GalleryComment
 import com.example.data.GalleryPhoto
+import com.example.data.GlobalUiThemeConfig
 import com.example.data.ChecklistDraftItem
 import com.example.data.InfoChecklistItem
 import com.example.data.InfoEntry
@@ -88,6 +96,9 @@ class BulletinViewModel(
 
     private val _unreadNewMemberCount = MutableStateFlow(0)
     val unreadNewMemberCount: StateFlow<Int> = _unreadNewMemberCount.asStateFlow()
+
+    private val _unreadDiscussionCount = MutableStateFlow(0)
+    val unreadDiscussionCount: StateFlow<Int> = _unreadDiscussionCount.asStateFlow()
 
     private val seenNotificationEventIds = mutableSetOf<String>()
 
@@ -260,7 +271,17 @@ class BulletinViewModel(
                             )
                         }
                     } else if (currentUserId == null || event.authorId != currentUserId) {
-                        // Skip pinging the publishing admin's own active device for NEWS/SCHEDULE
+                        val isDiscussionEvent = event.eventType.equals(
+                            BulletinNotificationManager.TYPE_DISCUSSION,
+                            ignoreCase = true
+                        )
+                        val discussionsAllowed = appContext?.let {
+                            BulletinNotificationManager.isAlertEnabledForType(it, event.eventType)
+                        } ?: true
+                        if (isDiscussionEvent && discussionsAllowed) {
+                            _unreadDiscussionCount.value = _unreadDiscussionCount.value + 1
+                        }
+                        // Skip pinging the publishing author's own active device
                         _liveAlerts.tryEmit(
                             BulletinAlert(
                                 eventId = event.id,
@@ -441,6 +462,36 @@ class BulletinViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = null
         )
+
+    // Global Dev-Pushed UI Theme Config (/app_config/ui_theme)
+    val globalUiThemeConfig: StateFlow<GlobalUiThemeConfig?> = repository
+        .observeGlobalUiThemeConfig(currentUserId)
+        .catch { error ->
+            unwrapOrRethrow("globalUiThemeConfig", error)
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    // Owner-only Saved UI Theme Presets (/ui_theme_presets/{presetId})
+    val uiThemePresets: StateFlow<List<CustomUiThemePreset>> =
+        if (isBootstrappedAdmin && !currentUserId.isNullOrBlank()) {
+            repository.observeUiThemePresets(currentUserId)
+                .catch { error ->
+                    unwrapOrRethrow("uiThemePresets", error)
+                    emit(emptyList())
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = emptyList()
+                )
+        } else {
+            MutableStateFlow(emptyList())
+        }
 
     // Dynamic News Cover Presets (/news_cover_presets/{presetId})
     val newsCoverPresets: StateFlow<List<NewsCoverPresetItem>> = repository
@@ -745,6 +796,217 @@ class BulletinViewModel(
             initialValue = emptyList()
         )
 
+    // Owner-only dev telemetry streams (strictly raxxon47@gmail.com)
+    val devInstallsState: StateFlow<UiState<List<DevInstallRecord>>> =
+        if (!isBootstrappedAdmin) {
+            MutableStateFlow<UiState<List<DevInstallRecord>>>(UiState.Success(emptyList())).asStateFlow()
+        } else {
+            repository.observeDevInstalls(currentUserId, isBootstrappedAdmin = true)
+                .map<List<DevInstallRecord>, UiState<List<DevInstallRecord>>> { UiState.Success(it) }
+                .catch { error ->
+                    emit(
+                        toErrorState(
+                            AppLanguageManager.tr(
+                                "Gagal memuatkan data pemasangan.",
+                                "Failed to load install telemetry."
+                            ),
+                            error
+                        )
+                    )
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = UiState.Loading
+                )
+        }
+
+    val adminAuditLogsState: StateFlow<UiState<List<AdminAuditLog>>> =
+        if (!isBootstrappedAdmin) {
+            MutableStateFlow<UiState<List<AdminAuditLog>>>(UiState.Success(emptyList())).asStateFlow()
+        } else {
+            repository.observeAdminAuditLogs(currentUserId, isBootstrappedAdmin = true)
+                .map<List<AdminAuditLog>, UiState<List<AdminAuditLog>>> { UiState.Success(it) }
+                .catch { error ->
+                    emit(
+                        toErrorState(
+                            AppLanguageManager.tr(
+                                "Gagal memuatkan log audit admin.",
+                                "Failed to load admin audit logs."
+                            ),
+                            error
+                        )
+                    )
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = UiState.Loading
+                )
+        }
+
+    private var cachedDeviceSnapshot: DevDeviceSnapshot? = null
+    private var devSessionStartedMs: Long = 0L
+    private var devLastFlushedMs: Long = 0L
+    private var devSessionAccumulatedSec: Long = 0L
+    private var devSessionIdentityKey: String? = null
+
+    private fun resolveDeviceSnapshot(context: Context): DevDeviceSnapshot {
+        val existing = cachedDeviceSnapshot
+        if (existing != null) return existing
+        val created = DevTelemetryManager.collectDeviceSnapshot(context)
+        cachedDeviceSnapshot = created
+        return created
+    }
+
+    private fun currentTelemetryIdentityKey(): String =
+        if (isGuest || currentUserId.isNullOrBlank()) DevTelemetryManager.GUEST_USER_ID else currentUserId
+
+    fun recordDevSessionStart(context: Context, currentScreen: String) {
+        val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
+        devSessionStartedMs = now
+        devLastFlushedMs = now
+        devSessionAccumulatedSec = 0L
+        devSessionIdentityKey = currentTelemetryIdentityKey()
+        val snapshot = resolveDeviceSnapshot(appContext)
+        val guestMode = isGuest || currentUserId.isNullOrBlank()
+        val displayName = if (guestMode) {
+            "Guest"
+        } else {
+            userProfile.value?.displayName?.takeIf { it.isNotBlank() } ?: userDisplayName
+        }
+        val email = if (guestMode) null else userEmail
+        val guestCreated = if (guestMode) {
+            DevTelemetryManager.isGuestDocCreated(appContext, snapshot.installUuid)
+        } else {
+            false
+        }
+        viewModelScope.launch {
+            repository.upsertDevInstallSessionStart(
+                snapshot = snapshot,
+                displayName = displayName,
+                email = email,
+                currentScreen = currentScreen,
+                isGuestDocCreated = guestCreated,
+                onGuestDocCreated = { created ->
+                    DevTelemetryManager.markGuestDocCreated(appContext, snapshot.installUuid, created)
+                }
+            )
+        }
+    }
+
+    fun recordDevHeartbeat(context: Context, currentScreen: String) {
+        val identityKey = currentTelemetryIdentityKey()
+        if (devSessionStartedMs == 0L || devSessionIdentityKey != identityKey) {
+            recordDevSessionStart(context, currentScreen)
+            return
+        }
+        val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
+        val deltaSec = ((now - devLastFlushedMs) / 1000L).coerceIn(0L, 3_600L)
+        devLastFlushedMs = now
+        devSessionAccumulatedSec += deltaSec
+        val snapshot = resolveDeviceSnapshot(appContext)
+        viewModelScope.launch {
+            repository.updateDevInstallActivity(
+                snapshot = snapshot,
+                deltaSeconds = deltaSec,
+                sessionSecondsSoFar = devSessionAccumulatedSec,
+                activeNow = true,
+                currentScreen = currentScreen,
+                onGuestDocCreated = { created ->
+                    DevTelemetryManager.markGuestDocCreated(appContext, snapshot.installUuid, created)
+                }
+            )
+        }
+    }
+
+    fun recordDevSessionEnd(context: Context, currentScreen: String) {
+        if (devSessionStartedMs == 0L) return
+        val identityKey = currentTelemetryIdentityKey()
+        if (devSessionIdentityKey != identityKey) {
+            devSessionStartedMs = 0L
+            devLastFlushedMs = 0L
+            devSessionAccumulatedSec = 0L
+            devSessionIdentityKey = null
+            return
+        }
+        val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
+        val deltaSec = ((now - devLastFlushedMs) / 1000L).coerceIn(0L, 3_600L)
+        devSessionAccumulatedSec += deltaSec
+        val finalSessionSec = devSessionAccumulatedSec
+        devSessionStartedMs = 0L
+        devLastFlushedMs = 0L
+        devSessionAccumulatedSec = 0L
+        devSessionIdentityKey = null
+        val snapshot = resolveDeviceSnapshot(appContext)
+        viewModelScope.launch {
+            repository.updateDevInstallActivity(
+                snapshot = snapshot,
+                deltaSeconds = deltaSec,
+                sessionSecondsSoFar = finalSessionSec,
+                activeNow = false,
+                currentScreen = currentScreen,
+                onGuestDocCreated = { created ->
+                    DevTelemetryManager.markGuestDocCreated(appContext, snapshot.installUuid, created)
+                }
+            )
+        }
+    }
+
+    fun deleteAdminAuditLog(logId: String) {
+        if (!isBootstrappedAdmin) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Rekod audit dipadam.", "Audit log entry deleted.")
+        ) {
+            repository.deleteAdminAuditLog(logId)
+        }
+    }
+
+    fun clearAllAdminAuditLogs(logIds: List<String>, onComplete: () -> Unit = {}) {
+        if (!isBootstrappedAdmin || logIds.isEmpty()) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Semua log audit dipadam.", "All audit logs cleared."),
+            onComplete = onComplete
+        ) {
+            repository.clearAllAdminAuditLogs(logIds)
+        }
+    }
+
+    fun deleteDevInstallRecord(installDocId: String, onComplete: () -> Unit = {}) {
+        if (!isBootstrappedAdmin) return
+        runMutation(
+            successMessage = AppLanguageManager.tr("Rekod peranti dipadam.", "Device record removed."),
+            onComplete = onComplete
+        ) {
+            repository.deleteDevInstallRecord(installDocId)
+        }
+    }
+
+    private fun logAdminAudit(
+        action: AdminAuditAction,
+        entityType: AdminAuditEntityType,
+        entityId: String,
+        entityTitle: String,
+        details: String? = null
+    ) {
+        if (!isAdmin.value || isGuest) return
+        val actorName = userProfile.value?.displayName?.takeIf { it.isNotBlank() } ?: userDisplayName
+        viewModelScope.launch {
+            repository.logAdminAuditQuietly(
+                action = action,
+                entityType = entityType,
+                entityId = entityId,
+                entityTitle = entityTitle,
+                details = details,
+                actorDisplayName = actorName,
+                actorEmail = userEmail
+            )
+        }
+    }
+
     // --- FILTER ACTIONS ---
 
     fun setNewsSearchQuery(query: String) {
@@ -773,6 +1035,10 @@ class BulletinViewModel(
 
     fun clearUnreadNewMemberCount() {
         _unreadNewMemberCount.value = 0
+    }
+
+    fun clearUnreadDiscussionCount() {
+        _unreadDiscussionCount.value = 0
     }
 
     fun loadMemberDetail(memberId: String) {
@@ -951,7 +1217,20 @@ class BulletinViewModel(
         }
         runMutation(
             successMessage = message,
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    action = if (existingId == null) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.NEWS,
+                    entityId = existingId ?: "new_${categoryCode}",
+                    entityTitle = title.trim().ifBlank { "Berita" },
+                    details = buildString {
+                        append(if (published) "Published" else "Draft")
+                        if (pinned) append(" • Pinned")
+                        if (notifyOnUpdate) append(" • Notified")
+                    }
+                )
+            }
         ) {
             if (existingId == null) {
                 repository.createNews(
@@ -971,6 +1250,8 @@ class BulletinViewModel(
 
     fun deleteNews(newsId: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
+        val existingTitle = (newsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == newsId }?.title ?: newsId
         runMutation(
             successMessage = AppLanguageManager.tr("Berita telah dipadam.", "News item deleted."),
             onComplete = {
@@ -978,6 +1259,9 @@ class BulletinViewModel(
                     _activeNewsArticleId.value = null
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.NEWS, newsId, existingTitle)
             }
         ) {
             repository.deleteNews(newsId)
@@ -998,7 +1282,18 @@ class BulletinViewModel(
                 "News unpinned from Featured News."
             )
         }
-        runMutation(message) {
+        runMutation(
+            successMessage = message,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.NEWS,
+                    article.id,
+                    article.title,
+                    if (nextPinned) "Pinned to Featured" else "Unpinned from Featured"
+                )
+            }
+        ) {
             repository.setNewsPinned(article.id, nextPinned)
         }
     }
@@ -1109,7 +1404,16 @@ class BulletinViewModel(
         }
         runMutation(
             successMessage = message,
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    action = if (existingId == null) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.SCHEDULE,
+                    entityId = existingId ?: "new_${categoryCode}",
+                    entityTitle = title.trim().ifBlank { "Jadual" },
+                    details = "$dateLabel $timeLabel • ${if (published) "Published" else "Draft"}"
+                )
+            }
         ) {
             if (existingId == null) {
                 repository.createSchedule(
@@ -1129,9 +1433,14 @@ class BulletinViewModel(
 
     fun deleteSchedule(scheduleId: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
+        val existingTitle = (schedulesState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == scheduleId }?.title ?: scheduleId
         runMutation(
             successMessage = AppLanguageManager.tr("Jadual kegiatan telah dipadam.", "Activity schedule deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.SCHEDULE, scheduleId, existingTitle)
+            }
         ) {
             repository.deleteSchedule(scheduleId)
         }
@@ -1151,7 +1460,18 @@ class BulletinViewModel(
                 "Schedule unpinned."
             )
         }
-        runMutation(message) {
+        runMutation(
+            successMessage = message,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.SCHEDULE,
+                    schedule.id,
+                    schedule.title,
+                    if (nextPinned) "Pinned schedule" else "Unpinned schedule"
+                )
+            }
+        ) {
             repository.setSchedulePinned(schedule.id, nextPinned)
         }
     }
@@ -1170,7 +1490,19 @@ class BulletinViewModel(
                 "Activity removed from the Main tab."
             )
         }
-        runMutation(message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.SCHEDULE,
+                    schedule.id,
+                    schedule.title,
+                    if (nextFeatured) "Featured in Main tab" else "Removed from Main tab"
+                )
+            }
+        ) {
             repository.setScheduleFeaturedInNews(schedule.id, nextFeatured)
         }
     }
@@ -1221,7 +1553,16 @@ class BulletinViewModel(
         }
         runMutation(
             successMessage = message,
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    action = if (existingId == null) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.GALLERY,
+                    entityId = existingId ?: "new_${categoryCode}",
+                    entityTitle = title.trim().ifBlank { "Galeri" },
+                    details = "$totalCount photo(s) • ${if (published) "Published" else "Draft"}"
+                )
+            }
         ) {
             if (existingId == null) {
                 repository.createGalleryPhoto(
@@ -1241,6 +1582,8 @@ class BulletinViewModel(
 
     fun deleteGalleryPhoto(photoId: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
+        val existingTitle = (galleryState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == photoId }?.title ?: photoId
         runMutation(
             successMessage = AppLanguageManager.tr("Foto telah dipadam daripada galeri.", "Photo deleted from gallery."),
             onComplete = {
@@ -1248,6 +1591,9 @@ class BulletinViewModel(
                     _activeGalleryPhotoId.value = null
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.GALLERY, photoId, existingTitle)
             }
         ) {
             repository.deleteGalleryPhoto(photoId)
@@ -1435,8 +1781,17 @@ class BulletinViewModel(
 
     fun addAdminMember(targetUid: String, displayName: String, roleTitle: String, onComplete: () -> Unit = {}) {
         runMutation(
-            AppLanguageManager.tr("Pengurus admin berjaya ditambah.", "Admin member added successfully."),
-            onComplete
+            successMessage = AppLanguageManager.tr("Pengurus admin berjaya ditambah.", "Admin member added successfully."),
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.CREATE,
+                    AdminAuditEntityType.ADMIN,
+                    targetUid,
+                    displayName.trim().ifBlank { targetUid },
+                    "Role: ${roleTitle.trim()}"
+                )
+            }
         ) {
             repository.addAdminMember(targetUid, displayName, roleTitle)
         }
@@ -1444,9 +1799,13 @@ class BulletinViewModel(
 
     fun removeAdminMember(targetUid: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
+        val existingName = adminMembers.value.firstOrNull { it.id == targetUid }?.displayName ?: targetUid
         runMutation(
             successMessage = AppLanguageManager.tr("Akses admin pengurus telah ditarik balik.", "Admin access revoked."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.ADMIN, targetUid, existingName, "Admin access revoked")
+            }
         ) {
             repository.removeAdminMember(targetUid)
         }
@@ -1500,6 +1859,15 @@ class BulletinViewModel(
                     )
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(
+                    action = if (existingId == null) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.MEMBER,
+                    entityId = existingId ?: "new_member",
+                    entityTitle = fullName.trim().ifBlank { "Member" },
+                    details = "Baptism: ${baptismStatus.code} • Marital: ${maritalStatus.code}"
+                )
             }
         ) {
             if (existingId == null) {
@@ -1617,6 +1985,8 @@ class BulletinViewModel(
     }
 
     fun deleteChurchMember(memberId: String, onComplete: () -> Unit = {}) {
+        val existingName = (membersState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == memberId }?.fullName ?: memberId
         runMutation(
             successMessage = AppLanguageManager.tr(
                 "Ahli jemaat telah dipadam daripada senarai.",
@@ -1627,6 +1997,9 @@ class BulletinViewModel(
                     _selectedMemberDetail.value = null
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.MEMBER, memberId, existingName)
             }
         ) {
             repository.deleteChurchMember(memberId)
@@ -1647,7 +2020,16 @@ class BulletinViewModel(
                 "Tetapan versi aplikasi v$latestVersionName (Kod $latestVersionCode) berjaya dikemas kini.",
                 "App version config v$latestVersionName (Build $latestVersionCode) updated."
             ),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "version",
+                    "App Version v$latestVersionName ($latestVersionCode)",
+                    if (forceUpdate) "Force update ON" else "Force update OFF"
+                )
+            }
         ) {
             repository.saveAppVersionConfig(
                 latestVersionCode = latestVersionCode,
@@ -1690,7 +2072,16 @@ class BulletinViewModel(
         )
         runMutation(
             successMessage = resolvedMsg,
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "member_registration",
+                    "Member Web Registration",
+                    if (enabled) "Enabled" else "Paused"
+                )
+            }
         ) {
             repository.saveMemberRegistrationConfig(
                 portalUrl = portalUrl,
@@ -1711,7 +2102,16 @@ class BulletinViewModel(
                 "Kod QR & pautan pendaftaran baharu berjaya dijana.",
                 "New registration QR code & link generated."
             ),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "member_registration",
+                    "Member Registration Token",
+                    "Regenerated QR & access token"
+                )
+            }
         ) {
             repository.saveMemberRegistrationConfig(
                 portalUrl = portal,
@@ -1733,7 +2133,19 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Kategori berita dikemas kini.", "News category updated.")
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingCode.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CATEGORY,
+                    existingCode ?: "news_cat",
+                    labelMs.trim().ifBlank { labelEn.trim() },
+                    "News category"
+                )
+            }
+        ) {
             repository.saveCategoryItem(
                 collection = BulletinRepository.COLLECTION_NEWS_CATEGORIES,
                 defaults = NewsCategory.defaultCategoryItems(),
@@ -1753,6 +2165,9 @@ class BulletinViewModel(
                     _selectedNewsCategory.value = null
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.CATEGORY, code, code, "News category")
             }
         ) {
             repository.deleteCategoryItem(
@@ -1775,7 +2190,19 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Kategori jadual dikemas kini.", "Schedule category updated.")
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingCode.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CATEGORY,
+                    existingCode ?: "schedule_cat",
+                    labelMs.trim().ifBlank { labelEn.trim() },
+                    "Schedule category"
+                )
+            }
+        ) {
             repository.saveCategoryItem(
                 collection = BulletinRepository.COLLECTION_SCHEDULE_CATEGORIES,
                 defaults = ScheduleCategory.defaultCategoryItems(),
@@ -1795,6 +2222,9 @@ class BulletinViewModel(
                     _selectedScheduleCategory.value = null
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.CATEGORY, code, code, "Schedule category")
             }
         ) {
             repository.deleteCategoryItem(
@@ -1817,7 +2247,19 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Kategori galeri dikemas kini.", "Photo gallery category updated.")
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingCode.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CATEGORY,
+                    existingCode ?: "gallery_cat",
+                    labelMs.trim().ifBlank { labelEn.trim() },
+                    "Gallery category"
+                )
+            }
+        ) {
             repository.saveCategoryItem(
                 collection = BulletinRepository.COLLECTION_GALLERY_CATEGORIES,
                 defaults = GalleryCategory.defaultCategoryItems(),
@@ -1837,6 +2279,9 @@ class BulletinViewModel(
                     _selectedGalleryCategory.value = null
                 }
                 onComplete()
+            },
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.CATEGORY, code, code, "Gallery category")
             }
         ) {
             repository.deleteCategoryItem(
@@ -1915,7 +2360,16 @@ class BulletinViewModel(
                 "Tema berjaya dikemas kini.",
                 "Theme updated successfully."
             ),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "main_theme",
+                    "Main Theme Config",
+                    if (christmasMode) "Christmas mode ON" else "Standard theme"
+                )
+            }
         ) {
             repository.saveMainThemeConfig(
                 imageUrl = imageUrl,
@@ -1924,6 +2378,114 @@ class BulletinViewModel(
                 taglineEn = taglineEn,
                 christmasMode = christmasMode
             )
+        }
+    }
+
+    fun pushGlobalUiTheme(config: GlobalUiThemeConfig, onComplete: () -> Unit = {}) {
+        if (!isBootstrappedAdmin) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Tema UI global \"${config.activeThemeName}\" telah digunakan di seluruh aplikasi.",
+                "Global UI theme \"${config.activeThemeName}\" pushed to the app."
+            ),
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "ui_theme",
+                    "Global UI Theme: ${config.activeThemeName}",
+                    "L: ${config.lightPrimaryHex}/${config.lightSecondaryHex} · D: ${config.darkPrimaryHex}/${config.darkSecondaryHex}"
+                )
+            }
+        ) {
+            repository.saveGlobalUiThemeConfig(config.copy(enabled = true))
+        }
+    }
+
+    fun resetGlobalUiTheme(onComplete: () -> Unit = {}) {
+        if (!isBootstrappedAdmin) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Tema UI global dikembalikan kepada asal.",
+                "Global UI theme reset to default."
+            ),
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "ui_theme",
+                    "Global UI Theme Reset",
+                    "Restored built-in Sanctuary Pine palette"
+                )
+            }
+        ) {
+            repository.resetGlobalUiThemeConfig()
+        }
+    }
+
+    fun saveUiThemePreset(
+        preset: CustomUiThemePreset,
+        alsoPushGlobally: Boolean = false,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isBootstrappedAdmin) return
+        runMutation(
+            successMessage = if (alsoPushGlobally) {
+                AppLanguageManager.tr(
+                    "Tema \"${preset.name}\" disimpan dan ditolak secara global.",
+                    "Theme \"${preset.name}\" saved and pushed globally."
+                )
+            } else {
+                AppLanguageManager.tr(
+                    "Tema \"${preset.name}\" berjaya disimpan.",
+                    "Theme \"${preset.name}\" saved."
+                )
+            },
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (preset.id.isBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    preset.id.ifBlank { "ui_theme_preset" },
+                    "UI Theme Preset: ${preset.name}",
+                    if (alsoPushGlobally) "Saved & pushed globally" else "Saved to theme library"
+                )
+            }
+        ) {
+            val savedIdRes = repository.saveUiThemePreset(preset)
+            if (savedIdRes.isFailure) {
+                return@runMutation Result.failure(savedIdRes.exceptionOrNull() ?: Exception("Save preset failed"))
+            }
+            if (alsoPushGlobally) {
+                val savedId = savedIdRes.getOrThrow()
+                repository.saveGlobalUiThemeConfig(preset.copy(id = savedId).toGlobalConfig(enabled = true))
+            } else {
+                Result.success(Unit)
+            }
+        }
+    }
+
+    fun deleteUiThemePreset(preset: CustomUiThemePreset, onComplete: () -> Unit = {}) {
+        if (!isBootstrappedAdmin) return
+        runMutation(
+            successMessage = AppLanguageManager.tr(
+                "Tema \"${preset.name}\" dipadam.",
+                "Theme \"${preset.name}\" deleted."
+            ),
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.DELETE,
+                    AdminAuditEntityType.CONFIG,
+                    preset.id.ifBlank { "ui_theme_preset" },
+                    "UI Theme Preset: ${preset.name}",
+                    "Deleted from theme library"
+                )
+            }
+        ) {
+            repository.deleteUiThemePreset(preset.id)
         }
     }
 
@@ -1940,6 +2502,15 @@ class BulletinViewModel(
                 AppLanguageManager.tr(
                     "Tema Krismas dimatikan.",
                     "Christmas theme turned off."
+                )
+            },
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "main_theme",
+                    "Christmas Theme Mode",
+                    if (enabled) "Turned ON" else "Turned OFF"
                 )
             }
         ) {
@@ -1960,7 +2531,16 @@ class BulletinViewModel(
                 "Tema dikembalikan kepada asal.",
                 "Theme reset to default."
             ),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CONFIG,
+                    "main_theme",
+                    "Main Theme Config",
+                    "Reset to default"
+                )
+            }
         ) {
             repository.resetMainThemeConfig()
         }
@@ -1981,7 +2561,18 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Praset gambar berita dikemas kini.", "News cover preset updated.")
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingCode.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.PRESET,
+                    existingCode ?: "new_preset",
+                    labelMs.trim().ifBlank { labelEn.trim() }
+                )
+            }
+        ) {
             repository.saveNewsCoverPreset(
                 existingCode = existingCode,
                 labelMs = labelMs,
@@ -1997,7 +2588,10 @@ class BulletinViewModel(
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr("Praset gambar berita dipadam.", "News cover preset deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.PRESET, code, code)
+            }
         ) {
             repository.deleteNewsCoverPreset(code)
         }
@@ -2032,7 +2626,19 @@ class BulletinViewModel(
                 "Info list item updated."
             )
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingCode.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.INFO_SECTION,
+                    existingCode ?: "new_section",
+                    titleMs.trim().ifBlank { titleEn.trim() },
+                    if (isChecklist) "Checklist section" else "List section"
+                )
+            }
+        ) {
             repository.saveInfoSection(
                 existingCode = existingCode,
                 titleMs = titleMs,
@@ -2048,7 +2654,10 @@ class BulletinViewModel(
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr("Item senarai Info dipadam.", "Info list item deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.INFO_SECTION, code, code)
+            }
         ) {
             repository.deleteInfoSection(code)
         }
@@ -2058,6 +2667,15 @@ class BulletinViewModel(
         if (!isAdmin.value || orderedCodes.isEmpty()) return
         viewModelScope.launch {
             repository.reorderInfoSections(orderedCodes)
+                .onSuccess {
+                    logAdminAudit(
+                        AdminAuditAction.UPDATE,
+                        AdminAuditEntityType.INFO_SECTION,
+                        "reorder",
+                        "Reordered Info sections",
+                        "${orderedCodes.size} sections"
+                    )
+                }
                 .onFailure { err ->
                     _snackbarMessage.tryEmit(
                         err.localizedMessage ?: AppLanguageManager.tr(
@@ -2084,7 +2702,19 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Kandungan / lirik berjaya dikemas kini.", "Entry / lyrics updated successfully.")
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingId.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.INFO_ENTRY,
+                    existingId ?: sectionId,
+                    title.trim().ifBlank { "Info Entry" },
+                    "Section: $sectionId"
+                )
+            }
+        ) {
             repository.saveInfoEntry(
                 existingId = existingId,
                 sectionId = sectionId,
@@ -2116,7 +2746,19 @@ class BulletinViewModel(
                 "$count entries imported from file."
             )
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.CREATE,
+                    AdminAuditEntityType.INFO_ENTRY,
+                    sectionId,
+                    "Batch import ($count items)",
+                    "Section: $sectionId"
+                )
+            }
+        ) {
             repository.saveInfoEntriesBatch(
                 sectionId = sectionId,
                 entries = entries,
@@ -2133,7 +2775,18 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Semat tajuk dibatalkan.", "Title unpinned.")
         }
-        runMutation(successMessage = msg) {
+        runMutation(
+            successMessage = msg,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.INFO_ENTRY,
+                    entry.id,
+                    entry.title,
+                    if (nextPinned) "Pinned entry" else "Unpinned entry"
+                )
+            }
+        ) {
             repository.saveInfoEntry(
                 existingId = entry.id,
                 sectionId = entry.sectionId,
@@ -2162,9 +2815,14 @@ class BulletinViewModel(
 
     fun deleteInfoEntry(entryId: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
+        val existingTitle = (infoEntriesState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == entryId }?.title ?: entryId
         runMutation(
             successMessage = AppLanguageManager.tr("Tajuk & kandungan telah dipadam.", "Title & content deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.INFO_ENTRY, entryId, existingTitle)
+            }
         ) {
             repository.deleteInfoEntry(entryId)
         }
@@ -2183,7 +2841,16 @@ class BulletinViewModel(
                 "Checklist Info berjaya disimpan.",
                 "Info checklist saved successfully."
             ),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    AdminAuditAction.CREATE,
+                    AdminAuditEntityType.CHECKLIST,
+                    "new_checklist",
+                    cleanTitle.ifBlank { "Checklist" },
+                    "${items.size} items"
+                )
+            }
         ) {
             repository.createChecklistWithItems(
                 titleMs = cleanTitle,
@@ -2210,7 +2877,18 @@ class BulletinViewModel(
         } else {
             AppLanguageManager.tr("Item checklist berjaya dikemas kini.", "Checklist item updated successfully.")
         }
-        runMutation(successMessage = message, onComplete = onComplete) {
+        runMutation(
+            successMessage = message,
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(
+                    if (existingId.isNullOrBlank()) AdminAuditAction.CREATE else AdminAuditAction.UPDATE,
+                    AdminAuditEntityType.CHECKLIST,
+                    existingId ?: sectionId,
+                    title.trim().ifBlank { "Checklist item" }
+                )
+            }
+        ) {
             repository.saveChecklistItem(
                 existingId = existingId,
                 sectionId = sectionId,
@@ -2227,6 +2905,15 @@ class BulletinViewModel(
         val nextChecked = !item.checked
         viewModelScope.launch {
             repository.toggleChecklistItemChecked(item.id, nextChecked)
+                .onSuccess {
+                    logAdminAudit(
+                        AdminAuditAction.UPDATE,
+                        AdminAuditEntityType.CHECKLIST,
+                        item.id,
+                        item.title,
+                        if (nextChecked) "Marked checked" else "Marked unchecked"
+                    )
+                }
                 .onFailure { err ->
                     _snackbarMessage.tryEmit(
                         err.localizedMessage ?: AppLanguageManager.tr(
@@ -2245,7 +2932,10 @@ class BulletinViewModel(
                 "Semua tanda checklist telah ditetapkan semula.",
                 "All checklist marks have been reset."
             ),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.UPDATE, AdminAuditEntityType.CHECKLIST, sectionId, "Reset checklist marks")
+            }
         ) {
             repository.resetChecklistSection(sectionId)
         }
@@ -2255,7 +2945,10 @@ class BulletinViewModel(
         if (!isAdmin.value) return
         runMutation(
             successMessage = AppLanguageManager.tr("Item checklist telah dipadam.", "Checklist item deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = {
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.CHECKLIST, itemId, itemId)
+            }
         ) {
             repository.deleteChecklistItem(itemId)
         }
@@ -2387,6 +3080,9 @@ class BulletinViewModel(
 
     fun deleteDiscussionPost(discussionId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
+        val existingPost = (discussionsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == discussionId }
+        val isAdminModeration = isAdmin.value && existingPost != null && existingPost.authorId != currentUserId
         runMutation(
             successMessage = AppLanguageManager.tr(
                 "Perbincangan telah dipadam.",
@@ -2398,7 +3094,18 @@ class BulletinViewModel(
                     _activeDiscussionId.value = null
                 }
                 onComplete()
-            }
+            },
+            onSuccessAudit = if (isAdminModeration) {
+                {
+                    logAdminAudit(
+                        AdminAuditAction.DELETE,
+                        AdminAuditEntityType.DISCUSSION,
+                        discussionId,
+                        existingPost?.title ?: discussionId,
+                        "Moderated post by ${existingPost?.authorName ?: "user"}"
+                    )
+                }
+            } else null
         ) {
             repository.deleteDiscussionPost(discussionId)
         }
@@ -2587,6 +3294,7 @@ class BulletinViewModel(
     private fun runMutation(
         successMessage: String,
         onComplete: () -> Unit = {},
+        onSuccessAudit: (() -> Unit)? = null,
         block: suspend () -> Result<Unit>
     ) {
         viewModelScope.launch {
@@ -2594,6 +3302,7 @@ class BulletinViewModel(
             try {
                 val result = block()
                 result.onSuccess {
+                    onSuccessAudit?.invoke()
                     _snackbarMessage.tryEmit(successMessage)
                     onComplete()
                 }.onFailure { err ->

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -61,11 +62,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -101,12 +104,18 @@ import androidx.compose.runtime.setValue
 import com.example.ui.components.PinchToZoomTextContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import com.example.ui.components.ChurchAdminViewDropdownPill
+import com.example.ui.components.QuickHeaderImageThemeDialog
+import com.example.ui.components.QuickHeaderTextThemeDialog
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -270,6 +279,17 @@ fun NewsScreen(
     onClearPedomanAi: () -> Unit = {},
     onOpenPedomanTab: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    isViewingAsNormalUser: Boolean = false,
+    onSwitchToAdminView: () -> Unit = {},
+    onSwitchToUserView: () -> Unit = {},
+    onSaveMainTheme: (
+        imageUrl: String?,
+        imageBase64: String?,
+        taglineMs: String?,
+        taglineEn: String?,
+        christmasMode: Boolean,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -523,6 +543,10 @@ fun NewsScreen(
                 onAddNews = onAddNews,
                 onOpenGeminiAssistant = onOpenGeminiAssistant,
                 onShowMessage = onShowMessage,
+                isViewingAsNormalUser = isViewingAsNormalUser,
+                onSwitchToAdminView = onSwitchToAdminView,
+                onSwitchToUserView = onSwitchToUserView,
+                onSaveMainTheme = onSaveMainTheme,
                 modifier = Modifier
                     .weight(0.46f)
                     .fillMaxHeight()
@@ -659,6 +683,10 @@ fun NewsScreen(
             onAddNews = onAddNews,
             onOpenGeminiAssistant = onOpenGeminiAssistant,
             onShowMessage = onShowMessage,
+            isViewingAsNormalUser = isViewingAsNormalUser,
+            onSwitchToAdminView = onSwitchToAdminView,
+            onSwitchToUserView = onSwitchToUserView,
+            onSaveMainTheme = onSaveMainTheme,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -831,6 +859,17 @@ private fun NewsListPane(
     onAddNews: () -> Unit,
     onOpenGeminiAssistant: () -> Unit,
     onShowMessage: (String) -> Unit,
+    isViewingAsNormalUser: Boolean = false,
+    onSwitchToAdminView: () -> Unit = {},
+    onSwitchToUserView: () -> Unit = {},
+    onSaveMainTheme: (
+        imageUrl: String?,
+        imageBase64: String?,
+        taglineMs: String?,
+        taglineEn: String?,
+        christmasMode: Boolean,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
     modifier: Modifier = Modifier
 ) {
     AnimatedContent(
@@ -983,9 +1022,14 @@ private fun NewsListPane(
         ) {
             SanctuaryHeroHeader(
                 isAdmin = isAdmin,
+                isBusy = isBusy,
+                isViewingAsNormalUser = isViewingAsNormalUser,
                 mainThemeConfig = mainThemeConfig,
                 collapseFraction = collapseFraction,
                 onOpenGeminiAssistant = onOpenGeminiAssistant,
+                onSwitchToAdminView = onSwitchToAdminView,
+                onSwitchToUserView = onSwitchToUserView,
+                onSaveMainTheme = onSaveMainTheme,
                 onExpandRequested = {
                     scope.launch {
                         val start = collapseOffsetPx
@@ -1833,9 +1877,21 @@ private fun FeaturedImportantScheduleCard(
 @Composable
 private fun SanctuaryHeroHeader(
     isAdmin: Boolean,
+    isBusy: Boolean = false,
+    isViewingAsNormalUser: Boolean = false,
     mainThemeConfig: MainThemeConfig?,
     collapseFraction: Float,
     onOpenGeminiAssistant: () -> Unit,
+    onSwitchToAdminView: () -> Unit = {},
+    onSwitchToUserView: () -> Unit = {},
+    onSaveMainTheme: (
+        imageUrl: String?,
+        imageBase64: String?,
+        taglineMs: String?,
+        taglineEn: String?,
+        christmasMode: Boolean,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _, _, onDone -> onDone() },
     onExpandRequested: () -> Unit
 ) {
     val currentHeight = lerp(210.dp, 62.dp, collapseFraction)
@@ -1845,6 +1901,20 @@ private fun SanctuaryHeroHeader(
     val appLang = LocalAppLanguage.current
     val taglineText = mainThemeConfig?.resolvedTagline(appLang)
         ?: MainThemeConfig.defaultTagline(appLang)
+    var showImageThemeDialog by remember { mutableStateOf(false) }
+    var showTextThemeDialog by remember { mutableStateOf(false) }
+    val heroTextShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.72f),
+            offset = Offset(0f, 1.5f),
+            blurRadius = 8f
+        )
+    }
+
+    val blurFraction = ((collapseFraction - 0.08f) / 0.92f).coerceIn(0f, 1f)
+    val imageBlurRadius = lerp(0.dp, 18.dp, blurFraction)
+    val supportsNativeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val collapsedScrimAlpha = blurFraction * if (supportsNativeBlur) 0.34f else 0.54f
 
     Box(
         modifier = Modifier
@@ -1861,37 +1931,34 @@ private fun SanctuaryHeroHeader(
             )
             .testTag("main_hero_header")
     ) {
+        // Untinted true-color header image when expanded; smoothly blurs on swipe-up
         BulletinCoverImage(
             coverPreset = CoverPreset.SANCTUARY,
             imageUrl = mainThemeConfig?.imageUrl,
             imageBase64 = mainThemeConfig?.imageBase64,
             contentDescription = tr("Ilustrasi Gereja SIB Toburon", "SIB Toburon Church Illustration"),
-            modifier = Modifier.fillMaxSize()
-        )
-        val isChristmas = LocalIsChristmasTheme.current
-        val isDark = LocalIsDarkTheme.current
-        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = when {
-                            isChristmas && isDark -> listOf(
-                                Color(0x669E1B1B),
-                                Color(0xDD4A080C)
-                            )
-                            isChristmas -> listOf(
-                                Color(0x66C44924),
-                                Color(0xDD2E5B49)
-                            )
-                            else -> listOf(
-                                Color(0x550E4139),
-                                Color(0xDD0B2D27)
-                            )
-                        }
-                    )
+                .then(
+                    if (imageBlurRadius > 0.1.dp) {
+                        Modifier.blur(
+                            radius = imageBlurRadius,
+                            edgeTreatment = BlurredEdgeTreatment.Rectangle
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
         )
+
+        if (collapsedScrimAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = collapsedScrimAlpha))
+                    .testTag("main_hero_collapse_scrim")
+            )
+        }
 
         if (expandedAlpha > 0.01f) {
             Column(
@@ -1899,7 +1966,7 @@ private fun SanctuaryHeroHeader(
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(expandedAlpha)
-                    .padding(18.dp)
+                    .padding(start = 18.dp, top = 14.dp, end = 12.dp, bottom = 12.dp)
             ) {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1908,8 +1975,8 @@ private fun SanctuaryHeroHeader(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color.White.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                        color = Color.Black.copy(alpha = 0.42f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .heightIn(min = 38.dp)
                             .expressivePressScale(pressedScale = 0.94f)
@@ -1938,37 +2005,94 @@ private fun SanctuaryHeroHeader(
                     }
 
                     if (isAdmin) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.testTag("main_hero_admin_badge")
-                        ) {
-                            Text(
-                                text = tr("Admin Gereja", "Church Admin"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
+                        ChurchAdminViewDropdownPill(
+                            isViewingAsNormalUser = isViewingAsNormalUser,
+                            testTag = "main_hero_admin_badge",
+                            onSelectAdminView = onSwitchToAdminView,
+                            onSelectUserView = onSwitchToUserView
+                        )
                     }
                 }
 
-                Column {
-                    Text(
-                        text = tr("SIB Toburon", "SIB Toburon"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White,
-                        modifier = Modifier.testTag("main_hero_title")
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = taglineText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("main_hero_tagline")
-                    )
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = if (isAdmin) 4.dp else 6.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = tr("SIB Toburon", "SIB Toburon"),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                shadow = heroTextShadow
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.testTag("main_hero_title")
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = taglineText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                shadow = heroTextShadow
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("main_hero_tagline")
+                        )
+                    }
+
+                    if (isAdmin) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            IconButton(
+                                onClick = { showImageThemeDialog = true },
+                                modifier = Modifier.testTag("main_hero_edit_image_theme_btn")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.48f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.48f)),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Image,
+                                            contentDescription = tr("Tukar tema gambar pengepala", "Change header image theme"),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { showTextThemeDialog = true },
+                                modifier = Modifier.testTag("main_hero_edit_text_theme_btn")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.48f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.48f)),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Title,
+                                            contentDescription = tr("Tukar tema teks pengepala", "Change header text theme"),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1989,7 +2113,7 @@ private fun SanctuaryHeroHeader(
                 ) {
                     Text(
                         text = tr("SIB Toburon", "SIB Toburon"),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(shadow = heroTextShadow),
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -1997,13 +2121,16 @@ private fun SanctuaryHeroHeader(
                     )
                     Text(
                         text = "•",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.58f)
+                        style = MaterialTheme.typography.labelMedium.copy(shadow = heroTextShadow),
+                        color = Color.White.copy(alpha = 0.85f)
                     )
                     Text(
                         text = taglineText,
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
-                        color = Color.White.copy(alpha = 0.90f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            lineHeight = 14.sp,
+                            shadow = heroTextShadow
+                        ),
+                        color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -2013,32 +2140,24 @@ private fun SanctuaryHeroHeader(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (isAdmin) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.testTag("main_hero_retracted_admin_badge")
-                        ) {
-                            Text(
-                                text = tr("Admin Gereja", "Church Admin"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
+                        ChurchAdminViewDropdownPill(
+                            isViewingAsNormalUser = isViewingAsNormalUser,
+                            testTag = "main_hero_retracted_admin_badge",
+                            onSelectAdminView = onSwitchToAdminView,
+                            onSelectUserView = onSwitchToUserView
+                        )
                     }
                     IconButton(
                         onClick = onOpenGeminiAssistant,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("retracted_open_gemini_button")
+                        modifier = Modifier.testTag("retracted_open_gemini_button")
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.22f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.40f)),
+                            color = Color.Black.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -2054,6 +2173,24 @@ private fun SanctuaryHeroHeader(
                 }
             }
         }
+    }
+
+    if (showImageThemeDialog) {
+        QuickHeaderImageThemeDialog(
+            mainThemeConfig = mainThemeConfig,
+            isBusy = isBusy,
+            onDismiss = { showImageThemeDialog = false },
+            onSave = onSaveMainTheme
+        )
+    }
+
+    if (showTextThemeDialog) {
+        QuickHeaderTextThemeDialog(
+            mainThemeConfig = mainThemeConfig,
+            isBusy = isBusy,
+            onDismiss = { showTextThemeDialog = false },
+            onSave = onSaveMainTheme
+        )
     }
 }
 

@@ -2857,6 +2857,144 @@ class BulletinRepository(
         }
     }
 
+    // --- GLOBAL UI THEME CONFIG (/app_config/ui_theme) & PRESETS (/ui_theme_presets/{presetId}) ---
+
+    fun observeGlobalUiThemeConfig(uid: String?): Flow<GlobalUiThemeConfig?> =
+        db.collection("app_config").document("ui_theme")
+            .snapshots()
+            .map { snapshot ->
+                if (!snapshot.exists()) null
+                else snapshot.toObject(
+                    GlobalUiThemeConfig::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.GET, "app_config/ui_theme")
+                emit(null)
+            }
+
+    suspend fun saveGlobalUiThemeConfig(config: GlobalUiThemeConfig): Result<Unit> {
+        val docPath = "app_config/ui_theme"
+        return try {
+            val uid = requireUserId()
+            val safeId = config.activeThemeId.trim()
+                .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                .take(120)
+                .ifBlank { "custom" }
+            val safeName = config.activeThemeName.trim().ifBlank { "Custom Theme" }.take(60)
+            val payload = mapOf(
+                "activeThemeId" to safeId,
+                "activeThemeName" to safeName,
+                "enabled" to config.enabled,
+                "lightPrimaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.lightPrimaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_PRIMARY),
+                "lightSecondaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.lightSecondaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_SECONDARY),
+                "lightTertiaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.lightTertiaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_TERTIARY),
+                "lightBackgroundHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.lightBackgroundHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_BACKGROUND),
+                "lightSurfaceHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.lightSurfaceHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_SURFACE),
+                "darkPrimaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.darkPrimaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_PRIMARY),
+                "darkSecondaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.darkSecondaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_SECONDARY),
+                "darkTertiaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.darkTertiaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_TERTIARY),
+                "darkBackgroundHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.darkBackgroundHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_BACKGROUND),
+                "darkSurfaceHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(config.darkSurfaceHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_SURFACE),
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("app_config").document("ui_theme").set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetGlobalUiThemeConfig(): Result<Unit> =
+        saveGlobalUiThemeConfig(
+            GlobalUiThemeConfig(
+                activeThemeId = "default",
+                activeThemeName = "Sanctuary Pine",
+                enabled = false
+            )
+        )
+
+    fun observeUiThemePresets(uid: String?): Flow<List<CustomUiThemePreset>> {
+        if (uid.isNullOrBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.collection(COLLECTION_UI_THEME_PRESETS)
+            .orderBy("updatedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        CustomUiThemePreset::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+            }
+            .catch { error ->
+                logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_UI_THEME_PRESETS)
+                emit(emptyList())
+            }
+    }
+
+    suspend fun saveUiThemePreset(preset: CustomUiThemePreset): Result<String> {
+        val safeId = preset.id.trim()
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .take(120)
+            .ifBlank { com.example.ui.theme.CustomThemeColors.sanitizePresetId(preset.name) }
+        val docPath = "$COLLECTION_UI_THEME_PRESETS/$safeId"
+        return try {
+            val uid = requireUserId()
+            val safeName = preset.name.trim().ifBlank { "Custom Theme" }.take(60)
+            val docRef = db.collection(COLLECTION_UI_THEME_PRESETS).document(safeId)
+            val existing = runCatching { docRef.get().await() }.getOrNull()
+            val baseFields = mutableMapOf<String, Any>(
+                "name" to safeName,
+                "lightPrimaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.lightPrimaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_PRIMARY),
+                "lightSecondaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.lightSecondaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_SECONDARY),
+                "lightTertiaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.lightTertiaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_TERTIARY),
+                "lightBackgroundHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.lightBackgroundHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_BACKGROUND),
+                "lightSurfaceHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.lightSurfaceHex, com.example.ui.theme.CustomThemeColors.DEFAULT_LIGHT_SURFACE),
+                "darkPrimaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.darkPrimaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_PRIMARY),
+                "darkSecondaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.darkSecondaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_SECONDARY),
+                "darkTertiaryHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.darkTertiaryHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_TERTIARY),
+                "darkBackgroundHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.darkBackgroundHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_BACKGROUND),
+                "darkSurfaceHex" to com.example.ui.theme.CustomThemeColors.normalizeHex(preset.darkSurfaceHex, com.example.ui.theme.CustomThemeColors.DEFAULT_DARK_SURFACE),
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing != null && existing.exists()) {
+                docRef.update(baseFields).await()
+            } else {
+                baseFields["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(baseFields).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUiThemePreset(presetId: String): Result<Unit> {
+        val cleanId = presetId.trim()
+        if (cleanId.isBlank()) return Result.success(Unit)
+        val docPath = "$COLLECTION_UI_THEME_PRESETS/$cleanId"
+        return try {
+            requireUserId()
+            db.collection(COLLECTION_UI_THEME_PRESETS).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun resetMainThemeConfig(): Result<Unit> =
         saveMainThemeConfig(
             imageUrl = null,
@@ -4861,6 +4999,328 @@ class BulletinRepository(
         }
     }
 
+    // --- DEV TELEMETRY & ADMIN AUDIT LOGS (Owner raxxon47@gmail.com read/delete) ---
+
+    fun observeDevInstalls(uid: String?, isBootstrappedAdmin: Boolean): Flow<List<DevInstallRecord>> = flow {
+        if (uid.isNullOrBlank() || !isBootstrappedAdmin) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection(COLLECTION_DEV_INSTALLS)
+                .orderBy("lastActiveAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(300)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DevInstallRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_DEV_INSTALLS)
+                    throw error
+                }
+        )
+    }
+
+    fun observeAdminAuditLogs(uid: String?, isBootstrappedAdmin: Boolean): Flow<List<AdminAuditLog>> = flow {
+        if (uid.isNullOrBlank() || !isBootstrappedAdmin) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection(COLLECTION_ADMIN_AUDIT_LOGS)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(300)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AdminAuditLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, COLLECTION_ADMIN_AUDIT_LOGS)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertDevInstallSessionStart(
+        snapshot: DevDeviceSnapshot,
+        displayName: String?,
+        email: String?,
+        currentScreen: String,
+        isGuestDocCreated: Boolean = false,
+        onGuestDocCreated: (Boolean) -> Unit = {}
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val isGuestSession = uid.isNullOrBlank()
+        val docId = if (isGuestSession) {
+            DevTelemetryManager.buildGuestInstallDocId(snapshot.installUuid)
+        } else {
+            DevTelemetryManager.buildInstallDocId(uid, snapshot.installUuid)
+        }
+        val docRef = db.collection(COLLECTION_DEV_INSTALLS).document(docId)
+        val cleanName = if (isGuestSession) {
+            "Guest"
+        } else {
+            (displayName?.trim().takeUnless { it.isNullOrBlank() }
+                ?: email?.substringBefore('@')?.trim().takeUnless { it.isNullOrBlank() }
+                ?: "Pengguna")
+                .take(80)
+        }
+        val cleanEmail = if (isGuestSession) {
+            null
+        } else {
+            email?.trim()?.takeIf { it.isNotBlank() }?.take(160)
+        }
+        val cleanScreen = currentScreen.trim().ifBlank { "main" }.take(40)
+
+        fun buildCreatePayload(): MutableMap<String, Any> {
+            val payload = mutableMapOf<String, Any>(
+                "userId" to (if (isGuestSession) DevTelemetryManager.GUEST_USER_ID else uid!!),
+                "userName" to cleanName,
+                "installSource" to snapshot.installSource.code,
+                "appVersionName" to snapshot.appVersionName,
+                "appVersionCode" to snapshot.appVersionCode,
+                "deviceModel" to snapshot.deviceModel,
+                "osVersion" to snapshot.osVersion,
+                "firstInstallTimeMs" to snapshot.firstInstallTimeMs,
+                "sessionCount" to 1L,
+                "totalActiveSeconds" to 0L,
+                "lastSessionSeconds" to 0L,
+                "activeNow" to true,
+                "lastScreen" to cleanScreen,
+                "lastActiveAt" to FieldValue.serverTimestamp(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanEmail != null) payload["userEmail"] = cleanEmail
+            snapshot.installerPackage?.let { payload["installerPackage"] = it }
+            snapshot.initiatingPackage?.let { payload["initiatingPackage"] = it }
+            return payload
+        }
+
+        fun buildSessionUpdatePayload(): MutableMap<String, Any> {
+            val payload = mutableMapOf<String, Any>(
+                "userName" to cleanName,
+                "installSource" to snapshot.installSource.code,
+                "appVersionName" to snapshot.appVersionName,
+                "appVersionCode" to snapshot.appVersionCode,
+                "deviceModel" to snapshot.deviceModel,
+                "osVersion" to snapshot.osVersion,
+                "firstInstallTimeMs" to snapshot.firstInstallTimeMs,
+                "sessionCount" to FieldValue.increment(1L),
+                "activeNow" to true,
+                "lastScreen" to cleanScreen,
+                "lastActiveAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanEmail != null) payload["userEmail"] = cleanEmail
+            snapshot.installerPackage?.let { payload["installerPackage"] = it }
+            snapshot.initiatingPackage?.let { payload["initiatingPackage"] = it }
+            return payload
+        }
+
+        return try {
+            if (isGuestSession) {
+                if (isGuestDocCreated) {
+                    try {
+                        docRef.update(buildSessionUpdatePayload()).await()
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (unwrapFirestoreException(e)?.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                            docRef.set(buildCreatePayload()).await()
+                            onGuestDocCreated(true)
+                        } else {
+                            throw e
+                        }
+                    }
+                } else {
+                    docRef.set(buildCreatePayload()).await()
+                    onGuestDocCreated(true)
+                }
+            } else {
+                val existing = try {
+                    docRef.get().await()
+                } catch (_: Exception) {
+                    null
+                }
+                if (existing != null && existing.exists()) {
+                    docRef.update(buildSessionUpdatePayload()).await()
+                } else {
+                    docRef.set(buildCreatePayload()).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Silent best-effort telemetry so it never disrupts normal user experience
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDevInstallActivity(
+        snapshot: DevDeviceSnapshot,
+        deltaSeconds: Long,
+        sessionSecondsSoFar: Long,
+        activeNow: Boolean,
+        currentScreen: String,
+        onGuestDocCreated: (Boolean) -> Unit = {}
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val isGuestSession = uid.isNullOrBlank()
+        val docId = if (isGuestSession) {
+            DevTelemetryManager.buildGuestInstallDocId(snapshot.installUuid)
+        } else {
+            DevTelemetryManager.buildInstallDocId(uid, snapshot.installUuid)
+        }
+        val docRef = db.collection(COLLECTION_DEV_INSTALLS).document(docId)
+        val safeDelta = deltaSeconds.coerceIn(0L, 3_600L)
+        val safeSession = sessionSecondsSoFar.coerceIn(0L, 86_400L)
+        val cleanScreen = currentScreen.trim().ifBlank { "main" }.take(40)
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "activeNow" to activeNow,
+                "lastScreen" to cleanScreen,
+                "lastSessionSeconds" to safeSession,
+                "lastActiveAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeDelta > 0L) {
+                payload["totalActiveSeconds"] = FieldValue.increment(safeDelta)
+            }
+            try {
+                docRef.update(payload).await()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isGuestSession && unwrapFirestoreException(e)?.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    val recreatePayload = mutableMapOf<String, Any>(
+                        "userId" to DevTelemetryManager.GUEST_USER_ID,
+                        "userName" to "Guest",
+                        "installSource" to snapshot.installSource.code,
+                        "appVersionName" to snapshot.appVersionName,
+                        "appVersionCode" to snapshot.appVersionCode,
+                        "deviceModel" to snapshot.deviceModel,
+                        "osVersion" to snapshot.osVersion,
+                        "firstInstallTimeMs" to snapshot.firstInstallTimeMs,
+                        "sessionCount" to 1L,
+                        "totalActiveSeconds" to 0L,
+                        "lastSessionSeconds" to 0L,
+                        "activeNow" to activeNow,
+                        "lastScreen" to cleanScreen,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    snapshot.installerPackage?.let { recreatePayload["installerPackage"] = it }
+                    snapshot.initiatingPackage?.let { recreatePayload["initiatingPackage"] = it }
+                    docRef.set(recreatePayload).await()
+                    onGuestDocCreated(true)
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logAdminAuditQuietly(
+        action: AdminAuditAction,
+        entityType: AdminAuditEntityType,
+        entityId: String,
+        entityTitle: String,
+        details: String? = null,
+        actorDisplayName: String? = null,
+        actorEmail: String? = null
+    ) {
+        val user = auth.currentUser ?: return
+        val uid = user.uid
+        if (uid.isBlank()) return
+        val resolvedName = (actorDisplayName?.trim().takeUnless { it.isNullOrBlank() }
+            ?: user.displayName?.trim().takeUnless { it.isNullOrBlank() }
+            ?: actorEmail?.substringBefore('@')?.trim().takeUnless { it.isNullOrBlank() }
+            ?: user.email?.substringBefore('@')?.trim().takeUnless { it.isNullOrBlank() }
+            ?: "Admin").take(80)
+        val resolvedEmail = (actorEmail?.trim().takeUnless { it.isNullOrBlank() }
+            ?: user.email?.trim().takeUnless { it.isNullOrBlank() })?.take(160)
+        val safeEntityId = DevTelemetryManager.sanitizeEntityId(entityId)
+        val safeTitle = entityTitle.trim().ifBlank { entityType.code }.take(160)
+        val safeDetails = details?.trim()?.takeIf { it.isNotBlank() }?.take(400)
+
+        val payload = mutableMapOf<String, Any>(
+            "actorUid" to uid,
+            "actorName" to resolvedName,
+            "action" to action.code,
+            "entityType" to entityType.code,
+            "entityId" to safeEntityId,
+            "entityTitle" to safeTitle,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (resolvedEmail != null) payload["actorEmail"] = resolvedEmail
+        if (safeDetails != null) payload["details"] = safeDetails
+
+        try {
+            db.collection(COLLECTION_ADMIN_AUDIT_LOGS).document().set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Never block or fail primary admin mutations due to audit logging errors
+        }
+    }
+
+    suspend fun deleteAdminAuditLog(logId: String): Result<Unit> {
+        val cleanId = logId.trim()
+        if (cleanId.isBlank()) return Result.success(Unit)
+        val docPath = "$COLLECTION_ADMIN_AUDIT_LOGS/$cleanId"
+        return try {
+            db.collection(COLLECTION_ADMIN_AUDIT_LOGS).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllAdminAuditLogs(logIds: List<String>): Result<Unit> {
+        val cleanIds = logIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        return try {
+            val refs = cleanIds.map { db.collection(COLLECTION_ADMIN_AUDIT_LOGS).document(it) }
+            deleteDocRefsInBatches(refs)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, COLLECTION_ADMIN_AUDIT_LOGS)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDevInstallRecord(installDocId: String): Result<Unit> {
+        val cleanId = installDocId.trim()
+        if (cleanId.isBlank()) return Result.success(Unit)
+        val docPath = "$COLLECTION_DEV_INSTALLS/$cleanId"
+        return try {
+            db.collection(COLLECTION_DEV_INSTALLS).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? =
         generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -4890,6 +5350,9 @@ class BulletinRepository(
         const val COLLECTION_INFO_ENTRIES = "info_entries"
         const val COLLECTION_INFO_CHECKLIST_ITEMS = "info_checklist_items"
         const val COLLECTION_DISCUSSIONS = "discussions"
+        const val COLLECTION_DEV_INSTALLS = "dev_installs"
+        const val COLLECTION_ADMIN_AUDIT_LOGS = "admin_audit_logs"
+        const val COLLECTION_UI_THEME_PRESETS = "ui_theme_presets"
         private const val DISCUSSION_FILE_CHUNK_SIZE = 650_000
         private const val DISCUSSION_INLINE_PAYLOAD_LIMIT = 700_000
         private const val DISCUSSION_MAX_SINGLE_DOC_BYTES = 920_000

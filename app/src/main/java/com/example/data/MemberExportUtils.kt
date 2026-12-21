@@ -91,12 +91,24 @@ object MemberExportUtils {
         context: Context,
         uri: Uri,
         members: List<ChurchMemberDetail>,
-        format: MemberExportFormat
+        format: MemberExportFormat,
+        selectedFields: Set<MemberExportField> = MemberExportField.defaultSet()
     ): Result<Int> = withContext(Dispatchers.IO) {
         try {
+            val orderedFields = MemberExportField.orderedList(selectedFields)
+            if (orderedFields.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        AppLanguageManager.tr(
+                            "Pilih sekurang-kurangnya satu maklumat untuk dieksport.",
+                            "Please select at least one detail to export."
+                        )
+                    )
+                )
+            }
             val bytes = when (format) {
-                MemberExportFormat.EXCEL -> buildExcelWorkbookBytes(members)
-                MemberExportFormat.PDF -> buildPdfDocumentBytes(members)
+                MemberExportFormat.EXCEL -> buildExcelWorkbookBytes(members, selectedFields)
+                MemberExportFormat.PDF -> buildPdfDocumentBytes(members, selectedFields)
             }
             val outputStream: OutputStream = context.contentResolver.openOutputStream(uri)
                 ?: throw IllegalStateException(
@@ -115,27 +127,33 @@ object MemberExportUtils {
         }
     }
 
+    private data class EmbeddedExcelImage(
+        val id: Int,
+        val rowZeroBased: Int,
+        val colZeroBased: Int,
+        val jpegBytes: ByteArray
+    )
+
     /**
      * Builds a standards-compliant OOXML Excel (.xlsx) workbook using ZipOutputStream.
-     * Opens natively in Microsoft Excel, Google Sheets, WPS Office, and LibreOffice.
+     * Supports dynamic column selection and embeds profile photos via DrawingML when selected.
      */
-    private fun buildExcelWorkbookBytes(members: List<ChurchMemberDetail>): ByteArray {
+    internal fun buildExcelWorkbookBytes(
+        members: List<ChurchMemberDetail>,
+        selectedFields: Set<MemberExportField> = MemberExportField.defaultSet()
+    ): ByteArray {
         val lang = AppLanguageManager.current()
+        val orderedFields = MemberExportField.orderedList(selectedFields)
+            .ifEmpty { MemberExportField.orderedList(MemberExportField.defaultSet()) }
+        val includePhoto = MemberExportField.PROFILE_PHOTO in orderedFields
+        val photoColZeroBased = if (includePhoto) orderedFields.indexOf(MemberExportField.PROFILE_PHOTO) + 1 else -1
+
         val now = Date()
         val exportTimestamp = "${SimpleDateFormat("dd MMM yyyy", lang.locale).format(now)}, ${SimpleDateFormat("h:mm a", Locale.US).format(now)}"
-        val headers = listOf(
-            AppLanguageManager.tr("Bil", "No"),
-            AppLanguageManager.tr("Nama Penuh", "Full Name"),
-            AppLanguageManager.tr("No. MyKad", "MyKad No."),
-            AppLanguageManager.tr("No. Tel", "Tel. No."),
-            AppLanguageManager.tr("Jantina", "Gender"),
-            AppLanguageManager.tr("Tarikh Lahir", "Date of Birth"),
-            AppLanguageManager.tr("Umur (Tahun)", "Age (Years)"),
-            AppLanguageManager.tr("Status Perkahwinan", "Marital Status"),
-            AppLanguageManager.tr("Nama Pasangan", "Spouse Name"),
-            AppLanguageManager.tr("Status Baptisan", "Baptism Status"),
-            AppLanguageManager.tr("No. Keanggotaan SIB", "SIB Membership No.")
-        )
+        val headers = listOf(AppLanguageManager.tr("Bil", "No")) +
+            orderedFields.map { it.excelHeaderLabel(lang) }
+        val totalCols = headers.size
+        val lastColLetter = colLetter(totalCols - 1)
 
         val rowsXml = StringBuilder()
         // Title row (Row 1)
@@ -167,72 +185,97 @@ object MemberExportUtils {
         rowsXml.append("""<row r="3"/>""")
 
         // Header row (Row 4)
-        rowsXml.append("""<row r="4" ht="22" customHeight="1">""")
+        rowsXml.append("""<row r="4" ht="24" customHeight="1">""")
         headers.forEachIndexed { colIdx, text ->
             val ref = "${colLetter(colIdx)}4"
             rowsXml.append(inlineStringCell(ref, text, style = 1))
         }
         rowsXml.append("""</row>""")
 
-        // Data rows starting at Row 5
+        val embeddedImages = mutableListOf<EmbeddedExcelImage>()
+
+        // Data rows starting at Row 5 (0-based row 4)
+        val dataRowHeightAttr = if (includePhoto) """ ht="58" customHeight="1"""" else """ ht="22" customHeight="1""""
         members.forEachIndexed { idx, member ->
             val rowNum = idx + 5
-            val ageText = member.calculatedAge()?.toString() ?: "-"
-            val birthReadable = formatBirthDateReadable(member.birthDate, lang)
-            val spouseText = member.spouseName?.takeIf { it.isNotBlank() } ?: "-"
-            val values = listOf(
-                (idx + 1).toString(),
-                member.fullName,
-                member.myKadNumber?.takeIf { it.isNotBlank() } ?: "-",
-                member.phoneNumber?.takeIf { it.isNotBlank() } ?: "-",
-                member.resolvedGender().localizedLabel(lang),
-                birthReadable,
-                ageText,
-                member.resolvedMaritalStatusLabel(lang),
-                spouseText,
-                member.resolvedBaptismStatus().localizedLabel(lang),
-                member.resolvedSibMembershipLabel(lang)
-            )
-            rowsXml.append("""<row r="$rowNum">""")
-            values.forEachIndexed { colIdx, value ->
+            rowsXml.append("""<row r="$rowNum"$dataRowHeightAttr>""")
+
+            // Sequence number column (Col A)
+            rowsXml.append("""<c r="A$rowNum" s="5"><v>${idx + 1}</v></c>""")
+
+            orderedFields.forEachIndexed { fieldIdx, field ->
+                val colIdx = fieldIdx + 1
                 val ref = "${colLetter(colIdx)}$rowNum"
-                if (colIdx == 0 || (colIdx == 6 && value.toIntOrNull() != null)) {
-                    rowsXml.append("""<c r="$ref" s="4"><v>$value</v></c>""")
-                } else {
-                    rowsXml.append(inlineStringCell(ref, value, style = 4))
+                when (field) {
+                    MemberExportField.PROFILE_PHOTO -> {
+                        val thumbBytes = encodePassportThumbnailJpeg(member.passportPhotoBase64, 120, 160)
+                        if (thumbBytes != null) {
+                            embeddedImages.add(
+                                EmbeddedExcelImage(
+                                    id = embeddedImages.size + 1,
+                                    rowZeroBased = idx + 4,
+                                    colZeroBased = photoColZeroBased,
+                                    jpegBytes = thumbBytes
+                                )
+                            )
+                            rowsXml.append("""<c r="$ref" s="5"/>""")
+                        } else {
+                            rowsXml.append(inlineStringCell(ref, "-", style = 5))
+                        }
+                    }
+                    MemberExportField.AGE -> {
+                        val ageInt = member.calculatedAge()
+                        if (ageInt != null) {
+                            rowsXml.append("""<c r="$ref" s="5"><v>$ageInt</v></c>""")
+                        } else {
+                            rowsXml.append(inlineStringCell(ref, "-", style = 5))
+                        }
+                    }
+                    else -> {
+                        val value = formatMemberFieldValue(member, field, lang, includeAgeUnit = false)
+                        rowsXml.append(inlineStringCell(ref, value, style = 4))
+                    }
                 }
             }
             rowsXml.append("""</row>""")
         }
 
+        val colsXml = buildString {
+            append("""<col min="1" max="1" width="6" customWidth="1"/>""")
+            orderedFields.forEachIndexed { idx, field ->
+                val colNumber = idx + 2
+                append("""<col min="$colNumber" max="$colNumber" width="${field.excelColumnWidth}" customWidth="1"/>""")
+            }
+        }
+
+        val hasDrawings = embeddedImages.isNotEmpty()
+        val drawingElement = if (hasDrawings) """<drawing r:id="rId1"/>""" else ""
         val sheetXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <cols>
-    <col min="1" max="1" width="6" customWidth="1"/>
-    <col min="2" max="2" width="28" customWidth="1"/>
-    <col min="3" max="3" width="18" customWidth="1"/>
-    <col min="4" max="4" width="17" customWidth="1"/>
-    <col min="5" max="5" width="12" customWidth="1"/>
-    <col min="6" max="6" width="16" customWidth="1"/>
-    <col min="7" max="7" width="13" customWidth="1"/>
-    <col min="8" max="8" width="18" customWidth="1"/>
-    <col min="9" max="9" width="22" customWidth="1"/>
-    <col min="10" max="10" width="18" customWidth="1"/>
-    <col min="11" max="11" width="20" customWidth="1"/>
+    $colsXml
   </cols>
   <sheetData>
     $rowsXml
   </sheetData>
   <mergeCells count="2">
-    <mergeCell ref="A1:K1"/>
-    <mergeCell ref="A2:K2"/>
+    <mergeCell ref="A1:${lastColLetter}1"/>
+    <mergeCell ref="A2:${lastColLetter}2"/>
   </mergeCells>
+  $drawingElement
 </worksheet>"""
 
+        val drawingTypesXml = if (hasDrawings) {
+            """
+  <Default Extension="jpeg" ContentType="image/jpeg"/>
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>"""
+        } else {
+            ""
+        }
         val contentTypesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>$drawingTypesXml
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
@@ -281,12 +324,13 @@ object MemberExportUtils {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="5">
+  <cellXfs count="6">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>"""
 
@@ -298,13 +342,112 @@ object MemberExportUtils {
             writeZipEntry(zip, "xl/_rels/workbook.xml.rels", workbookRelsXml)
             writeZipEntry(zip, "xl/styles.xml", stylesXml)
             writeZipEntry(zip, "xl/worksheets/sheet1.xml", sheetXml)
+
+            if (hasDrawings) {
+                val sheetRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>"""
+                writeZipEntry(zip, "xl/worksheets/_rels/sheet1.xml.rels", sheetRelsXml)
+                writeZipEntry(zip, "xl/drawings/drawing1.xml", buildExcelDrawingXml(embeddedImages))
+                writeZipEntry(zip, "xl/drawings/_rels/drawing1.xml.rels", buildExcelDrawingRelsXml(embeddedImages))
+                embeddedImages.forEach { img ->
+                    writeZipBinaryEntry(zip, "xl/media/image${img.id}.jpeg", img.jpegBytes)
+                }
+            }
         }
         return baos.toByteArray()
+    }
+
+    private fun buildExcelDrawingXml(images: List<EmbeddedExcelImage>): String {
+        val photoWidthEmu = 457200L  // 36 pt (3:4 ratio)
+        val photoHeightEmu = 609600L // 48 pt
+        val colOffEmu = 160000L      // Centered within width=11 column
+        val rowOffEmu = 63500L       // Centered within height=58 pt row
+
+        val anchors = buildString {
+            images.forEach { img ->
+                append(
+                    """
+  <xdr:oneCellAnchor>
+    <xdr:from>
+      <xdr:col>${img.colZeroBased}</xdr:col>
+      <xdr:colOff>$colOffEmu</xdr:colOff>
+      <xdr:row>${img.rowZeroBased}</xdr:row>
+      <xdr:rowOff>$rowOffEmu</xdr:rowOff>
+    </xdr:from>
+    <xdr:ext cx="$photoWidthEmu" cy="$photoHeightEmu"/>
+    <xdr:pic>
+      <xdr:nvPicPr>
+        <xdr:cNvPr id="${img.id}" name="Photo_${img.id}"/>
+        <xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>
+      </xdr:nvPicPr>
+      <xdr:blipFill>
+        <a:blip r:embed="rId${img.id}"/>
+        <a:stretch><a:fillRect/></a:stretch>
+      </xdr:blipFill>
+      <xdr:spPr>
+        <a:xfrm><a:off x="0" y="0"/><a:ext cx="$photoWidthEmu" cy="$photoHeightEmu"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+      </xdr:spPr>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:oneCellAnchor>"""
+                )
+            }
+        }
+        return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">$anchors
+</xdr:wsDr>"""
+    }
+
+    private fun buildExcelDrawingRelsXml(images: List<EmbeddedExcelImage>): String {
+        val rels = buildString {
+            images.forEach { img ->
+                append("""<Relationship Id="rId${img.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${img.id}.jpeg"/>""")
+            }
+        }
+        return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  $rels
+</Relationships>"""
+    }
+
+    private fun formatMemberFieldValue(
+        member: ChurchMemberDetail,
+        field: MemberExportField,
+        lang: AppLanguage,
+        includeAgeUnit: Boolean
+    ): String {
+        val ageUnit = if (lang == AppLanguage.EN) "yrs" else "thn"
+        return when (field) {
+            MemberExportField.PROFILE_PHOTO -> "-"
+            MemberExportField.FULL_NAME -> member.fullName.trim().ifEmpty { "-" }
+            MemberExportField.MYKAD -> member.myKadNumber?.trim()?.takeIf { it.isNotEmpty() } ?: "-"
+            MemberExportField.PHONE -> member.phoneNumber?.trim()?.takeIf { it.isNotEmpty() } ?: "-"
+            MemberExportField.GENDER -> member.resolvedGender().localizedLabel(lang)
+            MemberExportField.BIRTH_DATE -> member.birthDate.trim().takeIf { it.isNotEmpty() }
+                ?.let { formatBirthDateReadable(it, lang) } ?: "-"
+            MemberExportField.AGE -> member.calculatedAge()?.let {
+                if (includeAgeUnit) "$it $ageUnit" else it.toString()
+            } ?: "-"
+            MemberExportField.MARITAL_STATUS -> member.resolvedMaritalStatusLabel(lang)
+            MemberExportField.SPOUSE_NAME -> member.spouseName?.trim()?.takeIf { it.isNotEmpty() } ?: "-"
+            MemberExportField.BAPTISM_STATUS -> member.resolvedBaptismStatus().localizedLabel(lang)
+            MemberExportField.SIB_NUMBER -> member.resolvedSibMembershipLabel(lang)
+            MemberExportField.EMAIL -> member.memberEmail?.trim()?.takeIf { it.isNotEmpty() } ?: "-"
+        }
     }
 
     private fun writeZipEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+    }
+
+    private fun writeZipBinaryEntry(zip: ZipOutputStream, name: String, bytes: ByteArray) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(bytes)
         zip.closeEntry()
     }
 
@@ -320,34 +463,74 @@ object MemberExportUtils {
         return """<c r="$ref" t="inlineStr" s="$style"><is><t>$escaped</t></is></c>"""
     }
 
+    internal data class PdfTableLayout(
+        val orderedFields: List<MemberExportField>,
+        val includePhoto: Boolean,
+        val rowHeight: Float,
+        val colTitles: List<String>,
+        val colWidths: List<Float>
+    )
+
+    internal fun computePdfTableLayout(
+        selectedFields: Set<MemberExportField>,
+        tableWidth: Float,
+        lang: AppLanguage = AppLanguageManager.current()
+    ): PdfTableLayout {
+        val orderedFields = MemberExportField.orderedList(selectedFields)
+            .ifEmpty { MemberExportField.orderedList(MemberExportField.defaultSet()) }
+        val includePhoto = MemberExportField.PROFILE_PHOTO in orderedFields
+        val rowHeight = if (includePhoto) 54f else 24f
+        val seqColWidth = 30f
+        val photoColWidth = 46f
+        val fixedWidth = seqColWidth + (if (includePhoto) photoColWidth else 0f)
+        val textFields = orderedFields.filter { it != MemberExportField.PROFILE_PHOTO }
+        val totalTextWeight = textFields.sumOf { it.pdfWeight.toDouble() }.toFloat().coerceAtLeast(1f)
+        val remainingWidth = (tableWidth - fixedWidth).coerceAtLeast(0f)
+
+        val colTitles = listOf(if (lang == AppLanguage.EN) "No" else "Bil") +
+            orderedFields.map { it.pdfHeaderLabel(lang) }
+        val colWidths = buildList {
+            add(seqColWidth)
+            orderedFields.forEach { field ->
+                if (field == MemberExportField.PROFILE_PHOTO) {
+                    add(photoColWidth)
+                } else {
+                    add((field.pdfWeight / totalTextWeight) * remainingWidth)
+                }
+            }
+        }
+        return PdfTableLayout(
+            orderedFields = orderedFields,
+            includePhoto = includePhoto,
+            rowHeight = rowHeight,
+            colTitles = colTitles,
+            colWidths = colWidths
+        )
+    }
+
     /**
      * Builds a formatted A4 Landscape multi-page PDF report using Android's native PdfDocument.
+     * Supports dynamic column selection and renders profile photo thumbnails when selected.
      */
-    private fun buildPdfDocumentBytes(members: List<ChurchMemberDetail>): ByteArray {
+    internal fun buildPdfDocumentBytes(
+        members: List<ChurchMemberDetail>,
+        selectedFields: Set<MemberExportField> = MemberExportField.defaultSet()
+    ): ByteArray {
         val pageWidth = 842
         val pageHeight = 595
-        val marginX = 36f
-        val topMargin = 40f
-        val bottomMargin = 44f
-        val rowHeight = 24f
+        val marginX = 32f
+        val topMargin = 38f
+        val bottomMargin = 40f
         val headerRowHeight = 26f
         val tableWidth = pageWidth - marginX * 2f
 
         val lang = AppLanguageManager.current()
-        // Column proportions summing to 1.0f
-        val colWeights = floatArrayOf(0.04f, 0.19f, 0.13f, 0.08f, 0.12f, 0.06f, 0.14f, 0.12f, 0.12f)
-        val colTitles = listOf(
-            AppLanguageManager.tr("Bil", "No"),
-            AppLanguageManager.tr("Nama Penuh", "Full Name"),
-            AppLanguageManager.tr("No. MyKad", "MyKad"),
-            AppLanguageManager.tr("Jantina", "Gender"),
-            AppLanguageManager.tr("Tarikh Lahir", "Birth Date"),
-            AppLanguageManager.tr("Umur", "Age"),
-            AppLanguageManager.tr("Perkahwinan", "Marital"),
-            AppLanguageManager.tr("Baptisan", "Baptism"),
-            AppLanguageManager.tr("No. SIB", "SIB No.")
-        )
-        val colWidths = colWeights.map { it * tableWidth }
+        val layout = computePdfTableLayout(selectedFields, tableWidth, lang)
+        val orderedFields = layout.orderedFields
+        val includePhoto = layout.includePhoto
+        val rowHeight = layout.rowHeight
+        val colTitles = layout.colTitles
+        val colWidths = layout.colWidths
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(27, 67, 50)
@@ -364,21 +547,32 @@ object MemberExportUtils {
         }
         val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 10f
+            textSize = 9.0f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val zebraBgPaint = Paint().apply {
             color = Color.rgb(244, 247, 245)
             style = Paint.Style.FILL
         }
+        val cellTextSize = if (orderedFields.size >= 10) 8.0f else 9.0f
         val cellTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(28, 32, 30)
-            textSize = 9.5f
+            textSize = cellTextSize
         }
         val borderPaint = Paint().apply {
             color = Color.rgb(208, 215, 212)
             strokeWidth = 0.7f
             style = Paint.Style.STROKE
+        }
+        val placeholderBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(225, 237, 230)
+            style = Paint.Style.FILL
+        }
+        val placeholderInitialsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(27, 67, 50)
+            textSize = 11f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(110, 118, 114)
@@ -387,8 +581,8 @@ object MemberExportUtils {
 
         val now = Date()
         val exportTimestamp = "${SimpleDateFormat("dd MMM yyyy", lang.locale).format(now)}, ${SimpleDateFormat("h:mm a", Locale.US).format(now)}"
-        val firstPageStartY = topMargin + 54f
-        val otherPageStartY = topMargin + 26f
+        val firstPageStartY = topMargin + 52f
+        val otherPageStartY = topMargin + 24f
         val maxContentY = pageHeight - bottomMargin
 
         val firstPageCapacity = ((maxContentY - firstPageStartY - headerRowHeight) / rowHeight).toInt().coerceAtLeast(1)
@@ -451,8 +645,8 @@ object MemberExportUtils {
                 var xCursor = marginX
                 colTitles.forEachIndexed { idx, colTitle ->
                     canvas.drawText(
-                        ellipsizeText(colTitle, headerTextPaint, colWidths[idx] - 10f),
-                        xCursor + 6f,
+                        ellipsizeText(colTitle, headerTextPaint, (colWidths[idx] - 8f).coerceAtLeast(10f)),
+                        xCursor + 4f,
                         currentY + 16.5f,
                         headerTextPaint
                     )
@@ -467,36 +661,73 @@ object MemberExportUtils {
                     }
                     canvas.drawRect(marginX, currentY, marginX + tableWidth, currentY + rowHeight, borderPaint)
 
-                    val ageUnit = AppLanguageManager.tr("thn", "yrs")
-                    val ageStr = member.calculatedAge()?.let { "$it $ageUnit" } ?: "-"
-                    val maritalSummary = if (!member.spouseName.isNullOrBlank()) {
-                        "${member.resolvedMaritalStatusLabel(lang)} (${member.spouseName})"
-                    } else {
-                        member.resolvedMaritalStatusLabel(lang)
-                    }
-                    val baptismSummary = member.resolvedBaptismStatus().localizedLabel(lang)
-                    val rowValues = listOf(
-                        seqNo.toString(),
-                        member.fullName,
-                        member.myKadNumber?.takeIf { it.isNotBlank() } ?: "-",
-                        member.resolvedGender().localizedLabel(lang),
-                        formatBirthDateReadable(member.birthDate, lang),
-                        ageStr,
-                        maritalSummary,
-                        baptismSummary,
-                        member.resolvedSibMembershipLabel(lang)
-                    )
-
                     var cellX = marginX
-                    rowValues.forEachIndexed { colIdx, text ->
-                        canvas.drawText(
-                            ellipsizeText(text, cellTextPaint, colWidths[colIdx] - 10f),
-                            cellX + 6f,
-                            currentY + 15.5f,
-                            cellTextPaint
-                        )
-                        cellX += colWidths[colIdx]
-                        if (colIdx < colWidths.lastIndex) {
+                    val textCenterBaselineY = currentY + (rowHeight / 2f) + (cellTextSize * 0.35f)
+
+                    // Col 0: Sequence number
+                    canvas.drawText(
+                        seqNo.toString(),
+                        cellX + 5f,
+                        textCenterBaselineY,
+                        cellTextPaint
+                    )
+                    cellX += colWidths[0]
+                    canvas.drawLine(cellX, currentY, cellX, currentY + rowHeight, borderPaint)
+
+                    // Dynamic selected fields
+                    orderedFields.forEachIndexed { fieldIdx, field ->
+                        val colWidth = colWidths[fieldIdx + 1]
+                        if (field == MemberExportField.PROFILE_PHOTO) {
+                            val thumbW = 34f
+                            val thumbH = 44f
+                            val left = cellX + ((colWidth - thumbW) / 2f)
+                            val top = currentY + ((rowHeight - thumbH) / 2f)
+                            val dst = RectF(left, top, left + thumbW, top + thumbH)
+                            val bmp = decodeBase64Bitmap(member.passportPhotoBase64)
+                            if (bmp != null) {
+                                drawBitmapCenterCroppedInRoundedRect(canvas, bmp, dst, 4f)
+                                bmp.recycle()
+                            } else {
+                                canvas.drawRoundRect(dst, 4f, 4f, placeholderBgPaint)
+                                val initials = member.fullName
+                                    .trim()
+                                    .split(Regex("\\s+"))
+                                    .filter { it.isNotEmpty() }
+                                    .take(2)
+                                    .joinToString("") { it.first().uppercaseChar().toString() }
+                                    .ifEmpty { "ST" }
+                                canvas.drawText(initials, dst.centerX(), dst.centerY() + 4f, placeholderInitialsPaint)
+                            }
+                            canvas.drawRoundRect(dst, 4f, 4f, borderPaint)
+                        } else {
+                            val maxTextW = (colWidth - 8f).coerceAtLeast(10f)
+                            val value = formatMemberFieldValue(member, field, lang, includeAgeUnit = true)
+                            if (includePhoto) {
+                                val lines = wrapText(value, cellTextPaint, maxTextW).take(3)
+                                val lineHeight = cellTextSize + 3.0f
+                                val blockH = lines.size * lineHeight
+                                var lineY = currentY + ((rowHeight - blockH) / 2f) + cellTextSize
+                                lines.forEachIndexed { i, line ->
+                                    val rendered = if (i == lines.lastIndex && lines.size == 3) {
+                                        ellipsizeText(line, cellTextPaint, maxTextW)
+                                    } else {
+                                        line
+                                    }
+                                    canvas.drawText(rendered, cellX + 4f, lineY, cellTextPaint)
+                                    lineY += lineHeight
+                                }
+                            } else {
+                                canvas.drawText(
+                                    ellipsizeText(value, cellTextPaint, maxTextW),
+                                    cellX + 4f,
+                                    textCenterBaselineY,
+                                    cellTextPaint
+                                )
+                            }
+                        }
+
+                        cellX += colWidth
+                        if (fieldIdx < orderedFields.lastIndex) {
                             canvas.drawLine(cellX, currentY, cellX, currentY + rowHeight, borderPaint)
                         }
                     }
@@ -947,6 +1178,29 @@ object MemberExportUtils {
             val bytes = Base64.decode(cleaned, Base64.DEFAULT)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
+    }
+
+    private fun encodePassportThumbnailJpeg(
+        base64: String?,
+        targetWidth: Int,
+        targetHeight: Int
+    ): ByteArray? {
+        val src = decodeBase64Bitmap(base64) ?: return null
+        return try {
+            val thumb = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(thumb)
+            canvas.drawColor(Color.WHITE)
+            val dst = RectF(0f, 0f, targetWidth.toFloat(), targetHeight.toFloat())
+            drawBitmapCenterCroppedInRoundedRect(canvas, src, dst, 0f)
+            val out = ByteArrayOutputStream()
+            val ok = thumb.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            thumb.recycle()
+            if (ok && out.size() > 0) out.toByteArray() else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            src.recycle()
+        }
     }
 
     private fun drawBitmapCenterCroppedInRoundedRect(

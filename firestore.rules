@@ -463,6 +463,45 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isHexColor(val) {
+      return val is string && val.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidGlobalUiThemeConfig(data) {
+      return isValidId(data.activeThemeId) &&
+        data.activeThemeName is string && data.activeThemeName.size() >= 1 && data.activeThemeName.size() <= 60 &&
+        data.enabled is bool &&
+        isHexColor(data.lightPrimaryHex) &&
+        isHexColor(data.lightSecondaryHex) &&
+        isHexColor(data.lightTertiaryHex) &&
+        isHexColor(data.lightBackgroundHex) &&
+        isHexColor(data.lightSurfaceHex) &&
+        isHexColor(data.darkPrimaryHex) &&
+        isHexColor(data.darkSecondaryHex) &&
+        isHexColor(data.darkTertiaryHex) &&
+        isHexColor(data.darkBackgroundHex) &&
+        isHexColor(data.darkSurfaceHex) &&
+        isValidId(data.updatedBy) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomUiThemePreset(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        isHexColor(data.lightPrimaryHex) &&
+        isHexColor(data.lightSecondaryHex) &&
+        isHexColor(data.lightTertiaryHex) &&
+        isHexColor(data.lightBackgroundHex) &&
+        isHexColor(data.lightSurfaceHex) &&
+        isHexColor(data.darkPrimaryHex) &&
+        isHexColor(data.darkSecondaryHex) &&
+        isHexColor(data.darkTertiaryHex) &&
+        isHexColor(data.darkBackgroundHex) &&
+        isHexColor(data.darkSurfaceHex) &&
+        isValidId(data.updatedBy) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isValidNewsCoverPreset(data) {
       return data.code is string &&
         data.code.size() >= 1 &&
@@ -536,6 +575,51 @@ service cloud.firestore {
         isValidId(data.authorId) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDevInstall(data) {
+      return isValidId(data.userId) &&
+        (!('userEmail' in data) || data.userEmail == null || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        data.installSource in [
+          'GOOGLE_PLAY', 'DRIVE_APK', 'SIDELOAD_BROWSER', 'PACKAGE_INSTALLER',
+          'DIRECT_APK', 'ADB_DEV', 'OTHER', 'UNKNOWN'
+        ] &&
+        (!('installerPackage' in data) || data.installerPackage == null || (data.installerPackage is string && data.installerPackage.size() <= 120)) &&
+        (!('initiatingPackage' in data) || data.initiatingPackage == null || (data.initiatingPackage is string && data.initiatingPackage.size() <= 120)) &&
+        data.appVersionName is string && data.appVersionName.size() >= 1 && data.appVersionName.size() <= 32 &&
+        data.appVersionCode is int && data.appVersionCode >= 1 && data.appVersionCode <= 1000000 &&
+        data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 80 &&
+        data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 32 &&
+        data.firstInstallTimeMs is int && data.firstInstallTimeMs >= 0 && data.firstInstallTimeMs <= 9999999999999 &&
+        data.sessionCount is int && data.sessionCount >= 0 && data.sessionCount <= 10000000 &&
+        data.totalActiveSeconds is int && data.totalActiveSeconds >= 0 && data.totalActiveSeconds <= 500000000 &&
+        data.lastSessionSeconds is int && data.lastSessionSeconds >= 0 && data.lastSessionSeconds <= 86400 &&
+        data.activeNow is bool &&
+        data.lastScreen is string && data.lastScreen.size() >= 1 && data.lastScreen.size() <= 40 &&
+        isValidTimestamp(data.lastActiveAt) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGuestInstallDocId(installDocId) {
+      return installDocId is string && installDocId.matches('^guest_[a-zA-Z0-9_\\-]{12,48}$');
+    }
+
+    function isValidAdminAuditLog(data) {
+      return isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        (!('actorEmail' in data) || data.actorEmail == null || (data.actorEmail is string && data.actorEmail.size() <= 160)) &&
+        data.action in ['CREATE', 'UPDATE', 'DELETE'] &&
+        data.entityType in [
+          'NEWS', 'SCHEDULE', 'GALLERY', 'MEMBER', 'ADMIN',
+          'INFO_SECTION', 'INFO_ENTRY', 'CHECKLIST', 'CONFIG',
+          'CATEGORY', 'PRESET', 'DISCUSSION'
+        ] &&
+        isValidId(data.entityId) &&
+        data.entityTitle is string && data.entityTitle.size() >= 1 && data.entityTitle.size() <= 160 &&
+        (!('details' in data) || data.details == null || (data.details is string && data.details.size() <= 400)) &&
+        isValidTimestamp(data.createdAt);
     }
 
     // --- COLLECTION RULES ---
@@ -1017,42 +1101,99 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(memberId) && isAdmin();
     }
 
-    // 12. Konfigurasi Aplikasi (/app_config/version, /app_config/member_registration, /app_config/main_theme)
+    // 12. Konfigurasi Aplikasi (/app_config/version, /app_config/member_registration, /app_config/main_theme, /app_config/ui_theme)
     match /app_config/{configId} {
       allow get: if configId == 'version' ||
         configId == 'main_theme' ||
+        configId == 'ui_theme' ||
         (configId == 'member_registration' && isSignedIn() && isAdmin());
       allow list: if false;
 
-      allow create, update: if isSignedIn() && isAdmin() && (
-        (configId == 'version' &&
-          isValidAppVersionConfig(incoming()) &&
+      allow create, update: if isSignedIn() && (
+        (isAdmin() && (
+          (configId == 'version' &&
+            isValidAppVersionConfig(incoming()) &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().keys().hasAll([
+              'latestVersionCode', 'latestVersionName', 'releaseNotes',
+              'updateUrl', 'forceUpdate', 'updatedBy', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'latestVersionCode', 'latestVersionName', 'releaseNotes',
+              'updateUrl', 'forceUpdate', 'updatedBy', 'updatedAt'
+            ])) ||
+          (configId == 'member_registration' &&
+            isValidMemberRegistrationConfig(incoming()) &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().keys().hasAll([
+              'portalUrl', 'accessToken', 'enabled', 'updatedBy', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'portalUrl', 'accessToken', 'enabled', 'updatedBy', 'updatedAt'
+            ])) ||
+          (configId == 'main_theme' &&
+            isValidMainThemeConfig(incoming()) &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
+            incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'taglineMs', 'taglineEn', 'christmasMode', 'updatedBy', 'updatedAt']))
+        )) ||
+        (configId == 'ui_theme' &&
+          isBootstrappedAdmin() &&
+          isValidGlobalUiThemeConfig(incoming()) &&
           incoming().updatedBy == request.auth.uid &&
           incoming().keys().hasAll([
-            'latestVersionCode', 'latestVersionName', 'releaseNotes',
-            'updateUrl', 'forceUpdate', 'updatedBy', 'updatedAt'
+            'activeThemeId', 'activeThemeName', 'enabled',
+            'lightPrimaryHex', 'lightSecondaryHex', 'lightTertiaryHex', 'lightBackgroundHex', 'lightSurfaceHex',
+            'darkPrimaryHex', 'darkSecondaryHex', 'darkTertiaryHex', 'darkBackgroundHex', 'darkSurfaceHex',
+            'updatedBy', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
-            'latestVersionCode', 'latestVersionName', 'releaseNotes',
-            'updateUrl', 'forceUpdate', 'updatedBy', 'updatedAt'
-          ])) ||
-        (configId == 'member_registration' &&
-          isValidMemberRegistrationConfig(incoming()) &&
-          incoming().updatedBy == request.auth.uid &&
-          incoming().keys().hasAll([
-            'portalUrl', 'accessToken', 'enabled', 'updatedBy', 'updatedAt'
-          ]) &&
-          incoming().keys().hasOnly([
-            'portalUrl', 'accessToken', 'enabled', 'updatedBy', 'updatedAt'
-          ])) ||
-        (configId == 'main_theme' &&
-          isValidMainThemeConfig(incoming()) &&
-          incoming().updatedBy == request.auth.uid &&
-          incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
-          incoming().keys().hasOnly(['imageUrl', 'imageBase64', 'taglineMs', 'taglineEn', 'christmasMode', 'updatedBy', 'updatedAt']))
+            'activeThemeId', 'activeThemeName', 'enabled',
+            'lightPrimaryHex', 'lightSecondaryHex', 'lightTertiaryHex', 'lightBackgroundHex', 'lightSurfaceHex',
+            'darkPrimaryHex', 'darkSecondaryHex', 'darkTertiaryHex', 'darkBackgroundHex', 'darkSurfaceHex',
+            'updatedBy', 'updatedAt'
+          ]))
       );
 
       allow delete: if false;
+    }
+
+    // 23. Praset Tema UI Global (/ui_theme_presets/{presetId}) - KHUSUS pemilik raxxon47@gmail.com
+    match /ui_theme_presets/{presetId} {
+      allow get, list: if isSignedIn() && isBootstrappedAdmin();
+
+      allow create: if isSignedIn() &&
+        isBootstrappedAdmin() &&
+        isValidId(presetId) &&
+        isValidCustomUiThemePreset(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().keys().hasAll([
+          'name',
+          'lightPrimaryHex', 'lightSecondaryHex', 'lightTertiaryHex', 'lightBackgroundHex', 'lightSurfaceHex',
+          'darkPrimaryHex', 'darkSecondaryHex', 'darkTertiaryHex', 'darkBackgroundHex', 'darkSurfaceHex',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'name',
+          'lightPrimaryHex', 'lightSecondaryHex', 'lightTertiaryHex', 'lightBackgroundHex', 'lightSurfaceHex',
+          'darkPrimaryHex', 'darkSecondaryHex', 'darkTertiaryHex', 'darkBackgroundHex', 'darkSurfaceHex',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isBootstrappedAdmin() &&
+        isValidId(presetId) &&
+        isValidCustomUiThemePreset(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'lightPrimaryHex', 'lightSecondaryHex', 'lightTertiaryHex', 'lightBackgroundHex', 'lightSurfaceHex',
+          'darkPrimaryHex', 'darkSecondaryHex', 'darkTertiaryHex', 'darkBackgroundHex', 'darkSurfaceHex',
+          'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isBootstrappedAdmin() && isValidId(presetId);
     }
 
     // 13. Kategori Berita Dinamik (/news_categories/{catId}) - Bacaan umum; Admin sahaja boleh urus
@@ -1472,6 +1613,89 @@ service cloud.firestore {
             );
         }
       }
+    }
+
+    // 21. Telemetri Pemasangan & Pengguna Aktif (/dev_installs/{installDocId}) - Sokong mod Tetamu (write-only), bacaan & padam KHUSUS pemilik raxxon47@gmail.com
+    match /dev_installs/{installDocId} {
+      allow get: if isSignedIn() && isValidId(installDocId) && (
+        isBootstrappedAdmin() ||
+        resource == null ||
+        existing().userId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        isBootstrappedAdmin() ||
+        resource.data.userId == request.auth.uid
+      );
+
+      allow create: if isValidId(installDocId) &&
+        isValidDevInstall(incoming()) &&
+        incoming().keys().hasAll([
+          'userId', 'userName', 'installSource', 'appVersionName', 'appVersionCode',
+          'deviceModel', 'osVersion', 'firstInstallTimeMs', 'sessionCount',
+          'totalActiveSeconds', 'lastSessionSeconds', 'activeNow', 'lastScreen',
+          'lastActiveAt', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'userEmail', 'userName', 'installSource', 'installerPackage',
+          'initiatingPackage', 'appVersionName', 'appVersionCode', 'deviceModel',
+          'osVersion', 'firstInstallTimeMs', 'sessionCount', 'totalActiveSeconds',
+          'lastSessionSeconds', 'activeNow', 'lastScreen', 'lastActiveAt',
+          'createdAt', 'updatedAt'
+        ]) && (
+          (isSignedIn() && incoming().userId == request.auth.uid) ||
+          (isValidGuestInstallDocId(installDocId) &&
+            incoming().userId == 'guest' &&
+            !('userEmail' in incoming()) &&
+            incoming().sessionCount == 1 &&
+            incoming().totalActiveSeconds == 0 &&
+            incoming().lastSessionSeconds == 0)
+        );
+
+      allow update: if isValidId(installDocId) &&
+        isValidDevInstall(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userEmail', 'userName', 'installSource', 'installerPackage',
+          'initiatingPackage', 'appVersionName', 'appVersionCode', 'deviceModel',
+          'osVersion', 'firstInstallTimeMs', 'sessionCount', 'totalActiveSeconds',
+          'lastSessionSeconds', 'activeNow', 'lastScreen', 'lastActiveAt', 'updatedAt'
+        ]) && (
+          (isSignedIn() && incoming().userId == request.auth.uid) ||
+          (isValidGuestInstallDocId(installDocId) &&
+            existing().userId == 'guest' &&
+            !('userEmail' in incoming()) &&
+            incoming().sessionCount >= existing().sessionCount &&
+            incoming().sessionCount <= existing().sessionCount + 1 &&
+            incoming().totalActiveSeconds >= existing().totalActiveSeconds &&
+            incoming().totalActiveSeconds <= existing().totalActiveSeconds + 3600)
+        );
+
+      allow delete: if isSignedIn() && isValidId(installDocId) && isBootstrappedAdmin();
+    }
+
+    // 22. Log Audit Aktiviti Admin (/admin_audit_logs/{logId}) - Append-only oleh Admin, bacaan & padam KHUSUS pemilik raxxon47@gmail.com
+    match /admin_audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isBootstrappedAdmin();
+      allow list: if isSignedIn() && isBootstrappedAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidAdminAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().keys().hasAll([
+          'actorUid', 'actorName', 'action', 'entityType',
+          'entityId', 'entityTitle', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'actorUid', 'actorName', 'actorEmail', 'action', 'entityType',
+          'entityId', 'entityTitle', 'details', 'createdAt'
+        ]) &&
+        isAdmin();
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(logId) && isBootstrappedAdmin();
     }
   }
 }

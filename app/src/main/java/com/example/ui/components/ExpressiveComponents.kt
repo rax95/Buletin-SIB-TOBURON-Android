@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,20 +99,29 @@ fun <T> ExpressiveFloatingNavBar(
                 .widthIn(max = 680.dp)
                 .fillMaxWidth()
         ) {
+            val isScrollable = items.size >= 9
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(1.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (isScrollable) 2.dp else 1.dp),
+                modifier = if (isScrollable) {
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                }
             ) {
                 val labelFontSize = when {
+                    isScrollable -> 9.5.sp
                     items.size >= 8 -> 8.5.sp
                     items.size == 7 -> 9.sp
                     items.size == 6 -> 10.sp
                     else -> 11.sp
                 }
-                val labelLetterSpacing = if (items.size >= 6) (-0.3).sp else 0.sp
+                val labelLetterSpacing = if (items.size >= 6 && !isScrollable) (-0.3).sp else 0.sp
 
                 items.forEach { item ->
                     val selected = item.id == selectedId
@@ -140,11 +150,15 @@ fun <T> ExpressiveFloatingNavBar(
                     )
 
                     val interactionSource = remember { MutableInteractionSource() }
+                    val sizeModifier = if (isScrollable) {
+                        Modifier.widthIn(min = 56.dp)
+                    } else {
+                        Modifier.weight(1f)
+                    }
 
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
+                        modifier = sizeModifier
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .background(pillColor)
@@ -154,7 +168,7 @@ fun <T> ExpressiveFloatingNavBar(
                                 role = Role.Tab,
                                 onClick = { onSelect(item.id) }
                             )
-                            .padding(horizontal = 1.dp, vertical = 6.dp)
+                            .padding(horizontal = if (isScrollable) 8.dp else 1.dp, vertical = 6.dp)
                             .testTag("nav_tab_${item.route}")
                     ) {
                         CompositionLocalProvider(LocalContentColor provides contentColor) {

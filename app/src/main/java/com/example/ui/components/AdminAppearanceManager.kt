@@ -336,20 +336,6 @@ fun AdminMainThemeView(
                             contentDescription = tr("Pratonton tema utama penuh", "Expanded main theme preview"),
                             modifier = Modifier.fillMaxSize()
                         )
-                        val isDark = LocalIsDarkTheme.current
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = when {
-                                            christmasMode && isDark -> listOf(Color(0x669E1B1B), Color(0xDD4A080C))
-                                            christmasMode -> listOf(Color(0x66C44924), Color(0xDD2E5B49))
-                                            else -> listOf(Color(0x550E4139), Color(0xDD0B2D27))
-                                        }
-                                    )
-                                )
-                        )
                         SnowfallOverlay(
                             enabled = christmasMode,
                             modifier = Modifier.fillMaxSize()
@@ -414,20 +400,6 @@ fun AdminMainThemeView(
                             imageBase64 = imageBase64,
                             contentDescription = tr("Pratonton tema kecil", "Retracted main theme preview"),
                             modifier = Modifier.fillMaxSize()
-                        )
-                        val isDarkRetracted = LocalIsDarkTheme.current
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = when {
-                                            christmasMode && isDarkRetracted -> listOf(Color(0x779E1B1B), Color(0xE04A080C))
-                                            christmasMode -> listOf(Color(0x77C44924), Color(0xE02E5B49))
-                                            else -> listOf(Color(0x770E4139), Color(0xE00B2D27))
-                                        }
-                                    )
-                                )
                         )
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,

@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -135,6 +137,7 @@ import com.example.data.GalleryPhoto
 import com.example.data.InfoChecklistItem
 import com.example.data.InfoEntry
 import com.example.data.InfoSection
+import com.example.data.MemberExportField
 import com.example.data.MemberExportFormat
 import com.example.data.MemberExportUtils
 import com.example.data.MemberOnboardingPrefs
@@ -179,6 +182,7 @@ import com.example.ui.i18n.AppLanguageManager
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.screens.AdminScreen
+import com.example.ui.screens.DevDashboardScreen
 import com.example.ui.screens.DiscussionsScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.InfoScreen
@@ -225,6 +229,7 @@ private enum class BulletinTab(
     GALLERY("gallery", "Galeri", "Gallery", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
     DISCUSSIONS("discussions", "Perbincangan", "Discussions", Icons.Filled.Forum, Icons.Outlined.Forum),
     ADMIN("admin", "Admin", "Admin", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings),
+    DEV("dev", "dev/", "dev/", Icons.Filled.Terminal, Icons.Outlined.Terminal),
     ACCOUNT("account", "Akaun", "Account", Icons.Filled.Person, Icons.Outlined.Person);
 
     fun label(lang: AppLanguage): String = if (lang == AppLanguage.EN) labelEn else labelMs
@@ -311,14 +316,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val initialGlobalUiTheme = com.example.ui.theme.GlobalUiThemePrefs.load(this)
         setContent {
             val currentLanguage by AppLanguageManager.language.collectAsStateWithLifecycle()
             var isChristmasTheme by remember { mutableStateOf(initialChristmasMode) }
+            var globalUiTheme by remember { mutableStateOf(initialGlobalUiTheme) }
 
             CompositionLocalProvider(LocalAppLanguage provides currentLanguage) {
                 BuletinSibTheme(
                     darkTheme = isSystemInDarkTheme(),
-                    christmasMode = isChristmasTheme
+                    christmasMode = isChristmasTheme,
+                    customTheme = globalUiTheme
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         AppContent(
@@ -335,6 +343,10 @@ class MainActivity : ComponentActivity() {
                                         .apply()
                                     isChristmasTheme = serverEnabled
                                 }
+                            },
+                            onGlobalUiThemeChange = { serverTheme ->
+                                globalUiTheme = serverTheme
+                                com.example.ui.theme.GlobalUiThemePrefs.save(appCtx, serverTheme)
                             },
                             onUserToggleChristmasTheme = { enabled ->
                                 isChristmasTheme = enabled
@@ -396,6 +408,7 @@ fun AppContent(
     onConsumeDeepLink: () -> Unit = {},
     awaitPrewarmedFirestore: suspend () -> FirebaseFirestore? = { null },
     onChristmasThemeChange: (Boolean) -> Unit = {},
+    onGlobalUiThemeChange: (com.example.data.GlobalUiThemeConfig) -> Unit = {},
     onUserToggleChristmasTheme: (Boolean) -> Unit = {}
 ) {
     var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
@@ -467,6 +480,7 @@ fun AppContent(
                         pendingDeepLink = pendingDeepLink,
                         onConsumeDeepLink = onConsumeDeepLink,
                         onChristmasThemeChange = onChristmasThemeChange,
+                        onGlobalUiThemeChange = onGlobalUiThemeChange,
                         onUserToggleChristmasTheme = onUserToggleChristmasTheme,
                         onGoogleSignInSuccess = {
                             currentUser = Firebase.auth.currentUser
@@ -506,6 +520,7 @@ private fun BuletinMainShell(
     pendingDeepLink: Pair<String, String>?,
     onConsumeDeepLink: () -> Unit,
     onChristmasThemeChange: (Boolean) -> Unit,
+    onGlobalUiThemeChange: (com.example.data.GlobalUiThemeConfig) -> Unit,
     onUserToggleChristmasTheme: (Boolean) -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onExitGuestMode: () -> Unit,
@@ -558,16 +573,23 @@ private fun BuletinMainShell(
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val adminMembers by viewModel.adminMembers.collectAsStateWithLifecycle()
     val registeredUsers by viewModel.registeredUsers.collectAsStateWithLifecycle()
+    val devInstallsState by viewModel.devInstallsState.collectAsStateWithLifecycle()
+    val adminAuditLogsState by viewModel.adminAuditLogsState.collectAsStateWithLifecycle()
     val appVersionConfig by viewModel.appVersionConfig.collectAsStateWithLifecycle()
     val memberRegistrationConfig by viewModel.memberRegistrationConfig.collectAsStateWithLifecycle()
     val newsCategories by viewModel.newsCategories.collectAsStateWithLifecycle()
     val scheduleCategories by viewModel.scheduleCategories.collectAsStateWithLifecycle()
     val galleryCategories by viewModel.galleryCategories.collectAsStateWithLifecycle()
     val mainThemeConfig by viewModel.mainThemeConfig.collectAsStateWithLifecycle()
+    val globalUiThemeConfig by viewModel.globalUiThemeConfig.collectAsStateWithLifecycle()
+    val uiThemePresets by viewModel.uiThemePresets.collectAsStateWithLifecycle()
     LaunchedEffect(mainThemeConfig) {
         if (mainThemeConfig != null) {
             onChristmasThemeChange(mainThemeConfig?.christmasMode == true)
         }
+    }
+    LaunchedEffect(globalUiThemeConfig) {
+        globalUiThemeConfig?.let { onGlobalUiThemeChange(it) }
     }
     val newsCoverPresets by viewModel.newsCoverPresets.collectAsStateWithLifecycle()
     val infoSections by viewModel.infoSections.collectAsStateWithLifecycle()
@@ -583,6 +605,7 @@ private fun BuletinMainShell(
     val ownMemberStatus by viewModel.ownMemberStatus.collectAsStateWithLifecycle()
     val ownMemberDetail by viewModel.ownMemberDetail.collectAsStateWithLifecycle()
     val unreadNewMemberCount by viewModel.unreadNewMemberCount.collectAsStateWithLifecycle()
+    val unreadDiscussionCount by viewModel.unreadDiscussionCount.collectAsStateWithLifecycle()
     val isLoadingMemberDetail by viewModel.isLoadingMemberDetail.collectAsStateWithLifecycle()
     val activePhotoComments by viewModel.activePhotoComments.collectAsStateWithLifecycle()
     val isPostingComment by viewModel.isPostingComment.collectAsStateWithLifecycle()
@@ -607,11 +630,17 @@ private fun BuletinMainShell(
     var isActiveInfoSectionChecklist by remember { mutableStateOf(false) }
     var isViewingInfoDetail by remember { mutableStateOf(false) }
     val isGuest = currentUser == null
-    val visibleTabs = remember(isAdmin) {
-        if (isAdmin) BulletinTab.entries
-        else BulletinTab.entries.filter { it != BulletinTab.ADMIN }
+    val isDevOwner = viewModel.isBootstrappedAdmin && !viewAsNormalUser
+    val visibleTabs = remember(isAdmin, isDevOwner) {
+        BulletinTab.entries.filter { tab ->
+            when (tab) {
+                BulletinTab.ADMIN -> isAdmin
+                BulletinTab.DEV -> isDevOwner
+                else -> true
+            }
+        }
     }
-    LaunchedEffect(isAdmin, currentTab, activeInfoSectionCode, isActiveInfoSectionChecklist) {
+    LaunchedEffect(isAdmin, isDevOwner, currentTab, activeInfoSectionCode, isActiveInfoSectionChecklist) {
         if (currentTab != BulletinTab.NEWS) {
             newsCreateFabState.isMenuExpanded = false
         }
@@ -627,8 +656,14 @@ private fun BuletinMainShell(
         if (!isAdmin && currentTab == BulletinTab.ADMIN) {
             currentTab = BulletinTab.NEWS
         }
+        if (!isDevOwner && currentTab == BulletinTab.DEV) {
+            currentTab = BulletinTab.NEWS
+        }
         if (currentTab == BulletinTab.ADMIN) {
             viewModel.clearUnreadNewMemberCount()
+        }
+        if (currentTab == BulletinTab.DISCUSSIONS) {
+            viewModel.clearUnreadDiscussionCount()
         }
     }
     var focusedNewsId by remember { mutableStateOf<String?>(null) }
@@ -663,6 +698,7 @@ private fun BuletinMainShell(
     var showMemberExportDialog by remember { mutableStateOf(false) }
     var isExportingFile by remember { mutableStateOf(false) }
     var pendingExportMembers by remember { mutableStateOf<List<ChurchMemberDetail>>(emptyList()) }
+    var pendingExportFields by remember { mutableStateOf<Set<MemberExportField>>(MemberExportField.defaultSet()) }
     var pendingSingleMemberCv by remember { mutableStateOf<ChurchMemberDetail?>(null) }
     var showAddAdminDialog by remember { mutableStateOf(false) }
     var showMemberQrScanner by remember { mutableStateOf(false) }
@@ -718,14 +754,24 @@ private fun BuletinMainShell(
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val currentTabRouteState = androidx.compose.runtime.rememberUpdatedState(currentTab.route)
+    LaunchedEffect(currentUser?.uid, currentTab) {
+        viewModel.recordDevHeartbeat(context, currentTab.route)
+        while (true) {
+            delay(60_000L)
+            viewModel.recordDevHeartbeat(context, currentTabRouteState.value)
+        }
+    }
     DisposableEffect(lifecycleOwner, context, currentUser?.uid) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     shouldPromptPushOptIn = BulletinNotificationManager.shouldShowOptInPopup(context)
                     memberCooldownElapsed = MemberOnboardingPrefs.isCooldownElapsed(context, currentUser?.uid)
+                    viewModel.recordDevSessionStart(context, currentTabRouteState.value)
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    viewModel.recordDevSessionEnd(context, currentTabRouteState.value)
                     BulletinNotificationManager.triggerImmediateBackgroundSync(
                         context = context,
                         delaySeconds = 90L
@@ -742,6 +788,7 @@ private fun BuletinMainShell(
         contract = ActivityResultContracts.CreateDocument(MemberExportFormat.EXCEL.mimeType)
     ) { uri ->
         val membersToExport = pendingExportMembers
+        val fieldsToExport = pendingExportFields
         if (uri != null && membersToExport.isNotEmpty()) {
             scope.launch {
                 isExportingFile = true
@@ -749,10 +796,12 @@ private fun BuletinMainShell(
                     context = context,
                     uri = uri,
                     members = membersToExport,
-                    format = MemberExportFormat.EXCEL
+                    format = MemberExportFormat.EXCEL,
+                    selectedFields = fieldsToExport
                 )
                 isExportingFile = false
                 pendingExportMembers = emptyList()
+                pendingExportFields = MemberExportField.defaultSet()
                 res.onSuccess { count ->
                     viewModel.showSnackbar(
                         AppLanguageManager.tr(
@@ -771,6 +820,7 @@ private fun BuletinMainShell(
             }
         } else {
             pendingExportMembers = emptyList()
+            pendingExportFields = MemberExportField.defaultSet()
         }
     }
 
@@ -778,6 +828,7 @@ private fun BuletinMainShell(
         contract = ActivityResultContracts.CreateDocument(MemberExportFormat.PDF.mimeType)
     ) { uri ->
         val membersToExport = pendingExportMembers
+        val fieldsToExport = pendingExportFields
         if (uri != null && membersToExport.isNotEmpty()) {
             scope.launch {
                 isExportingFile = true
@@ -785,10 +836,12 @@ private fun BuletinMainShell(
                     context = context,
                     uri = uri,
                     members = membersToExport,
-                    format = MemberExportFormat.PDF
+                    format = MemberExportFormat.PDF,
+                    selectedFields = fieldsToExport
                 )
                 isExportingFile = false
                 pendingExportMembers = emptyList()
+                pendingExportFields = MemberExportField.defaultSet()
                 res.onSuccess { count ->
                     viewModel.showSnackbar(
                         AppLanguageManager.tr(
@@ -807,6 +860,7 @@ private fun BuletinMainShell(
             }
         } else {
             pendingExportMembers = emptyList()
+            pendingExportFields = MemberExportField.defaultSet()
         }
     }
 
@@ -1109,38 +1163,46 @@ private fun BuletinMainShell(
                 title = alert.title,
                 body = alert.body
             )
-            val result = snackbarHostState.showSnackbar(
-                message = "${alert.title} — ${alert.body}",
-                actionLabel = AppLanguageManager.tr("Buka", "Open"),
-                duration = SnackbarDuration.Long
-            )
-            if (result == SnackbarResult.ActionPerformed) {
-                when {
-                    alert.type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true) -> {
-                        if (isRealAdmin) {
-                            viewModel.setViewAsNormalUser(false)
-                            currentTab = BulletinTab.ADMIN
-                            viewModel.clearUnreadNewMemberCount()
-                            if (alert.itemId.isNotBlank()) viewModel.loadMemberDetail(alert.itemId)
+            if (alert.type.equals(BulletinNotificationManager.TYPE_DISCUSSION, ignoreCase = true) &&
+                currentTab == BulletinTab.DISCUSSIONS
+            ) {
+                viewModel.clearUnreadDiscussionCount()
+            }
+            scope.launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = "${alert.title} — ${alert.body}",
+                    actionLabel = AppLanguageManager.tr("Buka", "Open"),
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    when {
+                        alert.type.equals(BulletinNotificationManager.TYPE_MEMBER_REGISTERED, ignoreCase = true) -> {
+                            if (isRealAdmin) {
+                                viewModel.setViewAsNormalUser(false)
+                                currentTab = BulletinTab.ADMIN
+                                viewModel.clearUnreadNewMemberCount()
+                                if (alert.itemId.isNotBlank()) viewModel.loadMemberDetail(alert.itemId)
+                            }
                         }
-                    }
-                    alert.type.equals(BulletinNotificationManager.TYPE_SCHEDULE, ignoreCase = true) -> {
-                        if (alert.itemId.isNotBlank()) focusedScheduleId = alert.itemId
-                        currentTab = BulletinTab.SCHEDULES
-                    }
-                    alert.type.equals(BulletinNotificationManager.TYPE_GALLERY, ignoreCase = true) -> {
-                        currentTab = BulletinTab.GALLERY
-                    }
-                    alert.type.equals(BulletinNotificationManager.TYPE_INFO, ignoreCase = true) -> {
-                        currentTab = BulletinTab.INFO
-                    }
-                    alert.type.equals(BulletinNotificationManager.TYPE_DISCUSSION, ignoreCase = true) -> {
-                        if (alert.itemId.isNotBlank()) focusedDiscussionId = alert.itemId
-                        currentTab = BulletinTab.DISCUSSIONS
-                    }
-                    else -> {
-                        if (alert.itemId.isNotBlank()) focusedNewsId = alert.itemId
-                        currentTab = BulletinTab.NEWS
+                        alert.type.equals(BulletinNotificationManager.TYPE_SCHEDULE, ignoreCase = true) -> {
+                            if (alert.itemId.isNotBlank()) focusedScheduleId = alert.itemId
+                            currentTab = BulletinTab.SCHEDULES
+                        }
+                        alert.type.equals(BulletinNotificationManager.TYPE_GALLERY, ignoreCase = true) -> {
+                            currentTab = BulletinTab.GALLERY
+                        }
+                        alert.type.equals(BulletinNotificationManager.TYPE_INFO, ignoreCase = true) -> {
+                            currentTab = BulletinTab.INFO
+                        }
+                        alert.type.equals(BulletinNotificationManager.TYPE_DISCUSSION, ignoreCase = true) -> {
+                            if (alert.itemId.isNotBlank()) focusedDiscussionId = alert.itemId
+                            currentTab = BulletinTab.DISCUSSIONS
+                            viewModel.clearUnreadDiscussionCount()
+                        }
+                        else -> {
+                            if (alert.itemId.isNotBlank()) focusedNewsId = alert.itemId
+                            currentTab = BulletinTab.NEWS
+                        }
                     }
                 }
             }
@@ -1160,13 +1222,17 @@ private fun BuletinMainShell(
     }
 
     val appLang = LocalAppLanguage.current
-    val navItems = remember(visibleTabs, appLang, unreadNewMemberCount) {
+    val navItems = remember(visibleTabs, appLang, unreadNewMemberCount, unreadDiscussionCount) {
         visibleTabs.map { tab ->
             ExpressiveNavItem(
                 id = tab,
                 route = tab.route,
                 label = tab.label(appLang),
-                badgeCount = if (tab == BulletinTab.ADMIN) unreadNewMemberCount else 0,
+                badgeCount = when (tab) {
+                    BulletinTab.ADMIN -> unreadNewMemberCount
+                    BulletinTab.DISCUSSIONS -> unreadDiscussionCount
+                    else -> 0
+                },
                 icon = { selected, contentDesc ->
                     BulletinTabIcon(
                         tab = tab,
@@ -1209,7 +1275,7 @@ private fun BuletinMainShell(
                 val hideScheduleEditorFab = currentTab == BulletinTab.SCHEDULES && showScheduleEditor
                 val hideGalleryDetailFab = currentTab == BulletinTab.GALLERY && isViewingGalleryDetail
                 val hideInfoDetailFab = currentTab == BulletinTab.INFO && (isViewingInfoDetail || showKeepChecklistComposer)
-                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DISCUSSIONS && currentTab != BulletinTab.PEDOMAN && !hideNewsDetailFab && !hideScheduleEditorFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
+                if (isAdmin && currentTab != BulletinTab.ACCOUNT && currentTab != BulletinTab.ADMIN && currentTab != BulletinTab.DEV && currentTab != BulletinTab.DISCUSSIONS && currentTab != BulletinTab.PEDOMAN && !hideNewsDetailFab && !hideScheduleEditorFab && !hideGalleryDetailFab && !hideInfoDetailFab && !showMemberEditor && !showSelfMemberEditor && !showGeminiAssistant) {
                     if (currentTab == BulletinTab.NEWS) {
                         NewsAdminFabWithMenu(
                             fabState = newsCreateFabState,
@@ -1493,7 +1559,7 @@ private fun BuletinMainShell(
                                 editingPhoto = null
                                 showPhotoEditor = true
                             }
-                            BulletinTab.PEDOMAN, BulletinTab.DISCUSSIONS, BulletinTab.ADMIN, BulletinTab.ACCOUNT -> Pair("", {})
+                            BulletinTab.PEDOMAN, BulletinTab.DISCUSSIONS, BulletinTab.ADMIN, BulletinTab.DEV, BulletinTab.ACCOUNT -> Pair("", {})
                         }
                         if (currentTab == BulletinTab.GALLERY) {
                             Surface(
@@ -1684,7 +1750,35 @@ private fun BuletinMainShell(
                                         onSummarizePedoman = geminiViewModel::summarizePedoman,
                                         onClearPedomanAi = geminiViewModel::clearPedomanAiState,
                                         onOpenPedomanTab = { currentTab = BulletinTab.PEDOMAN },
-                                        onShowMessage = viewModel::showSnackbar
+                                        onShowMessage = viewModel::showSnackbar,
+                                        isViewingAsNormalUser = viewAsNormalUser,
+                                        onSwitchToAdminView = { viewModel.setViewAsNormalUser(false) },
+                                        onSwitchToUserView = {
+                                            viewModel.setViewAsNormalUser(true)
+                                            scope.launch {
+                                                val result = snackbarHostState.showSnackbar(
+                                                    message = AppLanguageManager.tr(
+                                                        "Paparan pengguna biasa aktif. Tukar semula di tab Akaun.",
+                                                        "Viewing as normal user. Switch back in the Account tab."
+                                                    ),
+                                                    actionLabel = AppLanguageManager.tr("Kembali", "Back"),
+                                                    duration = SnackbarDuration.Long
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    viewModel.setViewAsNormalUser(false)
+                                                }
+                                            }
+                                        },
+                                        onSaveMainTheme = { imageUrl, imageBase64, taglineMs, taglineEn, christmasMode, onDone ->
+                                            viewModel.saveMainThemeConfig(
+                                                imageUrl = imageUrl,
+                                                imageBase64 = imageBase64,
+                                                taglineMs = taglineMs,
+                                                taglineEn = taglineEn,
+                                                christmasMode = christmasMode,
+                                                onComplete = onDone
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -2083,6 +2177,42 @@ private fun BuletinMainShell(
                             }
                         }
 
+                        BulletinTab.DEV -> {
+                            if (isDevOwner) {
+                                DevDashboardScreen(
+                                    ownerEmail = currentUser?.email.orEmpty(),
+                                    installsState = devInstallsState,
+                                    auditLogsState = adminAuditLogsState,
+                                    registeredUsersCount = registeredUsers.size,
+                                    onDeleteInstallRecord = { installId ->
+                                        viewModel.deleteDevInstallRecord(installId)
+                                    },
+                                    onDeleteAuditLog = { logId ->
+                                        viewModel.deleteAdminAuditLog(logId)
+                                    },
+                                    onClearAllAuditLogs = { logIds ->
+                                        viewModel.clearAllAdminAuditLogs(logIds)
+                                    },
+                                    activeGlobalTheme = globalUiThemeConfig,
+                                    savedThemePresets = uiThemePresets,
+                                    isChristmasModeActive = mainThemeConfig?.christmasMode == true,
+                                    isBusy = isBusy,
+                                    onPushGlobalTheme = { themeConfig ->
+                                        viewModel.pushGlobalUiTheme(themeConfig)
+                                    },
+                                    onResetGlobalTheme = {
+                                        viewModel.resetGlobalUiTheme()
+                                    },
+                                    onSaveThemePreset = { preset, alsoPushGlobally ->
+                                        viewModel.saveUiThemePreset(preset, alsoPushGlobally)
+                                    },
+                                    onDeleteThemePreset = { preset ->
+                                        viewModel.deleteUiThemePreset(preset)
+                                    }
+                                )
+                            }
+                        }
+
                         BulletinTab.ACCOUNT -> {
                             ProfileAdminScreen(
                                 isGuest = currentUser == null,
@@ -2442,7 +2572,8 @@ private fun BuletinMainShell(
             membersCount = currentMembersCount,
             isBusy = isBusy || isExportingFile,
             onDismiss = { showMemberExportDialog = false },
-            onSelectFormat = { format ->
+            onSelectFormat = { format, selectedFields ->
+                pendingExportFields = selectedFields
                 viewModel.prepareMembersForExport { details ->
                     showMemberExportDialog = false
                     pendingExportMembers = details

@@ -12,8 +12,11 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+import com.example.data.GlobalUiThemeConfig
+
 val LocalIsChristmasTheme = compositionLocalOf { false }
 val LocalIsDarkTheme = compositionLocalOf { false }
+val LocalGlobalUiTheme = compositionLocalOf<GlobalUiThemeConfig?> { null }
 
 private val LightColorScheme = lightColorScheme(
     primary = SanctuaryPine,
@@ -147,9 +150,13 @@ val BulletinShapes = Shapes(
 fun BuletinSibTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     christmasMode: Boolean = false,
+    customTheme: GlobalUiThemeConfig? = null,
     content: @Composable () -> Unit
 ) {
+    val activeCustom = customTheme?.takeIf { it.enabled }
     val colorScheme = when {
+        activeCustom != null && darkTheme -> CustomThemeColors.buildDarkColorScheme(activeCustom)
+        activeCustom != null -> CustomThemeColors.buildLightColorScheme(activeCustom)
         christmasMode && darkTheme -> ChristmasDarkColorScheme
         christmasMode -> ChristmasLightColorScheme
         darkTheme -> DarkColorScheme
@@ -158,7 +165,8 @@ fun BuletinSibTheme(
 
     CompositionLocalProvider(
         LocalIsChristmasTheme provides christmasMode,
-        LocalIsDarkTheme provides darkTheme
+        LocalIsDarkTheme provides darkTheme,
+        LocalGlobalUiTheme provides activeCustom
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

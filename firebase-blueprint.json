@@ -1148,6 +1148,188 @@
         }
       },
       "required": ["index", "data", "authorId", "createdAt"]
+    },
+    "DevInstallRecord": {
+      "title": "DevInstallRecord",
+      "description": "Rekod pemasangan peranti (pengguna log masuk & mod tetamu), sumber pemasangan, status aktif semasa, dan jumlah masa dalam aplikasi (bacaan khusus pemilik raxxon47@gmail.com).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID pengguna Firebase Auth pemilik pemasangan atau 'guest' bagi mod tetamu (immutable)"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Alamat emel Google pengguna jika ada (pilihan)"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Nama paparan pengguna (1-80 aksara)"
+        },
+        "installSource": {
+          "type": "string",
+          "enum": [
+            "GOOGLE_PLAY",
+            "DRIVE_APK",
+            "SIDELOAD_BROWSER",
+            "PACKAGE_INSTALLER",
+            "DIRECT_APK",
+            "ADB_DEV",
+            "OTHER",
+            "UNKNOWN"
+          ],
+          "description": "Klasifikasi sumber pemasangan aplikasi"
+        },
+        "installerPackage": {
+          "type": "string",
+          "description": "Nama pakej pemasang Android daripada InstallSourceInfo (pilihan)"
+        },
+        "initiatingPackage": {
+          "type": "string",
+          "description": "Nama pakej pemula pemasangan Android (pilihan)"
+        },
+        "appVersionName": {
+          "type": "string",
+          "description": "Nama versi aplikasi (contoh: 1.0.0)"
+        },
+        "appVersionCode": {
+          "type": "integer",
+          "description": "Kod versi aplikasi (1-1000000)"
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Pengeluar dan model peranti"
+        },
+        "osVersion": {
+          "type": "string",
+          "description": "Versi Android OS (contoh: Android 15 (API 35))"
+        },
+        "firstInstallTimeMs": {
+          "type": "integer",
+          "description": "Waktu pemasangan pertama peranti dalam milisaat epoch"
+        },
+        "sessionCount": {
+          "type": "integer",
+          "description": "Jumlah sesi penggunaan aplikasi"
+        },
+        "totalActiveSeconds": {
+          "type": "integer",
+          "description": "Jumlah masa aktif terkumpul dalam saat"
+        },
+        "lastSessionSeconds": {
+          "type": "integer",
+          "description": "Tempoh sesi terakhir dalam saat (maks 86400)"
+        },
+        "activeNow": {
+          "type": "boolean",
+          "description": "Penanda sama ada pengguna sedang aktif di foreground"
+        },
+        "lastScreen": {
+          "type": "string",
+          "description": "Route tab terakhir yang dibuka"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu aktif terakhir (FieldValue.serverTimestamp())"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu rekod dicipta (FieldValue.serverTimestamp(), immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu rekod dikemas kini terakhir (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "installSource",
+        "appVersionName",
+        "appVersionCode",
+        "deviceModel",
+        "osVersion",
+        "firstInstallTimeMs",
+        "sessionCount",
+        "totalActiveSeconds",
+        "lastSessionSeconds",
+        "activeNow",
+        "lastScreen",
+        "lastActiveAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Log audit append-only bagi setiap aktiviti tambah, edit, kemas kini, atau padam oleh admin (bacaan & padam khusus pemilik raxxon47@gmail.com).",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "description": "UID admin yang melakukan tindakan"
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Nama paparan admin (1-80 aksara)"
+        },
+        "actorEmail": {
+          "type": "string",
+          "description": "Alamat emel Google admin jika ada (pilihan)"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["CREATE", "UPDATE", "DELETE"],
+          "description": "Jenis tindakan admin"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": [
+            "NEWS",
+            "SCHEDULE",
+            "GALLERY",
+            "MEMBER",
+            "ADMIN",
+            "INFO_SECTION",
+            "INFO_ENTRY",
+            "CHECKLIST",
+            "CONFIG",
+            "CATEGORY",
+            "PRESET",
+            "DISCUSSION"
+          ],
+          "description": "Jenis entiti yang diubah"
+        },
+        "entityId": {
+          "type": "string",
+          "description": "ID entiti sasaran"
+        },
+        "entityTitle": {
+          "type": "string",
+          "description": "Tajuk ringkas entiti sasaran (1-160 aksara)"
+        },
+        "details": {
+          "type": "string",
+          "description": "Ringkasan tambahan perubahan (pilihan, maks 400 aksara)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu tindakan direkodkan (FieldValue.serverTimestamp(), immutable)"
+        }
+      },
+      "required": [
+        "actorUid",
+        "actorName",
+        "action",
+        "entityType",
+        "entityId",
+        "entityTitle",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1229,7 +1411,7 @@
     },
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AppVersionConfig" },
-      "description": "Konfigurasi aplikasi (/app_config/version, /app_config/member_registration, dan /app_config/main_theme)"
+      "description": "Konfigurasi aplikasi (/app_config/version, /app_config/member_registration, /app_config/main_theme, dan /app_config/ui_theme)"
     },
     "/news_categories/{catId}": {
       "schema": { "$ref": "#/entities/DynamicCategoryItem" },
@@ -1258,6 +1440,18 @@
     "/info_checklist_items/{itemId}": {
       "schema": { "$ref": "#/entities/InfoChecklistItem" },
       "description": "Senarai item boleh tanda semak di dalam seksyen Checklist pada tab Info"
+    },
+    "/dev_installs/{installDocId}": {
+      "schema": { "$ref": "#/entities/DevInstallRecord" },
+      "description": "Telemetri pemasangan peranti, sumber pemasangan, pengguna aktif, dan jumlah masa dalam aplikasi (bacaan khusus pemilik raxxon47@gmail.com)"
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Log audit aktiviti admin (tambah/edit/kemas kini/padam) mengikut hierarki masa (bacaan & padam khusus pemilik raxxon47@gmail.com)"
+    },
+    "/ui_theme_presets/{presetId}": {
+      "schema": { "type": "object" },
+      "description": "Koleksi tema warna UI tersuai yang dicipta dan diuruskan oleh pemilik pembangun raxxon47@gmail.com untuk ditolak secara global ke aplikasi"
     }
   }
 }

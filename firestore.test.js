@@ -3377,3 +3377,412 @@ test("Discussions emit published notification_events readable by anyone while bl
   );
 });
 
+test("dev_installs enforces owner-write and bootstrapped owner-only global read/delete", async () => {
+  const ts = pastDate(5000);
+  const laterTs = pastDate(1000);
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(JEMAAT_BOB, { email: "bob@example.com", email_verified: true }).firestore();
+  const delegatedDb = testEnv.authenticatedContext(DELEGATED_ADMIN_UID, { email: "delegated@example.com", email_verified: true }).firestore();
+  const spoofedDb = spoofedAdminContext().firestore();
+  const ownerDb = adminContext().firestore();
+
+  // Seed delegated admin doc
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(DELEGATED_ADMIN_UID).set({
+      displayName: "Delegated Admin",
+      roleTitle: "Secretary",
+      addedBy: ADMIN_UID,
+      createdAt: ts,
+    });
+  });
+
+  const validInstall = {
+    userId: JEMAAT_ALICE,
+    userEmail: "alice@example.com",
+    userName: "Alice",
+    installSource: "DRIVE_APK",
+    installerPackage: "com.google.android.packageinstaller",
+    initiatingPackage: "com.google.android.apps.docs",
+    appVersionName: "1.2.0",
+    appVersionCode: 12,
+    deviceModel: "Samsung SM-A556E",
+    osVersion: "Android 15 (API 35)",
+    firstInstallTimeMs: Date.now() - 86400000,
+    sessionCount: 1,
+    totalActiveSeconds: 0,
+    lastSessionSeconds: 0,
+    activeNow: true,
+    lastScreen: "news",
+    lastActiveAt: ts,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated cannot read or write
+  await assertFails(guestDb.collection("dev_installs").doc("dev_alice_01").set(validInstall));
+  await assertFails(guestDb.collection("dev_installs").doc("dev_alice_01").get());
+
+  // Invalid installSource or extra ghost field denied
+  await assertFails(aliceDb.collection("dev_installs").doc("dev_alice_bad").set({ ...validInstall, installSource: "TORRENT" }));
+  await assertFails(aliceDb.collection("dev_installs").doc("dev_alice_ghost").set({ ...validInstall, extra: "nope" }));
+  await assertFails(bobDb.collection("dev_installs").doc("dev_alice_spoof").set(validInstall));
+
+  // Owner (Alice) can create, read own, list own, and update activity
+  await assertSucceeds(aliceDb.collection("dev_installs").doc("dev_alice_01").set(validInstall));
+  await assertSucceeds(aliceDb.collection("dev_installs").doc("dev_alice_01").get());
+  await assertSucceeds(aliceDb.collection("dev_installs").where("userId", "==", JEMAAT_ALICE).get());
+  await assertSucceeds(
+    aliceDb.collection("dev_installs").doc("dev_alice_01").update({
+      sessionCount: 2,
+      totalActiveSeconds: 180,
+      lastSessionSeconds: 180,
+      activeNow: false,
+      lastScreen: "schedules",
+      lastActiveAt: laterTs,
+      updatedAt: laterTs,
+    })
+  );
+
+  // Immutable userId & createdAt cannot change
+  await assertFails(aliceDb.collection("dev_installs").doc("dev_alice_01").update({ userId: JEMAAT_BOB, updatedAt: laterTs }));
+  await assertFails(aliceDb.collection("dev_installs").doc("dev_alice_01").update({ createdAt: laterTs, updatedAt: laterTs }));
+
+  // Bob, delegated admin, and spoofed unverified raxxon47 CANNOT read/list all or delete Alice's install
+  await assertFails(bobDb.collection("dev_installs").doc("dev_alice_01").get());
+  await assertFails(bobDb.collection("dev_installs").get());
+  await assertFails(delegatedDb.collection("dev_installs").doc("dev_alice_01").get());
+  await assertFails(delegatedDb.collection("dev_installs").get());
+  await assertFails(delegatedDb.collection("dev_installs").doc("dev_alice_01").delete());
+  await assertFails(spoofedDb.collection("dev_installs").doc("dev_alice_01").get());
+  await assertFails(spoofedDb.collection("dev_installs").get());
+  await assertFails(aliceDb.collection("dev_installs").doc("dev_alice_01").delete());
+
+  // Verified bootstrapped owner (raxxon47@gmail.com) CAN get, list all, and delete
+  await assertSucceeds(ownerDb.collection("dev_installs").doc("dev_alice_01").get());
+  await assertSucceeds(ownerDb.collection("dev_installs").get());
+  await assertSucceeds(ownerDb.collection("dev_installs").doc("dev_alice_01").delete());
+});
+
+test("dev_installs supports write-only guest telemetry strictly on guest_<uuid> docs", async () => {
+  const ts = pastDate(5000);
+  const laterTs = pastDate(1000);
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const bobDb = testEnv.authenticatedContext(JEMAAT_BOB, { email: "bob@example.com", email_verified: true }).firestore();
+  const delegatedDb = testEnv.authenticatedContext(DELEGATED_ADMIN_UID, { email: "delegated@example.com", email_verified: true }).firestore();
+  const ownerDb = adminContext().firestore();
+
+  const guestDocId = "guest_abcdef1234567890abcd";
+  const validGuestInstall = {
+    userId: "guest",
+    userName: "Guest",
+    installSource: "GOOGLE_PLAY",
+    installerPackage: "com.android.vending",
+    appVersionName: "1.2.0",
+    appVersionCode: 12,
+    deviceModel: "Pixel 8",
+    osVersion: "Android 15 (API 35)",
+    firstInstallTimeMs: Date.now() - 86400000,
+    sessionCount: 1,
+    totalActiveSeconds: 0,
+    lastSessionSeconds: 0,
+    activeNow: true,
+    lastScreen: "main",
+    lastActiveAt: ts,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Disallowed guest creates: email present, spoofed userId, non-guest docId, short suffix, non-zero counters
+  await assertFails(
+    guestDb.collection("dev_installs").doc("guest_bad_email_123456").set({
+      ...validGuestInstall,
+      userEmail: "spy@example.com",
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc("guest_bad_uid_12345678").set({
+      ...validGuestInstall,
+      userId: JEMAAT_ALICE,
+    })
+  );
+  await assertFails(guestDb.collection("dev_installs").doc("dev_guest_1234567890").set(validGuestInstall));
+  await assertFails(guestDb.collection("dev_installs").doc("guest_short").set(validGuestInstall));
+  await assertFails(
+    guestDb.collection("dev_installs").doc("guest_bad_cnt_12345678").set({
+      ...validGuestInstall,
+      sessionCount: 5,
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc("guest_bad_sec_12345678").set({
+      ...validGuestInstall,
+      totalActiveSeconds: 100,
+    })
+  );
+
+  // Valid write-only guest create and bounded monotonic update succeed
+  await assertSucceeds(guestDb.collection("dev_installs").doc(guestDocId).set(validGuestInstall));
+  await assertSucceeds(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      sessionCount: 2,
+      totalActiveSeconds: 120,
+      lastSessionSeconds: 120,
+      activeNow: false,
+      lastScreen: "pedoman",
+      lastActiveAt: laterTs,
+      updatedAt: laterTs,
+    })
+  );
+
+  // Disallowed guest updates: decreasing counters, jumping >3600s, adding email, changing userId or createdAt
+  await assertFails(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      sessionCount: 1,
+      updatedAt: laterTs,
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      totalActiveSeconds: 60,
+      updatedAt: laterTs,
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      totalActiveSeconds: 5000,
+      updatedAt: laterTs,
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      userEmail: "guest@example.com",
+      updatedAt: laterTs,
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      userId: JEMAAT_BOB,
+      updatedAt: laterTs,
+    })
+  );
+  await assertFails(
+    guestDb.collection("dev_installs").doc(guestDocId).update({
+      createdAt: laterTs,
+      updatedAt: laterTs,
+    })
+  );
+
+  // Guests, normal users, and delegated admins CANNOT get, list, or delete guest telemetry
+  await assertFails(guestDb.collection("dev_installs").doc(guestDocId).get());
+  await assertFails(guestDb.collection("dev_installs").get());
+  await assertFails(guestDb.collection("dev_installs").doc(guestDocId).delete());
+  await assertFails(bobDb.collection("dev_installs").doc(guestDocId).get());
+  await assertFails(delegatedDb.collection("dev_installs").doc(guestDocId).get());
+  await assertFails(delegatedDb.collection("dev_installs").doc(guestDocId).delete());
+
+  // Verified bootstrapped owner (raxxon47@gmail.com) CAN get, list, and delete guest records
+  await assertSucceeds(ownerDb.collection("dev_installs").doc(guestDocId).get());
+  await assertSucceeds(ownerDb.collection("dev_installs").get());
+  await assertSucceeds(ownerDb.collection("dev_installs").doc(guestDocId).delete());
+});
+
+test("admin_audit_logs is append-only for admins and readable/deletable strictly by raxxon47@gmail.com", async () => {
+  const ts = pastDate(5000);
+  const futureTs = new Date(Date.now() + 60 * 60 * 1000);
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE, { email: "alice@example.com", email_verified: true }).firestore();
+  const delegatedDb = testEnv.authenticatedContext(DELEGATED_ADMIN_UID, { email: "delegated@example.com", email_verified: true }).firestore();
+  const spoofedDb = spoofedAdminContext().firestore();
+  const ownerDb = adminContext().firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(DELEGATED_ADMIN_UID).set({
+      displayName: "Delegated Admin",
+      roleTitle: "Editor",
+      addedBy: ADMIN_UID,
+      createdAt: ts,
+    });
+  });
+
+  const validLog = {
+    actorUid: DELEGATED_ADMIN_UID,
+    actorName: "Delegated Admin",
+    actorEmail: "delegated@example.com",
+    action: "CREATE",
+    entityType: "NEWS",
+    entityId: "news_123",
+    entityTitle: "Warta Minggu Ini",
+    details: "Published • Pinned",
+    createdAt: ts,
+  };
+
+  // Non-admin cannot create audit logs
+  await assertFails(aliceDb.collection("admin_audit_logs").doc("log_alice").set({ ...validLog, actorUid: JEMAAT_ALICE }));
+
+  // Delegated admin can append own valid audit log
+  await assertSucceeds(delegatedDb.collection("admin_audit_logs").doc("log_01").set(validLog));
+
+  // Invalid action/entityType/future timestamp/spoofed actorUid denied
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_bad_act").set({ ...validLog, action: "DROP" }));
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_bad_ent").set({ ...validLog, entityType: "SYSTEM" }));
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_future").set({ ...validLog, createdAt: futureTs }));
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_spoof_actor").set({ ...validLog, actorUid: ADMIN_UID }));
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_ghost").set({ ...validLog, extra: true }));
+
+  // Delegated admin and spoofed admin CANNOT read, list, update, or delete audit logs
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_01").get());
+  await assertFails(delegatedDb.collection("admin_audit_logs").get());
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_01").update({ entityTitle: "Tampered" }));
+  await assertFails(delegatedDb.collection("admin_audit_logs").doc("log_01").delete());
+  await assertFails(spoofedDb.collection("admin_audit_logs").get());
+
+  // Verified bootstrapped owner can read, list, and delete — but CANNOT update (append-only)
+  await assertSucceeds(ownerDb.collection("admin_audit_logs").doc("log_01").get());
+  await assertSucceeds(ownerDb.collection("admin_audit_logs").get());
+  await assertFails(ownerDb.collection("admin_audit_logs").doc("log_01").update({ entityTitle: "Tampered" }));
+  await assertSucceeds(ownerDb.collection("admin_audit_logs").doc("log_01").delete());
+});
+
+test("app_config/ui_theme is publicly readable by get and writable strictly by raxxon47@gmail.com", async () => {
+  const ts = pastDate(5000);
+  const laterTs = pastDate(1000);
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE, { email: "alice@example.com", email_verified: true }).firestore();
+  const delegatedDb = testEnv.authenticatedContext(DELEGATED_ADMIN_UID, { email: "delegated@example.com", email_verified: true }).firestore();
+  const spoofedDb = spoofedAdminContext().firestore();
+  const ownerDb = adminContext().firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(DELEGATED_ADMIN_UID).set({
+      displayName: "Delegated Admin",
+      roleTitle: "Editor",
+      addedBy: ADMIN_UID,
+      createdAt: ts,
+    });
+  });
+
+  const validTheme = {
+    activeThemeId: "ocean_sapphire",
+    activeThemeName: "Ocean Sapphire",
+    enabled: true,
+    lightPrimaryHex: "#0F4C81",
+    lightSecondaryHex: "#C9822B",
+    lightTertiaryHex: "#8C4A5F",
+    lightBackgroundHex: "#F5F8FC",
+    lightSurfaceHex: "#FFFFFF",
+    darkPrimaryHex: "#7FB9F0",
+    darkSecondaryHex: "#F2BC6B",
+    darkTertiaryHex: "#E8A2B8",
+    darkBackgroundHex: "#0D1520",
+    darkSurfaceHex: "#142030",
+    updatedBy: ADMIN_UID,
+    updatedAt: ts,
+  };
+
+  // Unauthorized writes fail (guest, normal user, delegated admin, spoofed unverified owner)
+  await assertFails(guestDb.collection("app_config").doc("ui_theme").set(validTheme));
+  await assertFails(aliceDb.collection("app_config").doc("ui_theme").set({ ...validTheme, updatedBy: JEMAAT_ALICE }));
+  await assertFails(delegatedDb.collection("app_config").doc("ui_theme").set({ ...validTheme, updatedBy: DELEGATED_ADMIN_UID }));
+  await assertFails(spoofedDb.collection("app_config").doc("ui_theme").set({ ...validTheme, updatedBy: "spoof_uid" }));
+
+  // Invalid hex color values and ghost fields rejected even for owner
+  await assertFails(ownerDb.collection("app_config").doc("ui_theme").set({ ...validTheme, lightPrimaryHex: "blue" }));
+  await assertFails(ownerDb.collection("app_config").doc("ui_theme").set({ ...validTheme, darkSurfaceHex: "#12345" }));
+  await assertFails(ownerDb.collection("app_config").doc("ui_theme").set({ ...validTheme, extraField: true }));
+  await assertFails(ownerDb.collection("app_config").doc("ui_theme").set({ ...validTheme, updatedBy: JEMAAT_ALICE }));
+
+  // Verified owner creates & updates valid 15-key global theme config
+  await assertSucceeds(ownerDb.collection("app_config").doc("ui_theme").set(validTheme));
+  await assertSucceeds(ownerDb.collection("app_config").doc("ui_theme").update({
+    activeThemeName: "Ocean Sapphire v2",
+    enabled: false,
+    updatedAt: laterTs,
+  }));
+
+  // Anyone (including guest & signed-in user) can get ui_theme; list & delete are denied
+  await assertSucceeds(guestDb.collection("app_config").doc("ui_theme").get());
+  await assertSucceeds(aliceDb.collection("app_config").doc("ui_theme").get());
+  await assertFails(guestDb.collection("app_config").get());
+  await assertFails(aliceDb.collection("app_config").get());
+  await assertFails(ownerDb.collection("app_config").doc("ui_theme").delete());
+});
+
+test("ui_theme_presets allows CRUD strictly for verified raxxon47@gmail.com with immutable createdAt", async () => {
+  const ts = pastDate(5000);
+  const laterTs = pastDate(1000);
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(JEMAAT_ALICE, { email: "alice@example.com", email_verified: true }).firestore();
+  const delegatedDb = testEnv.authenticatedContext(DELEGATED_ADMIN_UID, { email: "delegated@example.com", email_verified: true }).firestore();
+  const spoofedDb = spoofedAdminContext().firestore();
+  const ownerDb = adminContext().firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(DELEGATED_ADMIN_UID).set({
+      displayName: "Delegated Admin",
+      roleTitle: "Editor",
+      addedBy: ADMIN_UID,
+      createdAt: ts,
+    });
+  });
+
+  const validPreset = {
+    name: "Royal Indigo",
+    lightPrimaryHex: "#2F3E8E",
+    lightSecondaryHex: "#C7832A",
+    lightTertiaryHex: "#9A4260",
+    lightBackgroundHex: "#F7F7FC",
+    lightSurfaceHex: "#FFFFFF",
+    darkPrimaryHex: "#9AA8F8",
+    darkSecondaryHex: "#F2C06F",
+    darkTertiaryHex: "#EE9EB8",
+    darkBackgroundHex: "#101222",
+    darkSurfaceHex: "#191C31",
+    updatedBy: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthorized creates rejected
+  await assertFails(guestDb.collection("ui_theme_presets").doc("preset_1").set(validPreset));
+  await assertFails(aliceDb.collection("ui_theme_presets").doc("preset_1").set({ ...validPreset, updatedBy: JEMAAT_ALICE }));
+  await assertFails(delegatedDb.collection("ui_theme_presets").doc("preset_1").set({ ...validPreset, updatedBy: DELEGATED_ADMIN_UID }));
+  await assertFails(spoofedDb.collection("ui_theme_presets").doc("preset_1").set({ ...validPreset, updatedBy: "spoof_uid" }));
+
+  // Owner validation failures (invalid hex, extra field)
+  await assertFails(ownerDb.collection("ui_theme_presets").doc("preset_bad").set({ ...validPreset, lightBackgroundHex: "#ZZZZZZ" }));
+  await assertFails(ownerDb.collection("ui_theme_presets").doc("preset_ghost").set({ ...validPreset, notes: "nope" }));
+
+  // Owner creates, gets, and lists preset
+  await assertSucceeds(ownerDb.collection("ui_theme_presets").doc("preset_1").set(validPreset));
+  await assertSucceeds(ownerDb.collection("ui_theme_presets").doc("preset_1").get());
+  await assertSucceeds(ownerDb.collection("ui_theme_presets").get());
+
+  // Non-owners cannot get, list, update, or delete
+  await assertFails(guestDb.collection("ui_theme_presets").doc("preset_1").get());
+  await assertFails(guestDb.collection("ui_theme_presets").get());
+  await assertFails(aliceDb.collection("ui_theme_presets").doc("preset_1").get());
+  await assertFails(delegatedDb.collection("ui_theme_presets").doc("preset_1").get());
+  await assertFails(delegatedDb.collection("ui_theme_presets").get());
+  await assertFails(delegatedDb.collection("ui_theme_presets").doc("preset_1").delete());
+  await assertFails(spoofedDb.collection("ui_theme_presets").get());
+
+  // Owner update enforces immutable createdAt and valid hex
+  await assertFails(ownerDb.collection("ui_theme_presets").doc("preset_1").update({
+    createdAt: laterTs,
+    updatedAt: laterTs,
+  }));
+  await assertFails(ownerDb.collection("ui_theme_presets").doc("preset_1").update({
+    lightPrimaryHex: "not-a-hex",
+    updatedAt: laterTs,
+  }));
+  await assertSucceeds(ownerDb.collection("ui_theme_presets").doc("preset_1").update({
+    name: "Royal Indigo Updated",
+    lightPrimaryHex: "#26337A",
+    updatedAt: laterTs,
+  }));
+
+  // Owner deletes preset
+  await assertSucceeds(ownerDb.collection("ui_theme_presets").doc("preset_1").delete());
+});
+
+

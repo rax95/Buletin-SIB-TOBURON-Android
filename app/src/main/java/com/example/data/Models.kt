@@ -244,6 +244,63 @@ data class MainThemeConfig(
 
 @Keep
 @IgnoreExtraProperties
+data class GlobalUiThemeConfig(
+    @DocumentId val id: String = "",
+    val activeThemeId: String = "default",
+    val activeThemeName: String = "Sanctuary Pine",
+    val enabled: Boolean = false,
+    val lightPrimaryHex: String = "#165B50",
+    val lightSecondaryHex: String = "#B8732A",
+    val lightTertiaryHex: String = "#9C4A38",
+    val lightBackgroundHex: String = "#FAF8F3",
+    val lightSurfaceHex: String = "#FFFFFF",
+    val darkPrimaryHex: String = "#7AD7C7",
+    val darkSecondaryHex: String = "#F2B86B",
+    val darkTertiaryHex: String = "#F4B1A1",
+    val darkBackgroundHex: String = "#0F1715",
+    val darkSurfaceHex: String = "#16211E",
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomUiThemePreset(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val lightPrimaryHex: String = "#165B50",
+    val lightSecondaryHex: String = "#B8732A",
+    val lightTertiaryHex: String = "#9C4A38",
+    val lightBackgroundHex: String = "#FAF8F3",
+    val lightSurfaceHex: String = "#FFFFFF",
+    val darkPrimaryHex: String = "#7AD7C7",
+    val darkSecondaryHex: String = "#F2B86B",
+    val darkTertiaryHex: String = "#F4B1A1",
+    val darkBackgroundHex: String = "#0F1715",
+    val darkSurfaceHex: String = "#16211E",
+    val updatedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toGlobalConfig(enabled: Boolean = true): GlobalUiThemeConfig = GlobalUiThemeConfig(
+        activeThemeId = id.ifBlank { "custom" },
+        activeThemeName = name.ifBlank { "Custom Theme" },
+        enabled = enabled,
+        lightPrimaryHex = lightPrimaryHex,
+        lightSecondaryHex = lightSecondaryHex,
+        lightTertiaryHex = lightTertiaryHex,
+        lightBackgroundHex = lightBackgroundHex,
+        lightSurfaceHex = lightSurfaceHex,
+        darkPrimaryHex = darkPrimaryHex,
+        darkSecondaryHex = darkSecondaryHex,
+        darkTertiaryHex = darkTertiaryHex,
+        darkBackgroundHex = darkBackgroundHex,
+        darkSurfaceHex = darkSurfaceHex
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class NewsCoverPresetItem(
     @DocumentId val id: String = "",
     val code: String = "",

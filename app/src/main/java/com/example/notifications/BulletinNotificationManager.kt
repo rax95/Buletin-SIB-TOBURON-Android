@@ -226,7 +226,7 @@ object BulletinNotificationManager {
     fun seedBaselineIfNeeded(
         context: Context,
         events: List<Pair<String, Long>>,
-        fallbackBaselineMs: Long = (System.currentTimeMillis() - 5_000L).coerceAtLeast(1L)
+        fallbackBaselineMs: Long = (System.currentTimeMillis() - 60_000L).coerceAtLeast(1L)
     ): Boolean = synchronized(eventDedupLock) {
         val sp = prefs(context)
         val alreadyInit = sp.getBoolean(KEY_BASELINE_INITIALIZED, false) &&
@@ -252,7 +252,7 @@ object BulletinNotificationManager {
     fun seedAdminBaselineIfNeeded(
         context: Context,
         memberEvents: List<Pair<String, Long>>,
-        fallbackBaselineMs: Long = (System.currentTimeMillis() - 5_000L).coerceAtLeast(1L)
+        fallbackBaselineMs: Long = (System.currentTimeMillis() - 60_000L).coerceAtLeast(1L)
     ): Boolean = synchronized(eventDedupLock) {
         val sp = prefs(context)
         val alreadyInit = sp.getBoolean(KEY_ADMIN_BASELINE_INITIALIZED, false) &&
@@ -878,6 +878,8 @@ object BulletinNotificationManager {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
