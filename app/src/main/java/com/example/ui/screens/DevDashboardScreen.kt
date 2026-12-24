@@ -76,12 +76,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AdminAuditAction
 import com.example.data.AdminAuditLog
+import com.example.data.AdminMember
 import com.example.data.AuditAdminGroup
 import com.example.data.AuditDateGroup
+import com.example.data.DevAdminDirectoryEntry
 import com.example.data.DevInstallRecord
 import com.example.data.DevTelemetryManager
 import com.example.data.InstallSourceType
 import com.example.data.UiState
+import com.example.data.UserProfile
 import com.example.ui.i18n.AppLanguage
 import com.example.data.CustomUiThemePreset
 import com.example.data.GlobalUiThemeConfig
@@ -114,6 +117,9 @@ fun DevDashboardScreen(
     onDeleteInstallRecord: (String) -> Unit,
     onDeleteAuditLog: (String) -> Unit,
     onClearAllAuditLogs: (List<String>) -> Unit,
+    ownerUid: String = "",
+    adminMembers: List<AdminMember> = emptyList(),
+    registeredUsers: List<UserProfile> = emptyList(),
     activeGlobalTheme: GlobalUiThemeConfig? = null,
     savedThemePresets: List<CustomUiThemePreset> = emptyList(),
     isChristmasModeActive: Boolean = false,
@@ -185,11 +191,32 @@ fun DevDashboardScreen(
         }
     }
 
-    val adminActors = remember(auditLogs) {
-        auditLogs
-            .groupBy { it.actorUid.ifBlank { it.actorEmail ?: it.actorName } }
-            .map { (key, list) -> key to list.first().actorName.ifBlank { "Admin" } }
-            .sortedBy { it.second.lowercase() }
+    val adminDirectory = remember(
+        ownerUid,
+        ownerEmail,
+        adminMembers,
+        registeredUsers,
+        installs,
+        auditLogs,
+        nowMs
+    ) {
+        DevTelemetryManager.buildAdminDirectory(
+            ownerUid = ownerUid,
+            ownerEmail = ownerEmail,
+            adminMembers = adminMembers,
+            registeredUsers = registeredUsers,
+            installs = installs,
+            auditLogs = auditLogs,
+            nowMs = nowMs
+        )
+    }
+
+    val currentAdminsCount = remember(adminDirectory) {
+        adminDirectory.count { it.isCurrentAdmin }
+    }
+
+    val adminActors = remember(adminDirectory) {
+        adminDirectory.map { it.actorKey to it.displayName }
     }
 
     val filteredAuditLogs = remember(auditLogs, auditSearch, auditActionFilter, auditAdminFilter) {
@@ -220,10 +247,10 @@ fun DevDashboardScreen(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 112.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 880.dp)
@@ -238,6 +265,7 @@ fun DevDashboardScreen(
                     signedInCount = signedInCount,
                     guestCount = guestCount,
                     registeredUsersCount = registeredUsersCount,
+                    adminsCount = currentAdminsCount,
                     isEnglish = isEnglish
                 )
             }
@@ -458,6 +486,20 @@ fun DevDashboardScreen(
                 }
 
                 DevSubTab.AUDIT -> {
+                    if (adminDirectory.isNotEmpty()) {
+                        item(key = "all_admins_directory") {
+                            DevAdminDirectoryCard(
+                                admins = adminDirectory,
+                                selectedActorKey = auditAdminFilter,
+                                nowMs = nowMs,
+                                isEnglish = isEnglish,
+                                onSelectAdmin = { actorKey ->
+                                    auditAdminFilter = if (auditAdminFilter == actorKey) null else actorKey
+                                }
+                            )
+                        }
+                    }
+
                     item(key = "audit_controls") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -712,6 +754,7 @@ private fun DevOwnerHeaderCard(
     signedInCount: Int,
     guestCount: Int,
     registeredUsersCount: Int,
+    adminsCount: Int,
     isEnglish: Boolean
 ) {
     Surface(
@@ -787,19 +830,22 @@ private fun DevOwnerHeaderCard(
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
             ) {
                 HeaderMetaPill(
                     text = if (isEnglish) {
                         "$totalInstalls installs ($signedInCount signed-in · $guestCount guest)"
                     } else {
                         "$totalInstalls pasang ($signedInCount log masuk · $guestCount tetamu)"
-                    },
-                    modifier = Modifier.weight(1.3f)
+                    }
                 )
                 HeaderMetaPill(
-                    text = if (isEnglish) "$registeredUsersCount Google" else "$registeredUsersCount akaun",
-                    modifier = Modifier.weight(0.7f)
+                    text = if (isEnglish) "$registeredUsersCount Google" else "$registeredUsersCount akaun"
+                )
+                HeaderMetaPill(
+                    text = if (isEnglish) "$adminsCount admins" else "$adminsCount admin"
                 )
             }
         }
@@ -1197,46 +1243,70 @@ private fun DevInstallCard(
     isEnglish: Boolean,
     onDelete: () -> Unit
 ) {
+    var expanded by rememberSaveable(record.id) { mutableStateOf(false) }
     val isLive = DevTelemetryManager.isRecentlyActive(record, nowMs)
     val sourceColor = installSourceColor(record.sourceType)
     val liveColor = if (isLive) Color(0xFF1B9E5A) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val displayName = if (record.isGuestRecord) {
+        if (isEnglish) "Guest Device" else "Peranti Tetamu"
+    } else {
+        record.userName.ifBlank { if (isEnglish) "User" else "Pengguna" }
+    }
+    val seenText = if (isLive) (if (isEnglish) "Now" else "Kini")
+    else DevTelemetryManager.formatRelativeTime(record.lastActiveAt, isEnglish, nowMs)
+    val summaryLine = buildString {
+        append(DevTelemetryManager.formatDurationCompact(record.totalActiveSeconds, isEnglish))
+        append(" · ${record.sessionCount}× · $seenText")
+        if (record.appVersionName.isNotBlank()) {
+            append(" · v${record.appVersionName}")
+        }
+        if (record.deviceModel.isNotBlank()) {
+            append(" · ${record.deviceModel}")
+        }
+    }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
-            width = if (isLive) 1.5.dp else 1.dp,
-            color = if (isLive) liveColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            width = if (isLive || expanded) 1.25.dp else 1.dp,
+            color = when {
+                expanded -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                isLive -> liveColor.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(14.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Compact summary header (tap to expand details)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { expanded = !expanded }
+                    .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
+                    .testTag("dev_install_row_${record.id}")
             ) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
                         .background(liveColor)
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (record.isGuestRecord) {
-                                if (isEnglish) "Guest Device" else "Peranti Tetamu"
-                            } else {
-                                record.userName.ifBlank { if (isEnglish) "User" else "Pengguna" }
-                            },
-                            style = MaterialTheme.typography.titleSmall,
+                            text = displayName,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1244,7 +1314,7 @@ private fun DevInstallCard(
                         )
                         if (record.isGuestRecord) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier = Modifier.testTag("dev_install_guest_badge_${record.id}")
                             ) {
@@ -1253,23 +1323,23 @@ private fun DevInstallCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
-                    if (!record.isGuestRecord && !record.userEmail.isNullOrBlank()) {
-                        Text(
-                            text = record.userEmail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = summaryLine,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = sourceColor.copy(alpha = 0.14f)
                 ) {
                     Text(
@@ -1277,83 +1347,138 @@ private fun DevInstallCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = sourceColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .widthIn(max = 116.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = if (isEnglish) "Remove record" else "Padam rekod",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) {
+                        if (isEnglish) "Collapse details" else "Tutup butiran"
+                    } else {
+                        if (isEnglish) "Expand details" else "Buka butiran"
+                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+            // Expandable detail drawer
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
-                MetricMiniPill(
-                    label = if (isEnglish) "Total" else "Jumlah",
-                    value = DevTelemetryManager.formatDurationCompact(record.totalActiveSeconds, isEnglish)
-                )
-                MetricMiniPill(
-                    label = if (isEnglish) "Sessions" else "Sesi",
-                    value = record.sessionCount.toString()
-                )
-                MetricMiniPill(
-                    label = if (isEnglish) "Last" else "Terakhir",
-                    value = DevTelemetryManager.formatDurationCompact(record.lastSessionSeconds, isEnglish)
-                )
-                MetricMiniPill(
-                    label = if (isEnglish) "Tab" else "Tab",
-                    value = record.lastScreen
-                )
-                MetricMiniPill(
-                    label = if (isEnglish) "Seen" else "Aktif",
-                    value = if (isLive) (if (isEnglish) "Now" else "Kini")
-                    else DevTelemetryManager.formatRelativeTime(record.lastActiveAt, isEnglish, nowMs)
-                )
-            }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    if (!record.isGuestRecord && !record.userEmail.isNullOrBlank()) {
+                        Text(
+                            text = record.userEmail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-            Text(
-                text = "${record.deviceModel} · ${record.osVersion} · v${record.appVersionName} (${record.appVersionCode})",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        MetricMiniPill(
+                            label = if (isEnglish) "Total" else "Jumlah",
+                            value = DevTelemetryManager.formatDurationCompact(record.totalActiveSeconds, isEnglish)
+                        )
+                        MetricMiniPill(
+                            label = if (isEnglish) "Sessions" else "Sesi",
+                            value = record.sessionCount.toString()
+                        )
+                        MetricMiniPill(
+                            label = if (isEnglish) "Last" else "Terakhir",
+                            value = DevTelemetryManager.formatDurationCompact(record.lastSessionSeconds, isEnglish)
+                        )
+                        MetricMiniPill(
+                            label = if (isEnglish) "Tab" else "Tab",
+                            value = record.lastScreen
+                        )
+                        MetricMiniPill(
+                            label = if (isEnglish) "Seen" else "Aktif",
+                            value = seenText
+                        )
+                    }
 
-            val rawInstaller = buildString {
-                if (!record.installerPackage.isNullOrBlank()) {
-                    append(if (isEnglish) "Installer: " else "Pemasang: ")
-                    append(record.installerPackage)
+                    Text(
+                        text = "${record.deviceModel} · ${record.osVersion} · v${record.appVersionName} (${record.appVersionCode})",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    val rawInstaller = buildString {
+                        if (!record.installerPackage.isNullOrBlank()) {
+                            append(if (isEnglish) "Installer: " else "Pemasang: ")
+                            append(record.installerPackage)
+                        }
+                        if (!record.initiatingPackage.isNullOrBlank() && record.initiatingPackage != record.installerPackage) {
+                            if (isNotEmpty()) append(" · ")
+                            append(if (isEnglish) "From: " else "Dari: ")
+                            append(record.initiatingPackage)
+                        }
+                    }
+                    if (rawInstaller.isNotEmpty()) {
+                        Text(
+                            text = rawInstaller,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = (if (isEnglish) "Installed: " else "Dipasang: ") +
+                                DevTelemetryManager.formatDateTimeFull(record.firstInstallTimeMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dev_install_delete_${record.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isEnglish) "Remove" else "Padam",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 }
-                if (!record.initiatingPackage.isNullOrBlank() && record.initiatingPackage != record.installerPackage) {
-                    if (isNotEmpty()) append(" · ")
-                    append(if (isEnglish) "From: " else "Dari: ")
-                    append(record.initiatingPackage)
-                }
             }
-            if (rawInstaller.isNotEmpty()) {
-                Text(
-                    text = rawInstaller,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Text(
-                text = (if (isEnglish) "Installed: " else "Dipasang: ") +
-                    DevTelemetryManager.formatDateTimeFull(record.firstInstallTimeMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -1376,6 +1501,232 @@ private fun MetricMiniPill(label: String, value: String) {
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+        }
+    }
+}
+
+@Composable
+private fun DevAdminDirectoryCard(
+    admins: List<DevAdminDirectoryEntry>,
+    selectedActorKey: String?,
+    nowMs: Long,
+    isEnglish: Boolean,
+    onSelectAdmin: (String) -> Unit
+) {
+    val activeCount = admins.count { it.isActiveNow }
+    val currentCount = admins.count { it.isCurrentAdmin }
+    val formerCount = admins.size - currentCount
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dev_all_admins_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AdminPanelSettings,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isEnglish) "All Admins ($currentCount)" else "Semua Admin ($currentCount)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = buildString {
+                            append(if (isEnglish) "$activeCount live" else "$activeCount aktif")
+                            if (formerCount > 0) {
+                                append(if (isEnglish) " · $formerCount former" else " · $formerCount bekas")
+                            }
+                            append(if (isEnglish) " · Tap to filter log" else " · Ketik untuk tapis log")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (selectedActorKey != null) {
+                    TextButton(
+                        onClick = { onSelectAdmin(selectedActorKey) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(if (isEnglish) "Show All" else "Semua")
+                    }
+                }
+            }
+
+            admins.forEach { entry ->
+                val isSelected = selectedActorKey == entry.actorKey
+                val statusColor = when {
+                    entry.isActiveNow -> Color(0xFF1B9E5A)
+                    entry.isCurrentAdmin -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectAdmin(entry.actorKey) }
+                        .testTag("dev_admin_row_${entry.uid}")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = entry.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    val badgeLabel = when {
+                                        entry.isOwner -> if (isEnglish) "Owner" else "Pemilik"
+                                        !entry.isCurrentAdmin -> if (isEnglish) "Former" else "Bekas"
+                                        else -> entry.roleTitle.ifBlank { "Admin" }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = when {
+                                            entry.isOwner -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            !entry.isCurrentAdmin -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                                            else -> MaterialTheme.colorScheme.secondaryContainer
+                                        }
+                                    ) {
+                                        Text(
+                                            text = badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when {
+                                                entry.isOwner -> MaterialTheme.colorScheme.primary
+                                                !entry.isCurrentAdmin -> MaterialTheme.colorScheme.onErrorContainer
+                                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (!entry.email.isNullOrBlank()) {
+                                    Text(
+                                        text = entry.email,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "${entry.totalActions}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = "+${entry.createCount}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                fontWeight = FontWeight.Bold,
+                                color = auditActionColor(AdminAuditAction.CREATE)
+                            )
+                            Text(
+                                text = "~${entry.updateCount}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                fontWeight = FontWeight.Bold,
+                                color = auditActionColor(AdminAuditAction.UPDATE)
+                            )
+                            Text(
+                                text = "-${entry.deleteCount}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                fontWeight = FontWeight.Bold,
+                                color = auditActionColor(AdminAuditAction.DELETE)
+                            )
+                            Text(
+                                text = "·",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = when {
+                                    entry.isActiveNow -> if (isEnglish) "Active now" else "Aktif kini"
+                                    entry.lastActiveAt != null -> (if (isEnglish) "Seen " else "Aktif ") +
+                                        DevTelemetryManager.formatRelativeTime(entry.lastActiveAt, isEnglish, nowMs)
+                                    entry.lastActionAt != null -> (if (isEnglish) "Log " else "Log ") +
+                                        DevTelemetryManager.formatRelativeTime(entry.lastActionAt, isEnglish, nowMs)
+                                    else -> if (isEnglish) "No activity yet" else "Belum ada aktiviti"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (entry.isActiveNow) Color(0xFF1B9E5A) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (entry.totalActiveSeconds > 0L) {
+                                Text(
+                                    text = "· ${DevTelemetryManager.formatDurationCompact(entry.totalActiveSeconds, isEnglish)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

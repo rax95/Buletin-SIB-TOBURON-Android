@@ -985,6 +985,8 @@ class BulletinViewModel(
         }
     }
 
+    private fun isCurrentlyAdmin(): Boolean = !isGuest && (isAdmin.value || isBootstrappedAdmin)
+
     private fun logAdminAudit(
         action: AdminAuditAction,
         entityType: AdminAuditEntityType,
@@ -992,7 +994,7 @@ class BulletinViewModel(
         entityTitle: String,
         details: String? = null
     ) {
-        if (!isAdmin.value || isGuest) return
+        if (!isCurrentlyAdmin()) return
         val actorName = userProfile.value?.displayName?.takeIf { it.isNotBlank() } ?: userDisplayName
         viewModelScope.launch {
             repository.logAdminAuditQuietly(
@@ -1336,6 +1338,26 @@ class BulletinViewModel(
                     replyToAuthorName = replyToAuthorName
                 )
                 result.onSuccess {
+                    if (isCurrentlyAdmin()) {
+                        val articleTitle = (newsState.value as? UiState.Success)?.data
+                            ?.firstOrNull { it.id == newsId }?.title
+                            ?: "News article"
+                        val detail = buildString {
+                            if (!replyToAuthorName.isNullOrBlank()) {
+                                append("Reply to $replyToAuthorName: ")
+                            } else {
+                                append("Comment: ")
+                            }
+                            append(cleanText.take(160))
+                        }
+                        logAdminAudit(
+                            action = AdminAuditAction.CREATE,
+                            entityType = AdminAuditEntityType.NEWS,
+                            entityId = newsId,
+                            entityTitle = articleTitle,
+                            details = detail
+                        )
+                    }
                     onComplete()
                 }.onFailure { err ->
                     _snackbarMessage.tryEmit(
@@ -1353,9 +1375,32 @@ class BulletinViewModel(
 
     fun deleteNewsComment(newsId: String, commentId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
+        val existingComment = (activeNewsComments.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == commentId }
+        val articleTitle = (newsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == newsId }?.title
         runMutation(
             successMessage = AppLanguageManager.tr("Komen telah dipadam.", "Comment deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = if (isCurrentlyAdmin()) {
+                {
+                    val isOwn = existingComment == null || existingComment.authorId == currentUserId
+                    val targetAuthor = existingComment?.authorName?.takeIf { it.isNotBlank() } ?: "user"
+                    val snippet = existingComment?.text?.trim()?.take(140)
+                    val detail = buildString {
+                        if (isOwn) append("Deleted own comment")
+                        else append("Moderated comment by $targetAuthor")
+                        if (!snippet.isNullOrBlank()) append(": $snippet")
+                    }
+                    logAdminAudit(
+                        action = AdminAuditAction.DELETE,
+                        entityType = AdminAuditEntityType.NEWS,
+                        entityId = commentId,
+                        entityTitle = articleTitle ?: "News comment",
+                        details = detail
+                    )
+                }
+            } else null
         ) {
             repository.deleteNewsComment(newsId, commentId)
         }
@@ -1662,6 +1707,26 @@ class BulletinViewModel(
                     replyToAuthorName = replyToAuthorName
                 )
                 result.onSuccess {
+                    if (isCurrentlyAdmin()) {
+                        val photoTitle = (galleryState.value as? UiState.Success)?.data
+                            ?.firstOrNull { it.id == photoId }?.title
+                            ?: "Gallery photo"
+                        val detail = buildString {
+                            if (!replyToAuthorName.isNullOrBlank()) {
+                                append("Reply to $replyToAuthorName: ")
+                            } else {
+                                append("Comment: ")
+                            }
+                            append(cleanText.take(160))
+                        }
+                        logAdminAudit(
+                            action = AdminAuditAction.CREATE,
+                            entityType = AdminAuditEntityType.GALLERY,
+                            entityId = photoId,
+                            entityTitle = photoTitle,
+                            details = detail
+                        )
+                    }
                     onComplete()
                 }.onFailure { err ->
                     _snackbarMessage.tryEmit(
@@ -1679,9 +1744,32 @@ class BulletinViewModel(
 
     fun deleteGalleryComment(photoId: String, commentId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
+        val existingComment = (activePhotoComments.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == commentId }
+        val photoTitle = (galleryState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == photoId }?.title
         runMutation(
             successMessage = AppLanguageManager.tr("Komen telah dipadam.", "Comment deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = if (isCurrentlyAdmin()) {
+                {
+                    val isOwn = existingComment == null || existingComment.authorId == currentUserId
+                    val targetAuthor = existingComment?.authorName?.takeIf { it.isNotBlank() } ?: "user"
+                    val snippet = existingComment?.text?.trim()?.take(140)
+                    val detail = buildString {
+                        if (isOwn) append("Deleted own comment")
+                        else append("Moderated comment by $targetAuthor")
+                        if (!snippet.isNullOrBlank()) append(": $snippet")
+                    }
+                    logAdminAudit(
+                        action = AdminAuditAction.DELETE,
+                        entityType = AdminAuditEntityType.GALLERY,
+                        entityId = commentId,
+                        entityTitle = photoTitle ?: "Gallery comment",
+                        details = detail
+                    )
+                }
+            } else null
         ) {
             repository.deleteGalleryComment(photoId, commentId)
         }
@@ -2299,7 +2387,15 @@ class BulletinViewModel(
                 collection = BulletinRepository.COLLECTION_NEWS_CATEGORIES,
                 defaults = NewsCategory.defaultCategoryItems(),
                 orderedCodes = orderedCodes
-            ).onFailure { err ->
+            ).onSuccess {
+                logAdminAudit(
+                    action = AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.CATEGORY,
+                    entityId = "news_categories",
+                    entityTitle = "Reordered news categories",
+                    details = orderedCodes.joinToString(" > ")
+                )
+            }.onFailure { err ->
                 _snackbarMessage.tryEmit(
                     err.localizedMessage ?: AppLanguageManager.tr(
                         "Gagal mengemas kini susunan kategori Utama.",
@@ -2317,7 +2413,15 @@ class BulletinViewModel(
                 collection = BulletinRepository.COLLECTION_SCHEDULE_CATEGORIES,
                 defaults = ScheduleCategory.defaultCategoryItems(),
                 orderedCodes = orderedCodes
-            ).onFailure { err ->
+            ).onSuccess {
+                logAdminAudit(
+                    action = AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.CATEGORY,
+                    entityId = "schedule_categories",
+                    entityTitle = "Reordered schedule categories",
+                    details = orderedCodes.joinToString(" > ")
+                )
+            }.onFailure { err ->
                 _snackbarMessage.tryEmit(
                     err.localizedMessage ?: AppLanguageManager.tr(
                         "Gagal mengemas kini susunan kategori Jadual.",
@@ -2335,7 +2439,15 @@ class BulletinViewModel(
                 collection = BulletinRepository.COLLECTION_GALLERY_CATEGORIES,
                 defaults = GalleryCategory.defaultCategoryItems(),
                 orderedCodes = orderedCodes
-            ).onFailure { err ->
+            ).onSuccess {
+                logAdminAudit(
+                    action = AdminAuditAction.UPDATE,
+                    entityType = AdminAuditEntityType.CATEGORY,
+                    entityId = "gallery_categories",
+                    entityTitle = "Reordered gallery categories",
+                    details = orderedCodes.joinToString(" > ")
+                )
+            }.onFailure { err ->
                 _snackbarMessage.tryEmit(
                     err.localizedMessage ?: AppLanguageManager.tr(
                         "Gagal mengemas kini susunan kategori Galeri.",
@@ -2802,6 +2914,15 @@ class BulletinViewModel(
         if (!isAdmin.value || sectionId.isBlank() || orderedEntryIds.isEmpty()) return
         viewModelScope.launch {
             repository.reorderInfoEntries(sectionId, orderedEntryIds)
+                .onSuccess {
+                    logAdminAudit(
+                        action = AdminAuditAction.UPDATE,
+                        entityType = AdminAuditEntityType.INFO_ENTRY,
+                        entityId = sectionId,
+                        entityTitle = "Reordered info entries",
+                        details = "${orderedEntryIds.size} entries"
+                    )
+                }
                 .onFailure { err ->
                     _snackbarMessage.tryEmit(
                         err.localizedMessage ?: AppLanguageManager.tr(
@@ -2943,11 +3064,14 @@ class BulletinViewModel(
 
     fun deleteChecklistItem(itemId: String, onComplete: () -> Unit = {}) {
         if (!isAdmin.value) return
+        val existingTitle = (infoChecklistItemsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == itemId }?.title
+            ?.takeIf { it.isNotBlank() } ?: itemId
         runMutation(
             successMessage = AppLanguageManager.tr("Item checklist telah dipadam.", "Checklist item deleted."),
             onComplete = onComplete,
             onSuccessAudit = {
-                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.CHECKLIST, itemId, itemId)
+                logAdminAudit(AdminAuditAction.DELETE, AdminAuditEntityType.CHECKLIST, itemId, existingTitle)
             }
         ) {
             repository.deleteChecklistItem(itemId)
@@ -3028,6 +3152,15 @@ class BulletinViewModel(
                     )
                     result.onSuccess { newId ->
                         _discussionReplyCounts.value = _discussionReplyCounts.value + (newId to 0)
+                        if (isCurrentlyAdmin()) {
+                            logAdminAudit(
+                                action = AdminAuditAction.CREATE,
+                                entityType = AdminAuditEntityType.DISCUSSION,
+                                entityId = newId,
+                                entityTitle = title.trim().ifBlank { "Discussion" },
+                                details = content.trim().take(140).ifBlank { null }
+                            )
+                        }
                         _snackbarMessage.tryEmit(
                             AppLanguageManager.tr(
                                 "Perbincangan baharu diterbitkan.",
@@ -3056,6 +3189,15 @@ class BulletinViewModel(
                         existingFileChunkCount = existingFileChunkCount
                     )
                     result.onSuccess {
+                        if (isCurrentlyAdmin()) {
+                            logAdminAudit(
+                                action = AdminAuditAction.UPDATE,
+                                entityType = AdminAuditEntityType.DISCUSSION,
+                                entityId = existingId,
+                                entityTitle = title.trim().ifBlank { "Discussion" },
+                                details = content.trim().take(140).ifBlank { null }
+                            )
+                        }
                         _snackbarMessage.tryEmit(
                             AppLanguageManager.tr(
                                 "Perbincangan berjaya dikemas kini.",
@@ -3082,7 +3224,7 @@ class BulletinViewModel(
         if (isGuest) return
         val existingPost = (discussionsState.value as? UiState.Success)?.data
             ?.firstOrNull { it.id == discussionId }
-        val isAdminModeration = isAdmin.value && existingPost != null && existingPost.authorId != currentUserId
+        val isModeration = existingPost != null && existingPost.authorId != currentUserId
         runMutation(
             successMessage = AppLanguageManager.tr(
                 "Perbincangan telah dipadam.",
@@ -3095,14 +3237,18 @@ class BulletinViewModel(
                 }
                 onComplete()
             },
-            onSuccessAudit = if (isAdminModeration) {
+            onSuccessAudit = if (isCurrentlyAdmin()) {
                 {
                     logAdminAudit(
                         AdminAuditAction.DELETE,
                         AdminAuditEntityType.DISCUSSION,
                         discussionId,
                         existingPost?.title ?: discussionId,
-                        "Moderated post by ${existingPost?.authorName ?: "user"}"
+                        if (isModeration) {
+                            "Moderated post by ${existingPost.authorName.ifBlank { "user" }}"
+                        } else {
+                            "Deleted own post"
+                        }
                     )
                 }
             } else null
@@ -3158,6 +3304,27 @@ class BulletinViewModel(
                     discussionTitle = discussionTitle
                 )
                 result.onSuccess {
+                    if (isCurrentlyAdmin()) {
+                        val replyDetail = buildString {
+                            if (!replyToAuthorName.isNullOrBlank()) {
+                                append("Reply to $replyToAuthorName: ")
+                            } else {
+                                append("Reply: ")
+                            }
+                            when {
+                                cleanText.isNotEmpty() -> append(cleanText.take(150))
+                                cleanFile != null -> append("Attached file ${fileName.orEmpty()}")
+                                else -> append("Attached image")
+                            }
+                        }
+                        logAdminAudit(
+                            action = AdminAuditAction.CREATE,
+                            entityType = AdminAuditEntityType.DISCUSSION,
+                            entityId = discussionId,
+                            entityTitle = discussionTitle?.takeIf { it.isNotBlank() } ?: "Discussion reply",
+                            details = replyDetail
+                        )
+                    }
                     onComplete()
                 }.onFailure { err ->
                     _snackbarMessage.tryEmit(
@@ -3201,6 +3368,17 @@ class BulletinViewModel(
                     existingFileChunkCount = existingFileChunkCount
                 )
                 result.onSuccess {
+                    if (isCurrentlyAdmin()) {
+                        val discussionTitle = (discussionsState.value as? UiState.Success)?.data
+                            ?.firstOrNull { it.id == discussionId }?.title
+                        logAdminAudit(
+                            action = AdminAuditAction.UPDATE,
+                            entityType = AdminAuditEntityType.DISCUSSION,
+                            entityId = replyId,
+                            entityTitle = discussionTitle?.takeIf { it.isNotBlank() } ?: "Updated discussion reply",
+                            details = "Updated reply: ${text.trim().take(150)}"
+                        )
+                    }
                     _snackbarMessage.tryEmit(
                         AppLanguageManager.tr(
                             "Balasan berjaya dikemas kini.",
@@ -3224,9 +3402,32 @@ class BulletinViewModel(
 
     fun deleteDiscussionReply(discussionId: String, replyId: String, onComplete: () -> Unit = {}) {
         if (isGuest) return
+        val existingReply = (activeDiscussionReplies.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == replyId }
+        val discussionTitle = (discussionsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == discussionId }?.title
         runMutation(
             successMessage = AppLanguageManager.tr("Balasan telah dipadam.", "Reply deleted."),
-            onComplete = onComplete
+            onComplete = onComplete,
+            onSuccessAudit = if (isCurrentlyAdmin()) {
+                {
+                    val isOwn = existingReply == null || existingReply.authorId == currentUserId
+                    val targetAuthor = existingReply?.authorName?.takeIf { it.isNotBlank() } ?: "user"
+                    val snippet = existingReply?.text?.trim()?.take(140)
+                    val detail = buildString {
+                        if (isOwn) append("Deleted own reply")
+                        else append("Moderated reply by $targetAuthor")
+                        if (!snippet.isNullOrBlank()) append(": $snippet")
+                    }
+                    logAdminAudit(
+                        action = AdminAuditAction.DELETE,
+                        entityType = AdminAuditEntityType.DISCUSSION,
+                        entityId = replyId,
+                        entityTitle = discussionTitle?.takeIf { it.isNotBlank() } ?: "Discussion reply",
+                        details = detail
+                    )
+                }
+            } else null
         ) {
             repository.deleteDiscussionReply(discussionId, replyId)
         }

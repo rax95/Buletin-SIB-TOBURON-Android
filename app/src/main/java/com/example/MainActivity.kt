@@ -2181,6 +2181,9 @@ private fun BuletinMainShell(
                             if (isDevOwner) {
                                 DevDashboardScreen(
                                     ownerEmail = currentUser?.email.orEmpty(),
+                                    ownerUid = currentUser?.uid.orEmpty(),
+                                    adminMembers = adminMembers,
+                                    registeredUsers = registeredUsers,
                                     installsState = devInstallsState,
                                     auditLogsState = adminAuditLogsState,
                                     registeredUsersCount = registeredUsers.size,

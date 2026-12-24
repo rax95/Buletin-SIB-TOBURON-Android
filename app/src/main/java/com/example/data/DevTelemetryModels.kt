@@ -139,3 +139,25 @@ data class AdminAuditLog(
     val entity: AdminAuditEntityType
         get() = AdminAuditEntityType.fromCode(entityType)
 }
+
+data class DevAdminDirectoryEntry(
+    val actorKey: String,
+    val uid: String,
+    val displayName: String,
+    val email: String?,
+    val roleTitle: String,
+    val isOwner: Boolean,
+    val isCurrentAdmin: Boolean,
+    val isActiveNow: Boolean,
+    val lastActiveAt: Timestamp?,
+    val totalActiveSeconds: Long,
+    val createCount: Int,
+    val updateCount: Int,
+    val deleteCount: Int,
+    val lastActionAt: Timestamp?,
+    val lastActionTitle: String?
+) {
+    val totalActions: Int
+        get() = createCount + updateCount + deleteCount
+}
+

@@ -14,11 +14,13 @@ import androidx.compose.ui.test.performTextInput
 import com.example.data.AdminAuditAction
 import com.example.data.AdminAuditEntityType
 import com.example.data.AdminAuditLog
+import com.example.data.AdminMember
 import com.example.data.DevInstallRecord
 import com.example.data.DevTelemetryManager
 import com.example.data.GlobalUiThemeConfig
 import com.example.data.InstallSourceType
 import com.example.data.UiState
+import com.example.data.UserProfile
 import com.example.ui.components.ChurchAdminViewDropdownPill
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
@@ -246,11 +248,22 @@ class DevDashboardTest {
         composeTestRule.onNodeWithTag("dev_subtab_installs").performClick()
         composeTestRule.onNodeWithText("John Doe").assertIsDisplayed()
         composeTestRule.onNodeWithText("Google Drive APK").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_install_row_dev_u1_a").performClick()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(hasText("john@example.com"))
+        composeTestRule.onNodeWithText("john@example.com").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_install_delete_dev_u1_a"))
+        composeTestRule.onNodeWithTag("dev_install_delete_dev_u1_a").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_dashboard_list").performScrollToIndex(0)
         composeTestRule.onNodeWithTag("dev_filter_guest").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("dev_dashboard_list")
             .performScrollToNode(hasText("Guest Device"))
         composeTestRule.onNodeWithText("Guest Device").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("dev_install_guest_badge_guest_abcdef1234567890abcd").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(
+            "dev_install_guest_badge_guest_abcdef1234567890abcd",
+            useUnmergedTree = true
+        ).assertIsDisplayed()
         composeTestRule.onNodeWithTag("dev_dashboard_list").performScrollToIndex(0)
         composeTestRule.onNodeWithTag("dev_filter_all").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("dev_install_search").performTextInput("nobody")
@@ -263,7 +276,9 @@ class DevDashboardTest {
         composeTestRule.onNodeWithTag("dev_subtab_audit").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("dev_dashboard_list")
             .performScrollToNode(hasText("Added Sarah Ling"))
-        composeTestRule.onNodeWithText("Elder Daniel").assertIsDisplayed()
+        assertTrue(
+            composeTestRule.onAllNodes(hasText("Elder Daniel")).fetchSemanticsNodes().isNotEmpty()
+        )
         composeTestRule.onNodeWithText("Added Sarah Ling").assertIsDisplayed()
     }
 
@@ -366,6 +381,191 @@ class DevDashboardTest {
         composeTestRule.onNodeWithTag("hero_admin_pill").performClick()
         composeTestRule.onNodeWithTag("header_dropdown_admin_view").assertIsDisplayed().performClick()
         assertEquals("ADMIN", selectedMode)
+    }
+
+    @Test
+    fun buildAdminDirectory_mergesOwnerDelegatedZeroLogAndFormerAdminsWithTelemetry() {
+        val now = 1_766_275_200_000L
+        val admins = listOf(
+            AdminMember(id = "adm_active", displayName = "Elder Daniel", roleTitle = "Secretary"),
+            AdminMember(id = "adm_idle", displayName = "Sister Grace", roleTitle = "Media")
+        )
+        val users = listOf(
+            UserProfile(id = "owner_1", displayName = "Raxxon Owner", email = "raxxon47@gmail.com"),
+            UserProfile(id = "adm_active", displayName = "Elder Daniel", email = "daniel@church.org"),
+            UserProfile(id = "adm_idle", displayName = "Sister Grace", email = "grace@church.org")
+        )
+        val installs = listOf(
+            DevInstallRecord(
+                id = "dev_owner_1",
+                userId = "owner_1",
+                userEmail = "raxxon47@gmail.com",
+                activeNow = true,
+                totalActiveSeconds = 1200L,
+                lastActiveAt = Timestamp(Date(now - 20_000L))
+            ),
+            DevInstallRecord(
+                id = "dev_adm_active",
+                userId = "adm_active",
+                userEmail = "daniel@church.org",
+                activeNow = false,
+                totalActiveSeconds = 600L,
+                lastActiveAt = Timestamp(Date(now - 3_600_000L))
+            )
+        )
+        val logs = listOf(
+            AdminAuditLog(
+                id = "l1",
+                actorUid = "adm_active",
+                actorName = "Elder Daniel",
+                action = AdminAuditAction.CREATE.code,
+                entityType = AdminAuditEntityType.NEWS.code,
+                entityTitle = "Posted Easter Notice",
+                createdAt = Timestamp(Date(now - 30_000L))
+            ),
+            AdminAuditLog(
+                id = "l2",
+                actorUid = "adm_active",
+                actorName = "Elder Daniel",
+                action = AdminAuditAction.UPDATE.code,
+                entityType = AdminAuditEntityType.SCHEDULE.code,
+                entityTitle = "Updated Youth Night",
+                createdAt = Timestamp(Date(now - 10_000L))
+            ),
+            AdminAuditLog(
+                id = "l3",
+                actorUid = "adm_former",
+                actorName = "Former Deacon",
+                actorEmail = "former@church.org",
+                action = AdminAuditAction.DELETE.code,
+                entityType = AdminAuditEntityType.GALLERY.code,
+                entityTitle = "Removed Old Photo",
+                createdAt = Timestamp(Date(now - 86_400_000L))
+            )
+        )
+
+        val directory = DevTelemetryManager.buildAdminDirectory(
+            ownerUid = "owner_1",
+            ownerEmail = "raxxon47@gmail.com",
+            adminMembers = admins,
+            registeredUsers = users,
+            installs = installs,
+            auditLogs = logs,
+            nowMs = now
+        )
+
+        assertEquals(4, directory.size)
+        // Owner first
+        assertEquals("owner_1", directory[0].uid)
+        assertTrue(directory[0].isOwner)
+        assertTrue(directory[0].isCurrentAdmin)
+        assertTrue(directory[0].isActiveNow)
+        assertEquals(1200L, directory[0].totalActiveSeconds)
+        assertEquals(0, directory[0].totalActions)
+        // Active delegated admin next (2 logs)
+        assertEquals("adm_active", directory[1].uid)
+        assertEquals(1, directory[1].createCount)
+        assertEquals(1, directory[1].updateCount)
+        assertEquals(0, directory[1].deleteCount)
+        assertEquals(600L, directory[1].totalActiveSeconds)
+        // Idle delegated admin with 0 logs still included
+        assertEquals("adm_idle", directory[2].uid)
+        assertTrue(directory[2].isCurrentAdmin)
+        assertEquals(0, directory[2].totalActions)
+        assertEquals("grace@church.org", directory[2].email)
+        // Former admin appears last with isCurrentAdmin = false
+        assertEquals("adm_former", directory[3].uid)
+        assertFalse(directory[3].isCurrentAdmin)
+        assertEquals(1, directory[3].deleteCount)
+    }
+
+    @Test
+    fun devDashboardScreen_allAdminsDirectoryListsZeroLogAdminsAndFiltersAuditLogs() {
+        val now = System.currentTimeMillis()
+        val admins = listOf(
+            AdminMember(id = "adm_1", displayName = "Elder Daniel", roleTitle = "Secretary"),
+            AdminMember(id = "adm_2", displayName = "Sister Grace", roleTitle = "Media")
+        )
+        val users = listOf(
+            UserProfile(id = "owner_uid", displayName = "Owner Dev", email = "raxxon47@gmail.com"),
+            UserProfile(id = "adm_1", displayName = "Elder Daniel", email = "daniel@church.org"),
+            UserProfile(id = "adm_2", displayName = "Sister Grace", email = "grace@church.org")
+        )
+        val logs = listOf(
+            AdminAuditLog(
+                id = "log_daniel",
+                actorUid = "adm_1",
+                actorName = "Elder Daniel",
+                action = AdminAuditAction.CREATE.code,
+                entityType = AdminAuditEntityType.NEWS.code,
+                entityTitle = "Daniel Announcement",
+                createdAt = Timestamp(Date(now - 60_000L))
+            ),
+            AdminAuditLog(
+                id = "log_owner",
+                actorUid = "owner_uid",
+                actorName = "Owner Dev",
+                actorEmail = "raxxon47@gmail.com",
+                action = AdminAuditAction.UPDATE.code,
+                entityType = AdminAuditEntityType.CONFIG.code,
+                entityTitle = "Owner Config Edit",
+                createdAt = Timestamp(Date(now - 30_000L))
+            )
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.EN) {
+                BuletinSibTheme {
+                    DevDashboardScreen(
+                        ownerEmail = "raxxon47@gmail.com",
+                        ownerUid = "owner_uid",
+                        adminMembers = admins,
+                        registeredUsers = users,
+                        installsState = UiState.Success(emptyList()),
+                        auditLogsState = UiState.Success(logs),
+                        registeredUsersCount = users.size,
+                        onDeleteInstallRecord = {},
+                        onDeleteAuditLog = {},
+                        onClearAllAuditLogs = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("dev_subtab_audit").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_all_admins_card"))
+        composeTestRule.onNodeWithTag("dev_all_admins_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_admin_row_owner_uid"))
+        composeTestRule.onNodeWithTag("dev_admin_row_owner_uid").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_admin_row_adm_1"))
+        composeTestRule.onNodeWithTag("dev_admin_row_adm_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_admin_row_adm_2"))
+        composeTestRule.onNodeWithTag("dev_admin_row_adm_2").assertIsDisplayed()
+
+        // Tapping Elder Daniel filters the timeline to only his entries
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_admin_row_adm_1"))
+        composeTestRule.onNodeWithTag("dev_admin_row_adm_1").performClick()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(hasText("Daniel Announcement"))
+        composeTestRule.onNodeWithText("Daniel Announcement").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodes(hasText("Owner Config Edit")).fetchSemanticsNodes().size
+        )
+
+        // Tapping again clears the filter and restores Owner Config Edit
+        composeTestRule.onNodeWithTag("dev_dashboard_list").performScrollToIndex(0)
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("dev_admin_row_adm_1"))
+        composeTestRule.onNodeWithTag("dev_admin_row_adm_1").performClick()
+        composeTestRule.onNodeWithTag("dev_dashboard_list")
+            .performScrollToNode(hasText("Owner Config Edit"))
+        composeTestRule.onNodeWithText("Owner Config Edit").assertIsDisplayed()
     }
 }
 

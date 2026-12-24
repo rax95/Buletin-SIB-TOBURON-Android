@@ -344,6 +344,140 @@ object DevTelemetryManager {
             }
     }
 
+    /**
+     * Builds a complete directory of every admin: bootstrapped owner, all delegated admins in /admins,
+     * and any former/removed admin appearing in auditLogs, enriched with profile emails and device telemetry.
+     */
+    fun buildAdminDirectory(
+        ownerUid: String,
+        ownerEmail: String,
+        adminMembers: List<AdminMember>,
+        registeredUsers: List<UserProfile>,
+        installs: List<DevInstallRecord>,
+        auditLogs: List<AdminAuditLog>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DevAdminDirectoryEntry> {
+        val normalizedOwnerEmail = ownerEmail.trim().lowercase(Locale.ROOT)
+        val usersById = registeredUsers.filter { it.id.isNotBlank() }.associateBy { it.id }
+        val usersByEmail = registeredUsers
+            .filter { it.email.isNotBlank() }
+            .associateBy { it.email.trim().lowercase(Locale.ROOT) }
+        val adminsById = adminMembers.filter { it.id.isNotBlank() }.associateBy { it.id }
+
+        val logsByActorKey = auditLogs.groupBy { it.actorUid.ifBlank { it.actorEmail ?: it.actorName } }
+        val orderedKeys = linkedSetOf<String>()
+
+        if (ownerUid.isNotBlank()) {
+            orderedKeys.add(ownerUid)
+        } else if (normalizedOwnerEmail.isNotBlank()) {
+            orderedKeys.add(normalizedOwnerEmail)
+        }
+        adminMembers.forEach { member ->
+            if (member.id.isNotBlank()) orderedKeys.add(member.id)
+        }
+        logsByActorKey.keys.forEach { key ->
+            if (key.isNotBlank()) orderedKeys.add(key)
+        }
+
+        // Deduplicate if owner was added by email fallback while also present by UID in logs/admins
+        val ownerUidFromLogsOrUsers = when {
+            ownerUid.isNotBlank() -> ownerUid
+            normalizedOwnerEmail.isNotBlank() -> {
+                usersByEmail[normalizedOwnerEmail]?.id
+                    ?: auditLogs.firstOrNull {
+                        it.actorEmail?.trim()?.lowercase(Locale.ROOT) == normalizedOwnerEmail &&
+                            it.actorUid.isNotBlank()
+                    }?.actorUid
+                    ?: ""
+            }
+            else -> ""
+        }
+        if (ownerUidFromLogsOrUsers.isNotBlank() && orderedKeys.contains(normalizedOwnerEmail)) {
+            orderedKeys.remove(normalizedOwnerEmail)
+            orderedKeys.add(ownerUidFromLogsOrUsers)
+        }
+
+        return orderedKeys.map { key ->
+            val adminDoc = adminsById[key]
+            val userDoc = usersById[key] ?: if (key == normalizedOwnerEmail) usersByEmail[key] else null
+            val actorLogs = logsByActorKey[key].orEmpty()
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MIN_VALUE }
+            val newestLog = actorLogs.firstOrNull()
+
+            val resolvedEmail = userDoc?.email?.takeIf { it.isNotBlank() }
+                ?: newestLog?.actorEmail?.takeIf { it.isNotBlank() }
+                ?: if (key == ownerUidFromLogsOrUsers && ownerEmail.isNotBlank()) ownerEmail else null
+            val normalizedEmail = resolvedEmail?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+            val isOwner = (ownerUidFromLogsOrUsers.isNotBlank() && key == ownerUidFromLogsOrUsers) ||
+                (normalizedOwnerEmail.isNotBlank() && normalizedEmail == normalizedOwnerEmail) ||
+                (normalizedOwnerEmail.isNotBlank() && key == normalizedOwnerEmail)
+            val isCurrentAdmin = isOwner || adminDoc != null
+
+            val resolvedUid = when {
+                adminDoc != null -> adminDoc.id
+                userDoc != null -> userDoc.id
+                newestLog?.actorUid?.isNotBlank() == true -> newestLog.actorUid
+                isOwner && ownerUidFromLogsOrUsers.isNotBlank() -> ownerUidFromLogsOrUsers
+                else -> key
+            }
+
+            val resolvedName = adminDoc?.displayName?.takeIf { it.isNotBlank() }
+                ?: userDoc?.displayName?.takeIf { it.isNotBlank() }
+                ?: newestLog?.actorName?.takeIf { it.isNotBlank() }
+                ?: resolvedEmail?.substringBefore('@')?.takeIf { it.isNotBlank() }
+                ?: if (isOwner) "Owner" else "Admin"
+
+            val roleTitle = when {
+                isOwner -> adminDoc?.roleTitle?.takeIf { it.isNotBlank() } ?: "Owner"
+                adminDoc != null -> adminDoc.roleTitle.ifBlank { "Admin" }
+                else -> "Former Admin"
+            }
+
+            val matchingInstalls = installs.filter { record ->
+                !record.isGuestRecord && (
+                    (resolvedUid.isNotBlank() && record.userId == resolvedUid) ||
+                        (normalizedEmail.isNotBlank() && record.userEmail?.trim()?.lowercase(Locale.ROOT) == normalizedEmail)
+                    )
+            }
+            val isActiveNow = matchingInstalls.any { isRecentlyActive(it, nowMs) }
+            val lastActiveAt = matchingInstalls
+                .mapNotNull { it.lastActiveAt }
+                .maxByOrNull { it.toDate().time }
+            val totalActiveSeconds = matchingInstalls.sumOf { it.totalActiveSeconds.coerceAtLeast(0L) }
+
+            val createCount = actorLogs.count { it.actionType == AdminAuditAction.CREATE }
+            val updateCount = actorLogs.count { it.actionType == AdminAuditAction.UPDATE }
+            val deleteCount = actorLogs.count { it.actionType == AdminAuditAction.DELETE }
+
+            DevAdminDirectoryEntry(
+                actorKey = key,
+                uid = resolvedUid,
+                displayName = resolvedName,
+                email = resolvedEmail,
+                roleTitle = roleTitle,
+                isOwner = isOwner,
+                isCurrentAdmin = isCurrentAdmin,
+                isActiveNow = isActiveNow,
+                lastActiveAt = lastActiveAt,
+                totalActiveSeconds = totalActiveSeconds,
+                createCount = createCount,
+                updateCount = updateCount,
+                deleteCount = deleteCount,
+                lastActionAt = newestLog?.createdAt,
+                lastActionTitle = newestLog?.entityTitle?.takeIf { it.isNotBlank() }
+            )
+        }.sortedWith(
+            compareByDescending<DevAdminDirectoryEntry> { it.isOwner }
+                .thenByDescending { it.isCurrentAdmin }
+                .thenByDescending { it.isActiveNow }
+                .thenByDescending { it.totalActions }
+                .thenByDescending { it.lastActionAt?.toDate()?.time ?: 0L }
+                .thenByDescending { it.lastActiveAt?.toDate()?.time ?: 0L }
+                .thenBy { it.displayName.lowercase(Locale.ROOT) }
+        )
+    }
+
     fun sanitizeEntityId(raw: String): String {
         val cleaned = raw.trim().replace(invalidIdChars, "_")
         return cleaned.take(120).ifBlank { "unknown" }
